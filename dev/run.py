@@ -3,9 +3,13 @@
     python dev/run.py              start (Ctrl+C stops everything)
     python dev/run.py --reset      start from fresh dev settings (deletes dev/data first)
     python dev/run.py --port 8190  another port (the fakes take the next two)
+    python dev/run.py --idle       the machine waits instead of cutting its demo part
+    python dev/run.py --data DIR   keep what it saves in DIR instead of dev/data (a second dev mode, tests)
 
 What runs:
-  - server.py --demo: a simulated machine running a job in a loop (the E-stop works too), on port 8090;
+  - server.py --demo: a simulated machine running a job in a loop (the E-stop works too), on port 8090,
+    with a page for what you'd do at the machine (http://localhost:8090/dev): start a program loaded from
+    the dashboard, stop the job, set the Z zero again;
   - a fake Home Assistant (dev/fake_ha.py, port 8091) with a SEN55 air-quality sensor and a few shop devices,
     and a page to change them: air readings, a device unavailable, Home Assistant offline;
   - a fake Telegram (dev/fake_telegram.py, port 8092): the bot's messages in a chat page, where you can type
@@ -31,6 +35,7 @@ import urllib.request
 DEV = os.path.dirname(os.path.abspath(__file__))
 APP = os.path.dirname(DEV)
 DATA = os.path.join(DEV, "data")
+MARK = ".dev-running"   # in the data folder while dev mode runs on it: {"port"}
 sys.path.insert(0, DEV)
 from fake_ha import TOKEN as HA_TOKEN   # noqa: E402  (the fakes are next to this file)
 from fake_telegram import CHAT_ID       # noqa: E402
@@ -81,23 +86,43 @@ def wait_for(url, seconds=20):
     return False
 
 
+def running_on(data):
+    """The port of a dev mode already running with this data folder, or None."""
+    try:
+        with open(os.path.join(data, MARK), encoding="utf-8") as f:
+            port = int(json.load(f)["port"])
+        urllib.request.urlopen("http://127.0.0.1:%d/api/state" % port, timeout=2).read()
+        return port
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+
+
 def main():
     ap = argparse.ArgumentParser(description="Run the app in dev mode (no TNG, no machine)")
     ap.add_argument("--port", type=int, default=8090, help="the dashboard's port (the fakes use the next two)")
     ap.add_argument("--reset", action="store_true", help="delete dev/data first: fresh dev settings")
     ap.add_argument("--no-camera", action="store_true", help="no test-picture camera")
+    ap.add_argument("--idle", action="store_true", help="the machine waits instead of cutting its demo part")
+    ap.add_argument("--data", default=DATA, help="folder for what dev mode saves (default: dev/data)")
     args = ap.parse_args()
     ha_port, tg_port = args.port + 1, args.port + 2
+    data = os.path.abspath(args.data)
 
-    if args.reset and os.path.isdir(DATA):
-        shutil.rmtree(DATA)
-        print("dev/data deleted")
-    files = os.path.join(DATA, "files")
+    # Never two at once on the same folder, and never --reset under a running one (it would delete its files)
+    other = running_on(data)
+    if other:
+        print("Dev mode is already running with %s (http://localhost:%d): stop it first (Ctrl+C in its window),"
+              " or use another folder (--data)." % (data, other))
+        return 1
+    if args.reset and os.path.isdir(data):
+        shutil.rmtree(data)
+        print("%s deleted" % data)
+    files = os.path.join(data, "files")
     os.makedirs(files, exist_ok=True)
     if not os.listdir(files):
         with open(os.path.join(files, "square_pocket.nc"), "w", encoding="utf-8") as f:
             f.write(SAMPLE)
-    settings = os.path.join(DATA, "settings.json")
+    settings = os.path.join(data, "settings.json")
     if not os.path.exists(settings):
         with open(settings, "w", encoding="utf-8") as f:
             json.dump(first_settings(ha_port, tg_port), f, indent=2)
@@ -109,10 +134,10 @@ def main():
             with open(settings, "w", encoding="utf-8") as f:
                 json.dump(s, f, indent=2)
 
-    env = dict(os.environ, PCNC_DEV="1", PCNC_DATA_DIR=DATA, PCNC_TELEGRAM_API="http://127.0.0.1:%d" % tg_port,
-               PYTHONIOENCODING="utf-8")
+    env = dict(os.environ, PCNC_DEV="1", PCNC_DATA_DIR=data, PCNC_TELEGRAM_API="http://127.0.0.1:%d" % tg_port,
+               PYTHONIOENCODING="utf-8", PCNC_DEMO_IDLE="1" if args.idle else "0")
     cmd = [sys.executable, os.path.join(APP, "server.py"), "--demo", "--port", str(args.port),
-           "--log-dir", os.path.join(DATA, "logs"), "--files-dir", files]
+           "--log-dir", os.path.join(data, "logs"), "--files-dir", files]
     camera = "none"
     if not args.no_camera and shutil.which("ffmpeg"):
         # ffmpeg's test pattern as MJPEG, in real time (-re), like a webcam would send it
@@ -133,12 +158,16 @@ def main():
         if not wait_for("http://127.0.0.1:%d/api/state" % args.port):
             print("The server didn't start: see the messages above (is port %d free?)" % args.port)
             return 1
-        print("\n  Dev mode: no TNG, a simulated machine. Your real settings are not used (dev/data).\n"
+        with open(os.path.join(data, MARK), "w", encoding="utf-8") as f:
+            json.dump({"port": args.port, "pid": os.getpid()}, f)
+        print("\n  Dev mode: no TNG, a simulated machine. Your real settings are not used (%s).\n"
               "    Dashboard:            http://localhost:%d\n"
+              "    The machine:          http://localhost:%d/dev   (start a loaded program, stop it, set Z again)\n"
               "    Fake Home Assistant:  http://localhost:%d   (air readings, devices, offline)\n"
               "    Fake Telegram:        http://localhost:%d   (the bot's chat: /status, /devices...)\n"
               "    Camera:               %s\n"
-              "  Ctrl+C stops everything.\n" % (args.port, ha_port, tg_port, camera), flush=True)
+              "  Ctrl+C stops everything.\n" % (os.path.relpath(data, APP), args.port, args.port, ha_port, tg_port, camera),
+              flush=True)
         while all(p.poll() is None for p in procs):
             time.sleep(0.5)
         print("One of the dev processes stopped: stopping the others.")
@@ -146,6 +175,10 @@ def main():
     except KeyboardInterrupt:
         return 0
     finally:
+        try:
+            os.remove(os.path.join(data, MARK))
+        except OSError:
+            pass
         for p in procs:
             if p.poll() is None:
                 p.send_signal(signal.SIGINT) if os.name != "nt" else p.terminate()

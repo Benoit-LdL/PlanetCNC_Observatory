@@ -30,6 +30,11 @@
 // comes down there in the air and starts the next line - slower, but each line cuts the same
 // way, which shows whether a tramming or tool-mark problem depends on the direction of travel.
 //
+// Surface more (option `more`: {from, extra}): the same program again, for when the first one didn't reach
+// the lowest part of the top. Z zero stays where it was: the passes start at Z `from`, where the last program
+// ended, and go `extra` deeper. The safe height stays above the stock's original top, where the parts the first
+// program didn't reach still stand.
+//
 // The Z zero picks the job:
 //   'top' - surface the rough face: Z0 on the stock's highest point, remove `depth` from there.
 //           `thickness` is only for drawing the stock (a rough guess will do).
@@ -66,10 +71,11 @@ export function linePositions(span, c, step) {
 
 /**
  * Check the inputs, and build the program and its moves.
+ * @param more  {from, extra} for Surface more: start at Z `from` (where the last program ended), `extra` mm deeper
  * @returns {{errors: string[], warnings: string[], text?: string, moves?: object[], info?: object}}
  *   moves: [{x, y, z, rapid, feed, dwell, t0, t1, pass}] from the start point, with times in seconds.
  */
-export function planSurfacing(input, { date = new Date(), travel = null } = {}) {
+export function planSurfacing(input, { date = new Date(), travel = null, more = null } = {}) {
   const p = { ...DEFAULTS, ...input };
   const errors = [];
   const warnings = [];
@@ -102,6 +108,8 @@ export function planSurfacing(input, { date = new Date(), travel = null } = {}) 
   if (!errors.length && bed && p.target >= p.current) errors.push('Target thickness: must be less than the current thickness');
   if (!errors.length && !bed && p.depth >= p.thickness) errors.push('Depth to remove: must be less than the stock thickness');
   if (!errors.length && p.clearance >= p.toolD / 2) errors.push(`Run past the edges: must be less than the bit radius (${fmt(p.toolD / 2)} mm), or the edges are not cut`);
+  if (more && !(Number.isFinite(more.extra) && more.extra > 0)) errors.push('Remove another: enter a depth above 0');
+  if (more && !Number.isFinite(more.from)) errors.push('Surface more: where the last program ended is not known');
   if (errors.length) return { errors, warnings };
   if (bed) {
     // The rest works from the thickness and the depth, as for the top of the stock
@@ -132,13 +140,18 @@ export function planSurfacing(input, { date = new Date(), travel = null } = {}) 
   const step = p.toolD * p.stepover / 100;
   const top = p.zMode === 'top' ? 0 : p.thickness;
   const bottom = top - p.thickness;
-  const finalTop = top - p.depth;
+  const finalTop = more ? more.from - more.extra : top - p.depth;
+  if (more && finalTop <= bottom + 1e-9) {
+    const left = more.from - bottom;
+    return { errors: [bed ? `Remove another: less than ${fmt(left)} mm, the stock is ${fmt(left)} mm thick there`
+                          : `Remove another: that goes through the stock (${fmt(p.thickness)} mm thick): less than ${fmt(left)} mm`], warnings };
+  }
   // Start above Z0: when Z may not have been touched off on the highest point, the passes start
   // this much higher and still end at the same depth - more passes, the first ones in the air or
   // only taking the high spots, instead of a first pass that bites too deep there.
-  const startZ = top + p.startAbove;
-  const safeZ = startZ + p.safe;
-  const cutDepth = p.depth + p.startAbove;    // from the first pass's start to the final level
+  const startZ = more ? more.from : top + p.startAbove;
+  const safeZ = top + p.startAbove + p.safe;
+  const cutDepth = more ? more.extra : p.depth + p.startAbove;    // from the first pass's start to the final level
   const passes = Math.ceil(cutDepth / p.stepdown - 1e-9);
   const passDepth = cutDepth / passes;
   const alongX = p.direction === 'x';
@@ -216,8 +229,13 @@ export function planSurfacing(input, { date = new Date(), travel = null } = {}) 
     ? `(Z zero: spoilboard - stock top at Z${fmt(top)}, cut to ${fmt(p.target)} mm thick)`
     : '(Z zero: highest point of the stock top)');
   G('(X0 Y0: front-left corner of the stock)');
-  if (p.startAbove > 0) G(`(Starts ${fmt(p.startAbove)} mm above the stock top, at Z${fmt(startZ)}, in case Z was not set on its highest point)`);
-  G(`(Removes ${fmt(p.depth)} mm in ${passes} pass${passes > 1 ? 'es' : ''} of ${fmt(passDepth)} mm${p.startAbove > 0 ? ` from Z${fmt(startZ)}` : ''}, cutting along ${axis})`);
+  if (more) {
+    G(`(Surface more: from Z${fmt(more.from)}, where the last program ended, ${fmt(more.extra)} mm deeper - same Z zero)`);
+    G(`(Removes ${fmt(more.extra)} mm more in ${passes} pass${passes > 1 ? 'es' : ''} of ${fmt(passDepth)} mm, to Z${fmt(finalTop)}, cutting along ${axis})`);
+  } else {
+    if (p.startAbove > 0) G(`(Starts ${fmt(p.startAbove)} mm above the stock top, at Z${fmt(startZ)}, in case Z was not set on its highest point)`);
+    G(`(Removes ${fmt(p.depth)} mm in ${passes} pass${passes > 1 ? 'es' : ''} of ${fmt(passDepth)} mm${p.startAbove > 0 ? ` from Z${fmt(startZ)}` : ''}, cutting along ${axis})`);
+  }
   if (oneWay) G(`(Every line cut towards ${from ? '-' : '+'}${axis} only: lift and rapid back between lines)`);
   G(`(T1 D=${fmt(p.toolD)} CR=0 - ZMIN=${fmt(finalTop)} - FLAT END MILL)`);
   G(`(Stepover ${fmt(step)} mm = ${fmt(p.stepover)} %, ${lines.length} line${lines.length > 1 ? 's' : ''} per pass)`);
@@ -320,7 +338,7 @@ export function planSurfacing(input, { date = new Date(), travel = null } = {}) 
     errors, warnings, moves, text: out.join('\n') + '\n',
     info: {
       start, top, bottom, finalTop, startZ, safeZ, passes, passDepth, step, lines: lines.length, time: t,
-      depth: p.depth, target: bed ? p.target : null,
+      depth: more ? more.extra : p.depth, target: bed ? p.target : null, more: !!more, removed: top - finalTop,
       // Where the bit's centre goes (the machine's travel limits apply to it)
       bounds: { min: [lo[0], lo[1], finalTop], max: [hi[0], hi[1], safeZ] },
     },

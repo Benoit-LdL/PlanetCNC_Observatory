@@ -471,6 +471,9 @@ async function pollState() {
     systemOnState(s);   // status and E-stop in the top bar
     const w = s.work || [], m = s.machine || [];
     if (w.length >= 3 && m.length >= 3 && (s.idle || !bedOffset)) bedOffset = [0, 1, 2].map((k) => w[k] - m[k]);
+    // Where TNG's Z zero is now, and the tool: Surface more checks them against the last program's
+    lastNow = { zOffset: w.length >= 3 && m.length >= 3 ? Math.round((w[2] - m[2]) * 1e4) / 1e4 : null, tool: s.tool ?? null };
+    if ($('moreDlg').open) moreShow();
     const next = s.limits && bedOffset ? {
       min: [0, 1, 2].map((k) => s.limits.min[k] + bedOffset[k]),
       max: [0, 1, 2].map((k) => s.limits.max[k] + bedOffset[k]),
@@ -667,6 +670,8 @@ function message(html, kind = '') {
 }
 
 let busy = false;      // saving or loading
+let lastRun = null;    // Surface more (below): the last program loaded, {name, time, params, top, finalTop, zOffset, tool, first, more}
+let lastNow = null;    // {zOffset, tool}: TNG's Z zero and tool now (pollState)
 let tngLoad = 'TNG is not connected';   // why the program can't be loaded in TNG now ('' = it can)
 
 function syncButtons() {
@@ -677,6 +682,9 @@ function syncButtons() {
   $('loadBtn').disabled = !ready || !!tngLoad;
   $('loadBtn').title = tngLoad || (busy ? 'Busy…' : !ready ? 'Fix the values marked in red first'
     : 'Load the program into the machine (TNG) without saving it (it does not start it)');
+  $('moreBtn').disabled = !lastRun || !!tngLoad || busy;
+  $('moreBtn').title = !lastRun ? 'Load a program into the machine first: Surface more continues from where it ended'
+    : tngLoad || (busy ? 'Busy…' : `The last program loaded (${lastRun.name}) again, deeper: from Z${fmt(lastRun.finalTop)}, where it ended, with the same Z zero`);
 }
 
 async function showFolder() {
@@ -743,7 +751,10 @@ $('loadBtn').addEventListener('click', () => withButtons(async () => {
   // The program carries the date it was made: rebuild it now, with the values on screen
   const text = planSurfacing(lastParams, { travel: bed }).text;
   message('Loading into the machine…');
-  const res = await fetchJson('/api/tng/send', { method: 'POST', headers: writeHeaders, body: JSON.stringify({ name, text }) });
+  // What it was made from, kept on the Pi for Surface more
+  const surfacing = { params: lastParams, top: plan.info.top, finalTop: plan.info.finalTop };
+  const res = await fetchJson('/api/tng/send', { method: 'POST', headers: writeHeaders, body: JSON.stringify({ name, text, surfacing }) });
+  if (res.surfacing_last) lastRun = res.surfacing_last;
   if (res.ok && res.loaded) {
     message(`Loaded ${esc(name)} into the machine (not saved): start it there.`, 'ok');
     log.info(`surfacing: sent ${name} to TNG (${plan.info.passes} passes, ${fmt(plan.info.depth)} mm)`);
@@ -752,6 +763,98 @@ $('loadBtn').addEventListener('click', () => withButtons(async () => {
   } else {
     log.warn(`surfacing: sending ${name} to TNG failed:`, res.message);
     message(`Could not load it into the machine: ${esc(res.message || 'failed')}`, 'err');
+  }
+}));
+
+// ---------------------------------------------------------------- Surface more
+// When the program didn't reach the lowest part of the top: the last program loaded from this page, again, from
+// where it ended and deeper, with the same Z zero - instead of setting Z again on the new surface and loading the
+// same program. The Pi keeps the last program (any device can continue from it) and refuses if Z zero has moved.
+
+let morePlanned = null;
+
+async function loadLast() {
+  const d = await fetchJson('/api/surfacing/last', { cache: 'no-store' });
+  if (d.ok) {
+    lastRun = d.last;
+    if (!lastNow) lastNow = d.now;
+  }
+  syncButtons();
+}
+
+/** What the new program will do, as typed: the summary, and what stops it or deserves a look.
+ *  Returns whether it can be loaded. */
+function moreShow() {
+  const r = lastRun;
+  if (!r) return false;
+  const spoil = r.params.zMode === 'bed';
+  const raw = $('moreExtra').value.trim().replace(',', '.');
+  const extra = raw === '' ? NaN : Number(raw);
+  const errs = [], notes = [];
+  // Z zero set again since (touched off, zeroed): the program would cut from the wrong height. Work minus
+  // machine Z grows when the zero goes down.
+  const moved = lastNow?.zOffset != null && r.zOffset != null ? lastNow.zOffset - r.zOffset : 0;
+  if (Math.abs(moved) > 0.005) {
+    errs.push(`Z zero is ${fmt(Math.abs(moved))} mm ${moved > 0 ? 'lower' : 'higher'} than when that program was loaded (Z was set again): `
+      + 'Surface more would cut from the wrong height. Make a new program with the form instead, from the new Z zero.');
+  }
+  if (tngLoad) errs.push(tngLoad);
+  if (lastNow?.tool != null && r.tool != null && String(lastNow.tool) !== String(r.tool)) {
+    notes.push(`The tool is T${lastNow.tool} now, it was T${r.tool}: if the bit was changed, its length (and so the Z zero) changed too.`);
+  }
+  let res = null;
+  if (raw !== '') {
+    res = planSurfacing(r.params, { travel: bed, more: { from: r.finalTop, extra } });
+    errs.push(...res.errors);
+    if (!res.errors.length) notes.push(...res.warnings, ...bedNotes(res.info));
+  }
+  morePlanned = res && !res.errors.length ? { res, extra } : null;
+  const info = morePlanned?.res.info;
+  $('moreSum').innerHTML = !info ? '' : [
+    ['Cuts', `Z${fmt(r.finalTop)} → Z${fmt(info.finalTop)}`],
+    ['Passes', `${info.passes} × ${fmt(info.passDepth)} mm`],
+    spoil ? ['Thickness after', `${fmt(info.finalTop)} mm`] : ['Removed in all', `${fmt(info.removed)} mm from Z0`],
+    ['Run time', `about ${duration(info.time)}`],
+  ].map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join('');
+  $('moreNotes').innerHTML = [...errs.map((e) => `<li class="err">${esc(e)}</li>`), ...notes.map((w) => `<li>${esc(w)}</li>`)].join('');
+  const ok = !!morePlanned && !errs.length;
+  $('moreLoad').disabled = !ok || busy;
+  return ok;
+}
+
+$('moreBtn').addEventListener('click', async () => {
+  await loadLast();
+  if (!lastRun) return;
+  $('moreExtra').value = '';
+  $('moreMsg').textContent = '';
+  moreShow();
+  $('moreDlg').showModal();
+  $('moreExtra').focus();
+});
+$('moreExtra').addEventListener('input', moreShow);
+$('moreExtra').addEventListener('keydown', (e) => { if (e.key === 'Enter' && !$('moreLoad').disabled) $('moreLoad').click(); });
+$('moreCancel').addEventListener('click', () => $('moreDlg').close());
+$('moreLoad').addEventListener('click', () => withButtons(async () => {
+  if (!moreShow()) return;   // checked again with the latest Z zero and state
+  const r = lastRun, { extra } = morePlanned;
+  const res0 = planSurfacing(r.params, { travel: bed, more: { from: r.finalTop, extra } });   // made now: today's date in it
+  const base = (r.first || r.name).replace(/\.[a-z0-9]{1,5}$/i, '');
+  const name = `${base}_more_to_Z${fmt(res0.info.finalTop)}.nc`;
+  const msg = (html, kind = '') => { $('moreMsg').innerHTML = sentence(html); $('moreMsg').className = 'pl-msg' + (kind ? ' ' + kind : ''); };
+  msg('Loading into the machine…');
+  $('moreLoad').disabled = true;
+  const surfacing = { params: r.params, top: r.top, finalTop: res0.info.finalTop, more: true };
+  const res = await fetchJson('/api/tng/send', { method: 'POST', headers: writeHeaders, body: JSON.stringify({ name, text: res0.text, surfacing }) });
+  if (res.surfacing_last) lastRun = res.surfacing_last;
+  if (res.ok) {
+    log.info(`surfacing: Surface more, sent ${name} to TNG (${fmt(extra)} mm more, to Z${fmt(res0.info.finalTop)})`);
+    $('moreDlg').close();
+    message(res.loaded ? `Loaded ${esc(name)} into the machine: ${fmt(extra)} mm more, down to Z${fmt(res0.info.finalTop)}. Start it there.`
+      : `${esc(res.message)}: check TNG.`, res.loaded ? 'ok' : 'err');
+  } else {
+    log.warn(`surfacing: Surface more ${name} failed:`, res.message);
+    msg(`Could not load it into the machine: ${esc(res.message || 'failed')}`, 'err');
+    moreShow();
   }
 }));
 
@@ -772,4 +875,5 @@ $('loadBtn').addEventListener('click', () => withButtons(async () => {
   await Promise.all([materials.load(saved?.material || ''), bits.load(saved?.bit || '')]);
   schedule();
   pollState();
+  loadLast();
 })();

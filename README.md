@@ -285,6 +285,7 @@ default the server only accepts a bridge from the Pi itself.
 | `tuning.json` | The Feeds tab's log of adjusted files. Not part of git. |
 | `surfacing_presets.json` | The Surfacing page's cutting values per stock (Stock & Bit page). Not part of git. |
 | `surfacing_defaults.json` | The Surfacing page's *More settings* (safe height, run past the edges, turns, line ends, end position, spin-up), shared by every device. Not part of git. |
+| `surfacing_last.json` | The last program the Surfacing page loaded into the machine, for **Surface more**. Not part of git. |
 | `logs/` | The server's log files. Not part of git. |
 
 ## What you need
@@ -979,6 +980,30 @@ folder: it goes to a working file in `sent/` next to the server (only the
 latest one is kept), named as in the name field. It is greyed out while the
 machine runs or TNG isn't connected. Starting
 the program always happens at the machine. The last values entered are remembered in the browser.
+
+**Surface more…** is for when the program didn't reach the lowest part of the
+top. Instead of setting Z again on the new surface and loading the same
+program, it loads the last program again, deeper, from the same Z zero:
+
+1. Press **Surface more…** under Save and Load. It continues the last program
+   loaded into the machine from this page (on any device).
+2. Type how much more to remove, e.g. `0.5`. It shows what the new program
+   does: from where the last one ended to the new depth (Z−3 → Z−3.5), the
+   passes (split by the step-down), the total removed and the run time.
+3. **Load into machine** loads it, named after the first program, e.g.
+   `surface_oak_600x200_3mm_more_to_Z-3.5.nc`, and start it at the machine.
+   Again for more: each one continues from the last.
+
+The new program has the same stock, bit, feeds and path as the last one (not
+the form's values, if they were changed since). It starts at the last one's
+depth, without cutting the air above it, and keeps its safe height above the
+stock's original top, where the parts not yet surfaced still stand.
+
+It refuses when Z zero has moved since the last program was loaded (Z touched
+off or set again: it would cut from the wrong height; make a new program from
+the form instead), when it would cut through the stock, and while the machine
+runs. A different tool than then is pointed out: a changed bit has a different
+length. The Pi keeps the last program in `surfacing_last.json`.
 
 ### Stock & Bit
 

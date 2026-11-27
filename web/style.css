@@ -1223,6 +1223,11 @@ span.ptab::after { display: none; }
 /* Save and Load into machine: side by side, the same size */
 .pl-acts { display: flex; gap: 8px; }
 .pl-acts .vbtn { flex: 1 1 0; min-width: 0; justify-content: center; }
+/* Surface more…: on its own row, under Save and Load (the last program loaded, deeper) */
+.pl-more { justify-content: center; width: 100%; }
+.more-dlg { width: min(480px, calc(100vw - 32px)); }
+.more-dlg .pl-sum { font-size: 13px; }
+.more-dlg .pl-msg { margin: 0; }
 .pl-msg { font-size: 13px; min-height: 18px; }
 .pl-msg:empty { display: none; }
 .pl-msg.ok { color: var(--md-success); }

@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Dev: the machine</title>
+<!-- Dev mode's page for the simulated machine (server.py serves it at /dev, in dev mode only): what the
+     operator would do at the machine, which the dashboard can't - start a loaded program, stop it, set Z again. -->
+<style>
+  :root { color-scheme: light dark; --bg: #f4f6fa; --card: #fff; --line: #d5dbe5; --text: #1b2330; --muted: #5d6878; --accent: #0b6bcb; --ok: #1a7f37; }
+  @media (prefers-color-scheme: dark) { :root { --bg: #11151c; --card: #1a2029; --line: #2c3542; --text: #e4e9f0; --muted: #98a3b3; --accent: #5aa9ff; --ok: #5cd27a; } }
+  body { margin: 0; padding: 16px; background: var(--bg); color: var(--text); font: 14px/1.4 system-ui, sans-serif; }
+  h1 { font-size: 20px; margin: 0 0 4px; } h2 { font-size: 15px; margin: 0 0 10px; }
+  p.note { color: var(--muted); margin: 0 0 16px; max-width: 760px; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 16px; max-width: 1000px; }
+  section { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; }
+  dl { display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; margin: 0; } dt { color: var(--muted); } dd { margin: 0; font-family: ui-monospace, monospace; overflow-wrap: anywhere; }
+  .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-top: 10px; }
+  button { font: inherit; padding: 6px 12px; border-radius: 6px; border: 1px solid var(--line); background: transparent; color: var(--text); cursor: pointer; }
+  button:hover { border-color: var(--accent); } button.main { background: var(--accent); border-color: var(--accent); color: #fff; }
+  input { font: inherit; width: 90px; padding: 5px 8px; border-radius: 6px; border: 1px solid var(--line); background: transparent; color: var(--text); }
+  #msg { min-height: 20px; color: var(--ok); margin-top: 10px; } #msg.err { color: #d33; }
+  a { color: var(--accent); }
+</style></head><body>
+<h1>Dev: the machine</h1>
+<p class="note">The simulated machine of dev mode, as if you were standing at it (dev/machine.html). A program loaded from
+the dashboard (Surfacing's Load into machine, Surface more, the Files tab) waits here until you start it, as in TNG.
+<a href="/">Back to the dashboard</a></p>
+<div class="grid">
+<section><h2>Now</h2>
+  <dl id="now"></dl>
+  <div class="row">
+    <button class="main" data-act="start">Start the loaded program</button>
+    <button data-act="stop">Stop and wait</button>
+    <button data-act="demo">Demo part, in a loop</button>
+  </div>
+</section>
+<section><h2>Z zero</h2>
+  <p class="note" style="margin:0 0 6px">As if Z were set again at the machine (touched off on the new surface, or a bit change):
+  the same machine height then reads differently. Surface more must refuse to continue after this.</p>
+  <div class="row"><label>Move it by <input id="dz" type="number" step="0.1" value="-0.5"> mm (− = lower)</label><button data-act="zero">Move the Z zero</button></div>
+</section>
+</div>
+<p id="msg" aria-live="polite"></p>
+<script>
+const $ = (id) => document.getElementById(id);
+const esc = (t) => String(t ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const f3 = (v) => (v == null ? '–' : (Math.round(v * 1000) / 1000).toString());
+async function load() {
+  try {
+    const s = await (await fetch('/api/state', { cache: 'no-store' })).json();
+    const w = s.work || [], m = s.machine || [];
+    const state = s.estop ? 'E-STOP' : s.running ? 'running' : s.idle ? 'idle, waiting' : '–';
+    $('now').innerHTML = [['Program', s.file], ['State', state], ['Line', `${s.line ?? '–'} / ${s.line_count ?? '–'}`],
+      ['Work Z', f3(w[2])], ['Z zero (work − machine)', w.length > 2 && m.length > 2 ? f3(w[2] - m[2]) : '–']]
+      .map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join('');
+  } catch { $('now').innerHTML = '<dt>Server</dt><dd>not reachable</dd>'; }
+}
+document.addEventListener('click', async (e) => {
+  const b = e.target.closest('button[data-act]');
+  if (!b) return;
+  const body = { action: b.dataset.act, z: Number($('dz').value) };
+  const r = await fetch('/api/dev/machine', { method: 'POST', headers: { 'X-CNC-Control': '1', 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  const d = await r.json().catch(() => ({ ok: false, message: 'HTTP ' + r.status }));
+  $('msg').textContent = d.message || (d.ok ? 'Done' : 'Failed');
+  $('msg').className = d.ok ? '' : 'err';
+  load();
+});
+load(); setInterval(load, 1000);
+</script></body></html>

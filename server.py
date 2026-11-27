@@ -3150,6 +3150,7 @@ SURF_DEFAULTS_FILE = os.path.join(DATA_DIR, "surfacing_defaults.json")   # the /
 OLD_PRESETS_FILE = os.path.join(DATA_DIR, "planing_presets.json")
 OLD_BITS_FILE = os.path.join(DATA_DIR, "planing_bits.json")
 SENT_DIR = os.path.join(DATA_DIR, "sent")    # programs loaded in TNG without being saved (/api/tng/send)
+SURF_LAST_FILE = os.path.join(DATA_DIR, "surfacing_last.json")   # the last surfacing program loaded (Surface more)
 MAX_SEND_BYTES = 20 * 2**20
 DEFAULT_NAME = "PlanetCNC"
 OLD_DEFAULT_NAMES = ("CNC Monitor",)   # earlier defaults, saved in settings.json: shown as the new one
@@ -3488,11 +3489,54 @@ class SurfacingDefaults:
             return dict(self.values)
 
 
+def work_z_offset(state):
+    """Work Z minus machine Z: where TNG's Z zero is. It changes when Z is set again (touched off, zeroed)
+    or the tool length changes; None when TNG doesn't report the positions."""
+    w, m = state.get("work") or [], state.get("machine") or []
+    try:
+        return round(float(w[2]) - float(m[2]), 4)
+    except (IndexError, TypeError, ValueError):
+        return None
+
+
+class SurfacingLast:
+    """The last program the /surfacing page loaded into TNG, for its Surface more button: the values it was
+    made from, where its last pass was (finalTop), and TNG's Z zero and tool when it was loaded, so a Z
+    zero set again since is noticed. Kept in surfacing_last.json, so any device can continue from it."""
+
+    def __init__(self, path):
+        self.path = path
+        self.lock = threading.Lock()
+        self.last = None
+        try:
+            with open(path, encoding="utf-8") as f:
+                last = json.load(f)
+            self.last = last if isinstance(last, dict) and isinstance(last.get("params"), dict) else None
+        except FileNotFoundError:
+            pass
+        except (OSError, ValueError) as e:
+            log_files.warning("cannot read %s: %s - Surface more starts from the next program loaded", path, e)
+
+    def get(self):
+        with self.lock:
+            return dict(self.last) if self.last else None
+
+    def set(self, last):
+        with self.lock:
+            tmp = self.path + ".tmp"
+            with open(tmp, "w", encoding="utf-8") as f:
+                json.dump(last, f, indent=1)
+            os.replace(tmp, self.path)
+            self.last = last
+            return dict(last)
+
+
 HUB = Hub()
 TUNING = None
 PRESETS = None
 BITS = None
 SURF_DEFAULTS = None
+SURF_LAST = None
 CAMERA = None
 SYSTEM = None
 UPDATER = None
@@ -3616,6 +3660,18 @@ class Handler(BaseHTTPRequestHandler):
             self._json(200, {"ok": True, "presets": PRESETS.list()})
         elif path in ("/api/surfacing/bits", "/api/planing/bits"):
             self._json(200, {"ok": True, "presets": BITS.list()})
+        elif path == "/dev" and DEV_MODE:
+            # Dev mode's page for the simulated machine (dev/machine.html): stop, start, move the Z zero
+            try:
+                with open(os.path.join(APP_DIR, "dev", "machine.html"), "rb") as f:
+                    self._send(200, f.read(), "text/html; charset=utf-8")
+            except OSError:
+                self._send(404, "dev/machine.html not found", "text/plain")
+        elif path == "/api/surfacing/last":
+            state = HUB.snapshot()[1]
+            self._json(200, {"ok": True, "last": SURF_LAST.get(),
+                             "now": {"zOffset": work_z_offset(state), "tool": state.get("tool"),
+                                     "online": state["bridge_online"]}})
         elif path == "/api/surfacing/defaults":
             self._json(200, {"ok": True, "values": SURF_DEFAULTS.get()})
         elif path == "/api/shop/choices":
@@ -3657,6 +3713,10 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/tng/send":
             if self._require_writer():
                 self._tng_send()
+            return
+        if path == "/api/dev/machine" and DEV_MODE and DEMO_RUNNING:
+            if self._require_writer():
+                self._dev_machine()
             return
         if path == "/api/telegram/test":
             if self._require_writer():
@@ -3908,6 +3968,38 @@ class Handler(BaseHTTPRequestHandler):
         result = self._open_in_tng(full)
         self._json(200 if result["ok"] else 409, result)
 
+    def _dev_machine(self):
+        """Dev mode only: what the operator would do at the machine. {"action": "stop" | "start" | "demo" |
+        "zero", "z": mm}: stop the job and wait; start the loaded program; back to the demo part in a loop;
+        move the Z zero by z mm (as if Z were set again: to try Surface more's check)."""
+        try:
+            data = json.loads(self._read_body() or b"{}")
+            action, z = str(data.get("action") or ""), float(data.get("z") or 0)
+        except (ValueError, TypeError, AttributeError):
+            self._json(400, {"ok": False, "message": "expected {action, z}"})
+            return
+        if action == "stop":
+            DEMO["hold"] = True
+            msg = "job stopped, the machine waits"
+        elif action == "start":
+            DEMO_START.set()
+            DEMO["hold"] = False
+            msg = "started: %s" % os.path.basename(DEMO["path"])
+        elif action == "demo":
+            demo_own()
+            DEMO["hold"] = False
+            DEMO_START.set()
+            msg = "back to the demo part, in a loop"
+        elif action == "zero" and math.isfinite(z) and z:
+            DEMO_OFFSET[2] += z      # machine - work: the same machine height now reads z mm lower in work Z
+            msg = "Z zero moved by %+.3f mm" % z
+        else:
+            self._json(400, {"ok": False, "message": "unknown action"})
+            return
+        HUB.log("info", "Dev machine: %s" % msg)
+        self._json(200, {"ok": True, "message": msg, "file": DEMO["path"], "hold": DEMO["hold"],
+                         "zOffset": -DEMO_OFFSET[2]})
+
     def _tng_send(self):
         """POST /api/tng/send {"name": "surface.nc", "text": "<G-code>"}: load a program in TNG without
         saving it in the Files folder.
@@ -3919,9 +4011,21 @@ class Handler(BaseHTTPRequestHandler):
             data = json.loads(self._read_body() or b"{}")
             text = str(data.get("text") or "")
             name = os.path.basename(str(data.get("name") or "").replace("\\", "/")).strip()
+            surf = data.get("surfacing")
         except (ValueError, AttributeError):
             self._json(400, {"ok": False, "message": "expected JSON with a name and a text"})
             return
+        # From the /surfacing page: what the program was made from, kept for Surface more
+        if surf is not None:
+            try:
+                if not isinstance(surf.get("params"), dict) or len(json.dumps(surf["params"])) > 8000:
+                    raise ValueError
+                final_top, top = float(surf["finalTop"]), float(surf["top"])
+                if not (math.isfinite(final_top) and math.isfinite(top)):
+                    raise ValueError
+            except (ValueError, TypeError, KeyError, AttributeError):
+                self._json(400, {"ok": False, "message": "surfacing: expected params, finalTop and top"})
+                return
         if not text.strip():
             self._json(400, {"ok": False, "message": "empty program"})
             return
@@ -3936,6 +4040,25 @@ class Handler(BaseHTTPRequestHandler):
             # Never touch the file of a program that may be running
             self._json(409, {"ok": False, "message": "the machine is running - send it when it has stopped"})
             return
+        z_offset = work_z_offset(state)
+        last = SURF_LAST.get() if surf is not None and surf.get("more") else None
+        if surf is not None and surf.get("more"):
+            # Surface more continues from where the last program ended, from the same Z zero: refuse if Z was
+            # set again since (it would cut from the wrong height), or if it doesn't go deeper than before
+            why = ("there is no earlier surfacing program to continue from" if not last
+                   else "TNG doesn't report the machine's position: can't check the Z zero" if z_offset is None
+                   or last.get("zOffset") is None
+                   else "Z zero is %.3g mm %s than when %s was loaded (Z was set again): Surface more would cut "
+                        "from the wrong height - make a new program with the form instead"
+                        % (abs(z_offset - last["zOffset"]), "lower" if z_offset > last["zOffset"] else "higher",
+                           last.get("name"))
+                   if abs(z_offset - last["zOffset"]) > 0.005
+                   else "it must go deeper than the last program (Z%s)" % last.get("finalTop")
+                   if final_top >= float(last.get("finalTop", 0)) - 1e-6 else "")
+            if why:
+                log_files.warning("Surface more refused: %s", why)
+                self._json(409, {"ok": False, "message": why})
+                return
         full = os.path.join(SENT_DIR, name)
         try:
             os.makedirs(SENT_DIR, exist_ok=True)
@@ -3953,6 +4076,18 @@ class Handler(BaseHTTPRequestHandler):
             self._json(500, {"ok": False, "message": "could not write the program: %s" % e})
             return
         result = self._open_in_tng(full)
+        if result["ok"] and surf is not None:
+            more = bool(surf.get("more"))
+            record = {"name": name, "time": time.time(), "params": surf["params"], "top": top, "finalTop": final_top,
+                      "zOffset": z_offset, "tool": state.get("tool"),
+                      "first": last.get("first") or last.get("name") if more else name,
+                      "more": (int(last.get("more") or 0) + 1) if more else 0}
+            try:
+                result["surfacing_last"] = SURF_LAST.set(record)
+            except OSError as e:
+                log_files.error("cannot save %s: %s", SURF_LAST_FILE, e)
+            log_files.info("surfacing program loaded: %s, last pass at Z%s%s", name, final_top,
+                           " (Surface more, from Z%s)" % last.get("finalTop") if more else "")
         self._json(200 if result["ok"] else 409, result)
 
     def _open_in_tng(self, full):
@@ -4877,6 +5012,11 @@ def demo_moves(text):
 
 
 DEMO_ESTOP = threading.Event()   # the dashboard's E-stop in demo mode
+# The demo machine's program, as TNG's: its own demo part, or one loaded from the dashboard (Files, Surfacing).
+# hold: stopped, waiting idle with it (after a program was loaded, or when dev mode stops the job) until started
+# (dev mode: /api/dev/machine, the dev page /dev); demo: back to its own part, in a loop.
+DEMO = {"path": "C:/CNC/demo_part.nc", "text": "", "hold": False, "own": True}
+DEMO_START = threading.Event()
 DEMO_ESTOP_HOLD = 8.0            # seconds before the simulated operator releases it "at the machine"
 
 
@@ -4889,6 +5029,17 @@ def demo_commands():
             if c.get("op") == "estop":
                 DEMO_ESTOP.set()
                 results.append({"id": c["id"], "ok": True, "message": "E-stop engaged (demo)"})
+            elif c.get("op") == "open":
+                # As TNG: the program is loaded and the machine waits with it, until it is started
+                try:
+                    with open(c.get("path") or "", encoding="utf-8", errors="replace") as f:
+                        text = f.read()
+                except OSError as e:
+                    results.append({"id": c["id"], "ok": False, "message": "demo: cannot read it: %s" % e})
+                    continue
+                DEMO.update(path=c["path"], text=text, hold=True, own=False)
+                HUB.set_program(c["path"], text)
+                results.append({"id": c["id"], "ok": True, "message": "loaded (demo)"})
             else:
                 results.append({"id": c["id"], "ok": True, "message": "demo: %s accepted" % c.get("op")})
         HUB.add_results(results)
@@ -4898,64 +5049,106 @@ def demo_estop(pos, line_no, line_count):
     """Hold the demo machine in E-stop for a while, as if someone then released it at the machine."""
     end = time.time() + DEMO_ESTOP_HOLD
     while time.time() < end:
-        HUB.set_state({"work": pos + [0.0] * 6, "machine": [pos[0] + 120.0, pos[1] + 80.0, pos[2] - 40.0] + [0.0] * 6,
+        HUB.set_state({"work": pos + [0.0] * 6, "machine": demo_machine(pos),
                        "line": line_no, "line_count": line_count, "feed": 0.0, "spindle": 0.0, "tool": 1,
                        "units": "mm", "coordsys": "G54", "running": False, "paused": False, "estop": True,
-                       "idle": False, "limits": DEMO_LIMITS, "file": "C:/CNC/demo_part.nc", "bridge_protocol": ESTOP_PROTOCOL})
+                       "idle": False, "limits": DEMO_LIMITS, "file": DEMO["path"], "bridge_protocol": OPEN_PROTOCOL})
         time.sleep(0.1)
     DEMO_ESTOP.clear()
 
 
-# The demo machine's travel, in machine coordinates (work = machine - (120, 80, -40) in the demo)
+# The demo machine's travel, in machine coordinates (work = machine - DEMO_OFFSET)
 DEMO_LIMITS = {"min": [0.0, 0.0, -110.0], "max": [800.0, 600.0, 0.0]}
+DEMO_OFFSET = [120.0, 80.0, -40.0]   # machine - work; dev mode can move the Z zero (/api/dev/rezero)
+DEMO_RUNNING = False
 
 
-def run_demo():
+def demo_machine(pos):
+    return [pos[k] + DEMO_OFFSET[k] for k in range(3)] + [0.0] * 6
+
+
+def demo_own():
+    """Back to the demo's own part, run in a loop."""
     text = demo_program()
-    HUB.set_program("C:/CNC/demo_part.nc", text)
-    moves = demo_moves(text)
-    line_count = len(text.splitlines())
+    DEMO.update(path="C:/CNC/demo_part.nc", text=text, own=True)
+    HUB.set_program(DEMO["path"], text)
+
+
+def demo_idle(pos, line, line_count):
+    HUB.set_state({"work": pos + [0.0] * 6, "machine": demo_machine(pos),
+                   "line": line, "line_count": line_count, "feed": 0.0,
+                   "spindle": 0.0, "tool": 1, "units": "mm", "coordsys": "G54",
+                   "running": False, "paused": False, "estop": False, "idle": True,
+                   "limits": DEMO_LIMITS, "file": DEMO["path"], "bridge_protocol": OPEN_PROTOCOL})
+
+
+def run_demo(idle=False):
+    """The demo machine: its own part in a loop, a few seconds idle between runs. A program loaded from the
+    dashboard is shown and waited with, as TNG does, until started (dev mode: the dev page /dev); it runs
+    once, then waits again. idle: start waiting instead of cutting (dev/run.py --idle)."""
+    global DEMO_RUNNING
+    DEMO_RUNNING = True
+    demo_own()
+    DEMO["hold"] = idle
+    pos, line = [0.0, 0.0, 25.0], 0
     while True:
-        pos = [0.0, 0.0, 25.0]
+        text = DEMO["text"]
+        while DEMO["hold"] and not DEMO_START.is_set():     # waiting to be started
+            if DEMO["text"] is not text:                     # another program loaded: at its start
+                text, line = DEMO["text"], 0
+            if DEMO_ESTOP.is_set():
+                demo_estop(pos, line, len(text.splitlines()))
+            demo_idle(pos, line, len(text.splitlines()))
+            time.sleep(0.1)
+        DEMO_START.clear()
+        DEMO["hold"] = False
+        text = DEMO["text"]
+        moves = demo_moves(text)
+        line_count = len(text.splitlines())
+        if DEMO["own"]:
+            pos = [0.0, 0.0, 25.0]
         start = time.time()
+        line = 0
         for line_no, x, y, z, rapid in moves:
             if DEMO_ESTOP.is_set():
                 demo_estop(pos, line_no, line_count)
+                break
+            if DEMO["hold"] or DEMO["text"] is not text:   # stopped, or another program (dev page)
                 break
             feed = 5000.0 if rapid else 1500.0
             dist = math.dist(pos, (x, y, z))
             steps = max(1, int(dist / (feed / 60.0) / 0.1))
             p, target = pos, [x, y, z]
             for i in range(1, steps + 1):
-                if DEMO_ESTOP.is_set():
-                    target = p  # stopped mid-move: the next round sees the E-stop
+                if DEMO_ESTOP.is_set() or DEMO["hold"] or DEMO["text"] is not text:
+                    target = p  # stopped mid-move: the next round sees why
                     break
                 p = [pos[k] + ((x, y, z)[k] - pos[k]) * i / steps for k in range(3)]
                 HUB.set_state({
                     "work": p + [0.0] * 6,
-                    "machine": [p[0] + 120.0, p[1] + 80.0, p[2] - 40.0] + [0.0] * 6,
+                    "machine": demo_machine(p),
                     "line": line_no, "line_count": line_count,
                     "feed": feed, "spindle": 12000.0, "tool": 1, "units": "mm",
                     "coordsys": "G54", "running": True, "paused": False, "limits": DEMO_LIMITS,
-                    "estop": False, "idle": False, "file": "C:/CNC/demo_part.nc",
-                    "elapsed": time.time() - start, "time_to_end": None, "bridge_protocol": ESTOP_PROTOCOL,
+                    "estop": False, "idle": False, "file": DEMO["path"],
+                    "elapsed": time.time() - start, "time_to_end": None, "bridge_protocol": OPEN_PROTOCOL,
                 })
                 time.sleep(0.1)
-            pos = target
+            pos, line = target, line_no
         else:
+            line = line_count
             if DEMO_ESTOP.is_set():  # pressed during the last move
                 demo_estop(pos, line_count, line_count)
-        for _ in range(30):  # idle a few seconds between runs
+        if not DEMO["own"]:
+            DEMO["hold"] = True      # a loaded program runs once, then waits to be started again
+            continue
+        for _ in range(30):          # the demo part: idle a few seconds between runs
+            if DEMO["hold"] or DEMO["text"] is not text:
+                break
             if DEMO_ESTOP.is_set():
                 demo_estop(pos, line_count, line_count)
                 break
-            HUB.set_state({"work": pos + [0.0] * 6,
-                           "machine": [pos[0] + 120.0, pos[1] + 80.0, pos[2] - 40.0] + [0.0] * 6,
-                           "line": line_count, "line_count": line_count, "feed": 0.0,
-                           "spindle": 0.0, "tool": 1, "units": "mm", "coordsys": "G54",
-                           "running": False, "paused": False, "estop": False, "idle": True,
-                           "limits": DEMO_LIMITS,
-                           "file": "C:/CNC/demo_part.nc", "bridge_protocol": ESTOP_PROTOCOL})
+            demo_idle(pos, line_count, line_count)
             time.sleep(0.1)
 
 
@@ -5088,11 +5281,12 @@ def main():
             log_files.warning("folder %s not found, file view disabled", files_dir)
     apply_files_dir()
 
-    global CAMERA, SYSTEM, UPDATER, UPDATES_OFF_REASON, TUNING, PRESETS, BITS, SURF_DEFAULTS, OS_PACKAGES, NOTIFY, TIMELAPSE, HA, AIR, SHOP
+    global CAMERA, SYSTEM, UPDATER, UPDATES_OFF_REASON, TUNING, PRESETS, BITS, SURF_DEFAULTS, OS_PACKAGES, NOTIFY, TIMELAPSE, HA, AIR, SHOP, SURF_LAST
     TUNING = TuningLog(TUNING_FILE)
     PRESETS = SurfacingPresets(PRESETS_FILE, old_path=OLD_PRESETS_FILE)
     BITS = SurfacingPresets(BITS_FILE, keys=("d",), what="bit", what_plural="bits", old_path=OLD_BITS_FILE)
     SURF_DEFAULTS = SurfacingDefaults(SURF_DEFAULTS_FILE)
+    SURF_LAST = SurfacingLast(SURF_LAST_FILE)
     threading.Thread(target=watch_bridge, name="watch-bridge", daemon=True).start()
     threading.Thread(target=heartbeat, name="heartbeat", daemon=True).start()
     if SystemStats.available():
@@ -5130,7 +5324,8 @@ def main():
     if args.demo:
         if not SYSTEM:
             SYSTEM = DemoStats()
-        threading.Thread(target=run_demo, daemon=True).start()
+        # dev/run.py --idle: the machine waits instead of cutting its demo part
+        threading.Thread(target=run_demo, args=(os.environ.get("PCNC_DEMO_IDLE") == "1",), daemon=True).start()
         threading.Thread(target=demo_commands, daemon=True).start()
 
     try:

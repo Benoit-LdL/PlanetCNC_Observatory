@@ -248,6 +248,10 @@ surfacing_bits.json.tmp
 surfacing_defaults.json
 surfacing_defaults.json.tmp
 
+# The last program the /surfacing page loaded into TNG (for Surface more), saved on the Pi
+surfacing_last.json
+surfacing_last.json.tmp
+
 # The same, under the page's old name (Planing): the server renames them when it starts
 planing_presets.json
 planing_presets.json.tmp
