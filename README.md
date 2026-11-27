@@ -276,6 +276,7 @@ default the server only accepts a bridge from the Pi itself.
 | `update.sh` | Gets the latest version from GitHub and copies the bridge files into TNG's profile. |
 | `tools/setup-sudo.sh` | Optional: lets the System page upgrade OS packages and reboot the Pi (see [step 7](#7-optional-allow-os-upgrades-and-reboot-from-the-dashboard)). |
 | `tools/screenshots.py` | Retakes the README screenshots from the demo (on a PC, not needed on the Pi). |
+| `dev/` | Dev mode: `python dev/run.py` runs the whole app without TNG, with a fake Home Assistant and a fake Telegram, to try the interface on a PC (see [dev/README.md](dev/README.md); not needed on the Pi). |
 | `tools/machine_model.py` | Makes the light machine model `web/machine/evo-m.glb` from the complete CAD export (on a PC, not needed on the Pi; see [The machine in the 3D view](#the-machine-in-the-3d-view)). |
 | `media/` | The animation and screenshots in this README. |
 | `web/` | The pages (HTML, CSS, JavaScript). `style.css` holds the look of every page, day and night; `theme-boot.js` sets the day / night mode before a page is drawn; `fonts/` are Roboto and Roboto Mono, `sky.svg` the faint stars behind the cards (moved by `topbar-boot.js` as the page scrolls). `tune.js` reads and rewrites programs for the Feeds & steps window; `system-ui.js` holds the E-stop button and the System page (`system.html`, `system.js`); `topbar-boot.js` draws the top bar and the menu (and runs the day / night switch, the logo) before each page is shown, and `nav.js` keeps them current; `help.js` the **?** help popups in Settings; `settings.html` and `settings.js` the Settings page; `materials.html` and `materials.js` the Stock & Bit page (stocks and surfacing bits); `camera.html` is the camera page on its own; `mjpeg.js` reads the camera stream for both (so the frames can be counted); `surfacing.html`, `surfacing.js` and `surfacing-gcode.js` are the Surfacing page; `machine/evo-m.glb` is the machine drawn in the 3D view. |
@@ -346,7 +347,9 @@ differ). That address is your Pi's `<pi-address>`; keep it for later. You
 should see the demo part being cut. Press Ctrl+C to stop the server.
 
 The demo also runs on any PC with Python 3.8+, without TNG, if you just want
-to look at the dashboard. `hostname -I` on the Pi also shows its address.
+to look at the dashboard. For the whole app (Home Assistant, Telegram, a
+camera) without a machine, use dev mode: `python dev/run.py`, see
+[dev/README.md](dev/README.md). `hostname -I` on the Pi also shows its address.
 
 ### 4. Enable Python in TNG
 
@@ -1627,7 +1630,7 @@ run `sudo systemctl restart planetcnc-web`.
 | `--log-max-mb 100` | 50 | Most disk space the log files may use. |
 | `--log-keep-days 14` | 30 | Delete log files older than this. |
 | `--debug` | off | Detailed logging from the start. |
-| `--demo` | off | Simulated machine, for trying the dashboard without TNG. |
+| `--demo` | off | Simulated machine, for trying the dashboard without TNG. [Dev mode](dev/README.md) (`python dev/run.py`) runs it with a fake Home Assistant, a fake Telegram and a test camera. |
 
 Bridge settings (`SERVER_URL`, `TOKEN`, update interval) are at the top of
 `bridge/planetcnc_bridge.py`. `SERVER_URL` stays `http://127.0.0.1:8080` as

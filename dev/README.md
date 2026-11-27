@@ -1,0 +1,85 @@
+# Dev mode
+
+The whole app without TNG or a machine, on any computer with Python 3.8+. Use it to
+try the interface, or a change to it, before it goes to the Pi.
+
+```
+python dev/run.py
+```
+
+Then open:
+
+| Page | Address | What it is |
+|---|---|---|
+| Dashboard | http://localhost:8090 | The app, with a simulated machine running a job in a loop. |
+| Fake Home Assistant | http://localhost:8091 | The air-quality sensor and the shop devices the app reads and switches. |
+| Fake Telegram | http://localhost:8092 | The bot's chat: its messages, photos and buttons. |
+
+Ctrl+C stops everything. To try it on a phone, open the dashboard at this
+computer's network address on port 8090 (the server prints it; the fake pages
+stay on this computer).
+
+## What you get
+
+- **The machine:** `server.py --demo` runs a job in a loop: the position, the
+  G-code line, progress, the Console, the E-stop (it holds for a few seconds,
+  as if someone released it at the machine).
+- **Camera:** when ffmpeg is installed, its test picture stands in for a
+  webcam: the camera panel, the Telegram photos and the job timelapse all work.
+  Without ffmpeg (or with `--no-camera`) there is no camera.
+- **Home Assistant:** `dev/fake_ha.py` with a SEN55 sensor (PM1, PM2.5, PM4,
+  PM10, VOC, NOx, temperature, humidity) and devices: an air filter (a fan, with
+  a speed), a dust extractor plug, the ceiling light, a compressor that is
+  unavailable, a radio and an on/off helper that are not set up in the app yet
+  (to try adding them in Settings). Its page sets:
+  - the air readings: **Clean**, **Raised** or **High** in one click, or one
+    value at a time (the air alert, the rings' colours, the "Air quality high"
+    Telegram message);
+  - a device on, off or **unavailable**, or **remove** it (deleted in Home
+    Assistant: "Not found");
+  - **Offline**: every call fails, as when Home Assistant is down.
+- **Telegram:** `dev/fake_telegram.py`. The bot's messages appear in its chat
+  page: job started and finished, progress, the timelapse, the air alert. Type
+  `/status`, `/photo`, `/devices` or `/help` (or press them under the text
+  field), and press the buttons of the `/devices` message.
+- **MQTT** stays off: set it up in Settings if you have a broker to try.
+
+## Your real setup is safe
+
+- Everything dev mode saves goes in `dev/data` (not part of git): settings,
+  presets, the Feeds log, timelapses, the logs, and the Files folder (with a
+  sample program). The `settings.json` next to `server.py` is never read or
+  written.
+- The app folder is your working copy, so in dev mode the System page doesn't
+  update it (no `update.sh`, no rollback), and doesn't reboot or shut down the
+  computer.
+- The fakes listen on this computer only (127.0.0.1) and never reach the real
+  Home Assistant or Telegram.
+
+## Options
+
+| Option | What it does |
+|---|---|
+| `--reset` | Start again from fresh dev settings: deletes `dev/data` first. |
+| `--port 8190` | Another port for the dashboard; the fakes take the next two (8191, 8192). |
+| `--no-camera` | No test-picture camera. |
+
+The first start writes the dev settings: the machine named "Dev machine",
+Home Assistant and Telegram pointed at the fakes, four shop devices, a
+timelapse photo every 5 s. What you then change in Settings is kept until
+`--reset`.
+
+## How it works
+
+`run.py` starts the two fakes and `server.py --demo` with:
+
+| Variable | Value | Effect |
+|---|---|---|
+| `PCNC_DEV=1` | | Dev mode: no updates, no reboot or shut down. |
+| `PCNC_DATA_DIR` | `dev/data` | Where the server keeps what it saves (default: next to `server.py`). |
+| `PCNC_TELEGRAM_API` | `http://127.0.0.1:8092` | Where the bot's messages go (default: Telegram). |
+
+and `--log-dir dev/data/logs --files-dir dev/data/files`, plus
+`--camera-cmd "ffmpeg … testsrc2 …"` for the camera. Each fake also runs on
+its own (`python dev/fake_ha.py 8091`), for example next to a server started
+by hand.

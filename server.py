@@ -947,6 +947,12 @@ class SystemStats:
 # ---------------------------------------------------------------------------
 
 APP_DIR = os.path.dirname(os.path.abspath(__file__))
+# Where the settings, the logs of feeds, the presets, the timelapses... are kept: next to this file, or
+# elsewhere for a trial run (dev/run.py keeps them in dev/data, away from the real ones)
+DATA_DIR = os.environ.get("PCNC_DATA_DIR") or APP_DIR
+# Dev mode (dev/run.py): the app folder is someone's working copy, so the dashboard must not update it
+# (update.sh merges and rolls back with git) nor reboot or shut down the computer
+DEV_MODE = os.environ.get("PCNC_DEV") == "1"
 UPDATE_SCRIPT = os.path.join(APP_DIR, "update.sh")
 UPDATE_CHECK_EVERY = 6 * 3600
 UPDATES_OFF_REASON = "updates are not available"
@@ -1246,7 +1252,8 @@ class OsPackages:
             time.sleep(OS_CHECK_EVERY)
 
 
-SEEN_FILE = os.path.join(APP_DIR, ".git", "pcnc_seen")   # the version and boot seen at the last start
+SEEN_FILE = (os.path.join(DATA_DIR, ".pcnc_seen") if DEV_MODE      # the version and boot seen at the last start
+             else os.path.join(APP_DIR, ".git", "pcnc_seen"))
 BOOT_ID = "/proc/sys/kernel/random/boot_id"               # a new one at each boot of the Pi
 STOP_ANNOUNCED = False                                   # a reboot / shut down was already reported
 
@@ -1295,6 +1302,8 @@ def power_action(action, who):
     cmd = SUDO_POWER.get(action)
     if not cmd:
         return {"ok": False, "message": "unknown action"}
+    if DEV_MODE:
+        return {"ok": False, "message": "not in dev mode: this would reboot or shut down this computer"}
     if not sudo_allowed(cmd):
         return {"ok": False, "message": "not allowed: run tools/setup-sudo.sh on the Pi once (see README)"}
     word = "Reboot" if action == "reboot" else "Shut down"
@@ -1334,7 +1343,7 @@ SNAPSHOT_WAIT = 8.0             # how long a photo may wait for the camera to st
 SNAPSHOT_WARMUP = 1.5           # a camera that was off needs a moment to set its exposure
 SNAPSHOT_HOLD = 30.0            # keep the camera running this long after a still was asked for: a program that
                                 # polls stills (Home Assistant: every 10 s) would otherwise restart it every time
-TIMELAPSE_DIR = os.path.join(APP_DIR, "timelapses")
+TIMELAPSE_DIR = os.path.join(DATA_DIR, "timelapses")
 TIMELAPSE_KEEP = 20             # finished timelapses kept on the Pi
 TIMELAPSE_MAX_FRAMES = 300      # frames kept per job: more are thinned out while recording
 TIMELAPSE_SECONDS = 20          # aimed length of the finished video
@@ -3129,18 +3138,18 @@ class HomeAssistant:
 
 
 # ---------------------------------------------------------------------------
-# Settings changed from the dashboard, kept in settings.json next to this file
+# Settings changed from the dashboard, kept in settings.json next to this file (DATA_DIR)
 # ---------------------------------------------------------------------------
 
-SETTINGS_FILE = os.path.join(APP_DIR, "settings.json")
-TUNING_FILE = os.path.join(APP_DIR, "tuning.json")   # the feeds log, see TuningLog
-PRESETS_FILE = os.path.join(APP_DIR, "surfacing_presets.json")   # material presets of the /surfacing page
-BITS_FILE = os.path.join(APP_DIR, "surfacing_bits.json")         # surfacing bits of the /surfacing page
-SURF_DEFAULTS_FILE = os.path.join(APP_DIR, "surfacing_defaults.json")   # the /surfacing page's "More settings"
+SETTINGS_FILE = os.path.join(DATA_DIR, "settings.json")
+TUNING_FILE = os.path.join(DATA_DIR, "tuning.json")   # the feeds log, see TuningLog
+PRESETS_FILE = os.path.join(DATA_DIR, "surfacing_presets.json")   # material presets of the /surfacing page
+BITS_FILE = os.path.join(DATA_DIR, "surfacing_bits.json")         # surfacing bits of the /surfacing page
+SURF_DEFAULTS_FILE = os.path.join(DATA_DIR, "surfacing_defaults.json")   # the /surfacing page's "More settings"
 # Their names before the page was called Surfacing (Planing): renamed when found, see SurfacingPresets
-OLD_PRESETS_FILE = os.path.join(APP_DIR, "planing_presets.json")
-OLD_BITS_FILE = os.path.join(APP_DIR, "planing_bits.json")
-SENT_DIR = os.path.join(APP_DIR, "sent")    # programs loaded in TNG without being saved (/api/tng/send)
+OLD_PRESETS_FILE = os.path.join(DATA_DIR, "planing_presets.json")
+OLD_BITS_FILE = os.path.join(DATA_DIR, "planing_bits.json")
+SENT_DIR = os.path.join(DATA_DIR, "sent")    # programs loaded in TNG without being saved (/api/tng/send)
 MAX_SEND_BYTES = 20 * 2**20
 DEFAULT_NAME = "PlanetCNC"
 OLD_DEFAULT_NAMES = ("CNC Monitor",)   # earlier defaults, saved in settings.json: shown as the new one
@@ -5064,6 +5073,8 @@ def main():
              ", under systemd" if os.environ.get("INVOCATION_ID") else "")
     LOG.info("logs: %s (at most %d MB, kept %d days%s)", LOGS.dir or "console only", args.log_max_mb,
              args.log_keep_days, ", detailed" if LOGS.debug_enabled() else "")
+    if DATA_DIR != APP_DIR or DEV_MODE:
+        LOG.info("data: %s%s", DATA_DIR, " (dev mode: no updates, no reboot or shut down)" if DEV_MODE else "")
     LOG.debug("options: %s", {k: ("***" if k == "token" and v else v) for k, v in vars(args).items()})
     CONFIG.line_offset = args.line_offset
     files_dir = args.files_dir
@@ -5086,11 +5097,12 @@ def main():
     threading.Thread(target=heartbeat, name="heartbeat", daemon=True).start()
     if SystemStats.available():
         SYSTEM = SystemStats()
-    if Updater.available():
+    if Updater.available() and not DEV_MODE:
         UPDATER = Updater()
         UPDATER.refresh(fetch=False)
     else:
-        UPDATES_OFF_REASON = ("git is not installed (sudo apt install git)" if not shutil.which("git") else
+        UPDATES_OFF_REASON = ("off in dev mode: the app folder is a working copy" if DEV_MODE else
+                              "git is not installed (sudo apt install git)" if not shutil.which("git") else
                               "%s is not a git clone - see README" % APP_DIR)
         log_update.warning(UPDATES_OFF_REASON)
     if OsPackages.available() and not args.demo:

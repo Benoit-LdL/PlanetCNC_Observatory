@@ -1,0 +1,160 @@
+"""Run the app in dev mode: the whole dashboard without TNG or a machine, to try the interface.
+
+    python dev/run.py              start (Ctrl+C stops everything)
+    python dev/run.py --reset      start from fresh dev settings (deletes dev/data first)
+    python dev/run.py --port 8190  another port (the fakes take the next two)
+
+What runs:
+  - server.py --demo: a simulated machine running a job in a loop (the E-stop works too), on port 8090;
+  - a fake Home Assistant (dev/fake_ha.py, port 8091) with a SEN55 air-quality sensor and a few shop devices,
+    and a page to change them: air readings, a device unavailable, Home Assistant offline;
+  - a fake Telegram (dev/fake_telegram.py, port 8092): the bot's messages in a chat page, where you can type
+    /status, /devices... and press its buttons;
+  - a test-picture camera when ffmpeg is installed (ffmpeg's own test pattern), for the camera panel, the
+    Telegram photos and the timelapse.
+
+Everything it saves (settings, presets, the feeds log, timelapses, logs, the Files folder) goes in dev/data,
+never in the real files next to server.py. The dashboard can't update the app folder (it is your working copy)
+or reboot or shut down this computer. MQTT stays off: set it up in Settings if you have a broker to try.
+Python standard library only.
+"""
+import argparse
+import json
+import os
+import shutil
+import signal
+import subprocess
+import sys
+import time
+import urllib.request
+
+DEV = os.path.dirname(os.path.abspath(__file__))
+APP = os.path.dirname(DEV)
+DATA = os.path.join(DEV, "data")
+sys.path.insert(0, DEV)
+from fake_ha import TOKEN as HA_TOKEN   # noqa: E402  (the fakes are next to this file)
+from fake_telegram import CHAT_ID       # noqa: E402
+
+# The dev settings, written at the first start (and after --reset); what you change in Settings is kept
+def first_settings(ha_port, tg_port):
+    return {
+        "name": "Dev machine",
+        "ha_url": "http://127.0.0.1:%d" % ha_port, "ha_token": HA_TOKEN, "air_prefix": "sensor.smart_sen55",
+        "shop_devices": [{"entity": "fan.air_filter", "name": "Air filter", "icon": "air"},
+                         {"entity": "switch.dust_extractor_plug", "name": "Dust extraction", "icon": "vacuum"},
+                         {"entity": "light.shop_ceiling", "name": "Shop ceiling", "icon": "light"},
+                         {"entity": "switch.compressor", "name": "Compressor", "icon": "plug"}],
+        "telegram_token": "123456:dev-fake-telegram-bot", "telegram_chat": str(CHAT_ID),
+        "timelapse_interval": 5,
+    }
+
+SAMPLE = """(A sample program in dev/data/files: a square pocket, 2 passes)
+G21 G90 G17
+T1 M6
+S12000 M3
+G0 Z5
+G0 X0 Y0
+G1 Z-1 F300
+G1 X40 F1200
+G1 Y40
+G1 X0
+G1 Y0
+G1 Z-2 F300
+G1 X40 F1200
+G1 Y40
+G1 X0
+G1 Y0
+G0 Z25
+M5
+M30
+"""
+
+
+def wait_for(url, seconds=20):
+    end = time.time() + seconds
+    while time.time() < end:
+        try:
+            urllib.request.urlopen(url, timeout=1).read()
+            return True
+        except OSError:
+            time.sleep(0.3)
+    return False
+
+
+def main():
+    ap = argparse.ArgumentParser(description="Run the app in dev mode (no TNG, no machine)")
+    ap.add_argument("--port", type=int, default=8090, help="the dashboard's port (the fakes use the next two)")
+    ap.add_argument("--reset", action="store_true", help="delete dev/data first: fresh dev settings")
+    ap.add_argument("--no-camera", action="store_true", help="no test-picture camera")
+    args = ap.parse_args()
+    ha_port, tg_port = args.port + 1, args.port + 2
+
+    if args.reset and os.path.isdir(DATA):
+        shutil.rmtree(DATA)
+        print("dev/data deleted")
+    files = os.path.join(DATA, "files")
+    os.makedirs(files, exist_ok=True)
+    if not os.listdir(files):
+        with open(os.path.join(files, "square_pocket.nc"), "w", encoding="utf-8") as f:
+            f.write(SAMPLE)
+    settings = os.path.join(DATA, "settings.json")
+    if not os.path.exists(settings):
+        with open(settings, "w", encoding="utf-8") as f:
+            json.dump(first_settings(ha_port, tg_port), f, indent=2)
+    else:   # another --port: the fakes moved with it
+        with open(settings, encoding="utf-8") as f:
+            s = json.load(f)
+        if s.get("ha_token") == HA_TOKEN and s.get("ha_url") != "http://127.0.0.1:%d" % ha_port:
+            s["ha_url"] = "http://127.0.0.1:%d" % ha_port
+            with open(settings, "w", encoding="utf-8") as f:
+                json.dump(s, f, indent=2)
+
+    env = dict(os.environ, PCNC_DEV="1", PCNC_DATA_DIR=DATA, PCNC_TELEGRAM_API="http://127.0.0.1:%d" % tg_port,
+               PYTHONIOENCODING="utf-8")
+    cmd = [sys.executable, os.path.join(APP, "server.py"), "--demo", "--port", str(args.port),
+           "--log-dir", os.path.join(DATA, "logs"), "--files-dir", files]
+    camera = "none"
+    if not args.no_camera and shutil.which("ffmpeg"):
+        # ffmpeg's test pattern as MJPEG, in real time (-re), like a webcam would send it
+        cmd += ["--camera-cmd", "ffmpeg -hide_banner -loglevel error -re -f lavfi -i testsrc2=size=1280x720:rate=10 "
+                                "-f mjpeg -q:v 7 -"]
+        camera = "ffmpeg test picture"
+    elif not args.no_camera:
+        cmd += ["--camera", "none"]
+        camera = "none (ffmpeg not installed)"
+    else:
+        cmd += ["--camera", "none"]
+
+    procs = []
+    try:
+        procs.append(subprocess.Popen([sys.executable, os.path.join(DEV, "fake_ha.py"), str(ha_port)], env=env))
+        procs.append(subprocess.Popen([sys.executable, os.path.join(DEV, "fake_telegram.py"), str(tg_port)], env=env))
+        procs.append(subprocess.Popen(cmd, cwd=APP, env=env, stdin=subprocess.DEVNULL))
+        if not wait_for("http://127.0.0.1:%d/api/state" % args.port):
+            print("The server didn't start: see the messages above (is port %d free?)" % args.port)
+            return 1
+        print("\n  Dev mode: no TNG, a simulated machine. Your real settings are not used (dev/data).\n"
+              "    Dashboard:            http://localhost:%d\n"
+              "    Fake Home Assistant:  http://localhost:%d   (air readings, devices, offline)\n"
+              "    Fake Telegram:        http://localhost:%d   (the bot's chat: /status, /devices...)\n"
+              "    Camera:               %s\n"
+              "  Ctrl+C stops everything.\n" % (args.port, ha_port, tg_port, camera), flush=True)
+        while all(p.poll() is None for p in procs):
+            time.sleep(0.5)
+        print("One of the dev processes stopped: stopping the others.")
+        return 1
+    except KeyboardInterrupt:
+        return 0
+    finally:
+        for p in procs:
+            if p.poll() is None:
+                p.send_signal(signal.SIGINT) if os.name != "nt" else p.terminate()
+        for p in procs:
+            try:
+                p.wait(5)
+            except subprocess.TimeoutExpired:
+                p.kill()
+
+
+if __name__ == "__main__":
+    sys.exit(main())
