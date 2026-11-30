@@ -855,6 +855,18 @@ span.ptab::after { display: none; }
             box-shadow: 0 4px 16px rgba(0, 0, 0, .3); font-size: 13px; line-height: 1.45; }
 .help-pop .set-help { margin: 0; color: var(--md-on-surface-variant); font-size: 13px; line-height: 1.45; }
 .help-pop code { font: 11px var(--mono); overflow-wrap: anywhere; }
+/* Popups fade in quickly when they open: the "?" help, the air rings' popup, the toasts (.help-pop), the
+   plug and air panels, and the dialogs. Shown by dropping [hidden] (display: none) or by opening, so the
+   animation replays on each opening, and not while one stays open (the air popup moving between rings). */
+@keyframes pop-fade { from { opacity: 0; } }
+@keyframes pop-rise { from { opacity: 0; transform: translateY(-4px); } }
+@keyframes dlg-in { from { opacity: 0; transform: scale(.97); } }
+@media (prefers-reduced-motion: no-preference) {
+  .help-pop { animation: pop-fade .12s ease-out; }
+  .shop-panel, .air-panel { animation: pop-rise .14s ease-out; }
+  dialog[open] { animation: dlg-in .16s ease-out; }
+  dialog[open]::backdrop { animation: pop-fade .16s ease-out; }
+}
 .log-files, .tg-chats { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 4px; font-size: 12px; }
 .log-files:empty, .tg-chats:empty { display: none; }
 .log-files li, .tg-chats li { display: grid; align-items: center; gap: 10px; padding: 6px 10px; border-radius: 8px; background: var(--md-surface-container); }
