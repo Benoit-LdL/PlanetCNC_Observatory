@@ -54,7 +54,10 @@ from collections import deque
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, quote, urlencode, urlparse
 
-WEB_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "web")
+from obs import app
+from obs.app import APP_DIR, CONFIG, DATA_DIR, DEV_MODE, WEB_DIR
+
+
 BRIDGE_TIMEOUT = 3.0  # seconds without an update before the bridge is reported offline
 COMMAND_TTL = 2.0      # a command the bridge hasn't picked up by then is dropped, never run late
 COMMAND_WAIT = 10.0    # how long a browser request waits for TNG's answer
@@ -270,7 +273,6 @@ class Streams:
 STREAMS = Streams()
 
 
-
 def _num(v, default=0.0):
     try:
         return float(v)
@@ -435,15 +437,15 @@ class Hub:
         if changed("job"):
             if new.get("job"):
                 self.log("info", "Job started: %s" % (new.get("file") or "program"))
-                if TUNING:
-                    TUNING.job_started(new.get("file"))
+                if app.TUNING:
+                    app.TUNING.job_started(new.get("file"))
             else:
                 took = ""
                 if self.job_started:
                     secs = int(time.time() - self.job_started)
                     took = " after %d:%02d:%02d" % (secs // 3600, secs // 60 % 60, secs % 60)
                 self.log("info", "Job ended at line %s of %s%s" % (new.get("line", "?"), new.get("line_count", "?"), took))
-                name = TUNING.job_ended(int(old.get("line") or 0), int(old.get("line_count") or 0)) if TUNING else None
+                name = app.TUNING.job_ended(int(old.get("line") or 0), int(old.get("line_count") or 0)) if app.TUNING else None
                 if name is not None:
                     self.log("ok", "%s has adjusted feeds: mark in the Feeds tab whether they worked" % name)
         if changed("paused"):
@@ -504,8 +506,8 @@ class Hub:
                     log_bridge.warning("no update from the bridge for %.1f s (TNG busy, or the Pi overloaded?)", gap)
                 if self.state:
                     self._log_changes(self.state, state)
-            if NOTIFY:  # also after a reconnect, so a job that ended meanwhile is noticed
-                NOTIFY.on_state(self.state, state)
+            if app.NOTIFY:  # also after a reconnect, so a job that ended meanwhile is noticed
+                app.NOTIFY.on_state(self.state, state)
             self.bridge_updates += 1
             self.last_state_time = time.time()
             self.state = state
@@ -536,14 +538,14 @@ class Hub:
         s["tool_view"] = {"enabled": bool(SETTINGS["tool_shape"]), "cam": SETTINGS["tool_cam"]}
         s["log_debug"] = LOGS.debug_enabled()
         s["files_enabled"] = bool(CONFIG.files_dir)
-        s["system"] = SYSTEM.latest if SYSTEM else None
-        s["air"] = AIR.view() if AIR else None
-        s["shop"] = SHOP.view() if SHOP else None
-        s["console_seq"] = HUB.console_seq
-        s["tuning_seq"] = TUNING.seq if TUNING else 0
+        s["system"] = app.SYSTEM.latest if app.SYSTEM else None
+        s["air"] = app.AIR.view() if app.AIR else None
+        s["shop"] = app.SHOP.view() if app.SHOP else None
+        s["console_seq"] = app.HUB.console_seq
+        s["tuning_seq"] = app.TUNING.seq if app.TUNING else 0
         s["file_rel"] = files_rel(s.get("file"))
-        s["update"] = UPDATER.summary() if UPDATER else None
-        s["os_updates"] = OS_PACKAGES.count() if OS_PACKAGES else None
+        s["update"] = app.UPDATER.summary() if app.UPDATER else None
+        s["os_updates"] = app.OS_PACKAGES.count() if app.OS_PACKAGES else None
         return seq, s
 
 
@@ -605,11 +607,11 @@ def list_cameras():
 def camera_state():
     """(camera, problem) for the dashboard: {"live"} when there is a camera to stream, else
     None and why not, so the camera panel can say why it shows no picture."""
-    if not CAMERA:
+    if not app.CAMERA:
         return None, "The camera can't run: %s." % (CONFIG.camera_note or "it is turned off on the server")
-    if CAMERA.enabled():
-        return {"live": CAMERA.live()}, ""
-    if CAMERA.choice == "none":
+    if app.CAMERA.enabled():
+        return {"live": app.CAMERA.live()}, ""
+    if app.CAMERA.choice == "none":
         return None, "The camera is set to Off in Settings → Camera."
     return None, "No camera found on the Pi. Check its USB cable, then press Rescan in Settings → Camera."
 
@@ -867,8 +869,8 @@ class SystemStats:
             return
         if level or key in self._levels:
             log_system.log(logging.WARNING if level else logging.INFO, text)
-            if NOTIFY and key in ("power", "temp"):
-                NOTIFY.event("pi", text=text)
+            if app.NOTIFY and key in ("power", "temp"):
+                app.NOTIFY.event("pi", text=text)
         self._levels[key] = level
 
     def _warn(self, s):
@@ -946,17 +948,8 @@ class SystemStats:
 # Software update from GitHub (the app folder must be a git clone; see update.sh)
 # ---------------------------------------------------------------------------
 
-APP_DIR = os.path.dirname(os.path.abspath(__file__))
-# Where the settings, the logs of feeds, the presets, the timelapses... are kept: next to this file, or
-# elsewhere for a trial run (dev/run.py keeps them in dev/data, away from the real ones)
-DATA_DIR = os.environ.get("PCNC_DATA_DIR") or APP_DIR
-# Dev mode (dev/run.py): the app folder is someone's working copy, so the dashboard must not update it
-# (update.sh merges and rolls back with git) nor reboot or shut down the computer
-DEV_MODE = os.environ.get("PCNC_DEV") == "1"
 UPDATE_SCRIPT = os.path.join(APP_DIR, "update.sh")
 UPDATE_CHECK_EVERY = 6 * 3600
-UPDATES_OFF_REASON = "updates are not available"
-
 
 
 class DemoStats:
@@ -1214,7 +1207,7 @@ class OsPackages:
                 return {"ok": False, "message": "not allowed: run tools/setup-sudo.sh on the Pi once (see README)"}
             self.job = {"running": True, "started": time.time(), "ended": None, "exit": None,
                         "output": deque(maxlen=2000), "who": who}
-        HUB.log("cmd", "OS package upgrade started (%s)" % who)
+        app.HUB.log("cmd", "OS package upgrade started (%s)" % who)
         threading.Thread(target=self._run_upgrade, args=(self.job,), name="os-upgrade", daemon=True).start()
         return {"ok": True, "message": "upgrade started"}
 
@@ -1235,16 +1228,16 @@ class OsPackages:
             job.update(running=False, ended=time.time(), exit=code)
         tail = " | ".join(list(job["output"])[-5:])
         (log_update.info if code == 0 else log_update.error)("OS upgrade (exit code %d): %s", code, tail)
-        HUB.log("ok" if code == 0 else "err", "OS package upgrade %s" % (
+        app.HUB.log("ok" if code == 0 else "err", "OS package upgrade %s" % (
             "finished" if code == 0 else "FAILED (exit code %d) - see the System window" % code))
         self.refresh(update_lists=False)
         if os.path.exists(REBOOT_REQUIRED):
-            HUB.log("warn", "The Pi needs a reboot to finish the OS upgrade")
+            app.HUB.log("warn", "The Pi needs a reboot to finish the OS upgrade")
 
     def _auto_check(self):
         time.sleep(30)
         while True:
-            if not HUB.snapshot()[1].get("running") and not (self.job and self.job["running"]):
+            if not app.HUB.snapshot()[1].get("running") and not (self.job and self.job["running"]):
                 try:
                     self.check()
                 except Exception:
@@ -1261,10 +1254,10 @@ STOP_ANNOUNCED = False                                   # a reboot / shut down 
 def startup_notices():
     """At start: tell Telegram when the Pi has booted since the server last ran, and when the app
     runs another version than last time (an update from the dashboard or update.sh, or a roll back)."""
-    if not UPDATER:
+    if not app.UPDATER:
         return
     try:
-        now = UPDATER._commit("HEAD")
+        now = app.UPDATER._commit("HEAD")
     except (RuntimeError, OSError, subprocess.SubprocessError):
         return
     boot = _read_text(BOOT_ID)
@@ -1286,7 +1279,7 @@ def startup_notices():
     if now["sha"] != seen.get("sha"):
         back = False
         try:
-            UPDATER._git("merge-base", "--is-ancestor", now["sha"], seen.get("sha", ""))
+            app.UPDATER._git("merge-base", "--is-ancestor", now["sha"], seen.get("sha", ""))
             back = True   # the new version is older: a roll back
         except (RuntimeError, OSError, subprocess.SubprocessError):
             pass
@@ -1294,7 +1287,7 @@ def startup_notices():
             "↩️" if back else "✅", "rolled back" if back else "updated", _html(seen.get("sha", "?")),
             now["sha"], _html(now["subject"])))
     if lines:
-        NOTIFY.system("\n\n".join(lines))
+        app.NOTIFY.system("\n\n".join(lines))
 
 
 def power_action(action, who):
@@ -1307,22 +1300,22 @@ def power_action(action, who):
     if not sudo_allowed(cmd):
         return {"ok": False, "message": "not allowed: run tools/setup-sudo.sh on the Pi once (see README)"}
     word = "Reboot" if action == "reboot" else "Shut down"
-    HUB.log("warn", "%s of the Pi requested (%s)" % (word, who))
+    app.HUB.log("warn", "%s of the Pi requested (%s)" % (word, who))
 
     def run():
         global STOP_ANNOUNCED
         time.sleep(1.0)  # let the answer reach the browser first
-        if NOTIFY:
-            NOTIFY.system("%s <b>%s</b> the Raspberry Pi (asked from %s)." % (
+        if app.NOTIFY:
+            app.NOTIFY.system("%s <b>%s</b> the Raspberry Pi (asked from %s)." % (
                 "\U0001f504" if action == "reboot" else "\U0001f534",
                 "Rebooting" if action == "reboot" else "Shutting down", _html(who)), now=True)
             STOP_ANNOUNCED = True   # don't report the service stopping as well
         try:
             r = subprocess.run(as_root(cmd), stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=30)
             if r.returncode:
-                HUB.log("err", "%s failed: %s" % (word, (r.stderr or r.stdout).strip()))
+                app.HUB.log("err", "%s failed: %s" % (word, (r.stderr or r.stdout).strip()))
         except (OSError, subprocess.SubprocessError) as e:
-            HUB.log("err", "%s failed: %s" % (word, e))
+            app.HUB.log("err", "%s failed: %s" % (word, e))
     threading.Thread(target=run, daemon=True).start()
     return {"ok": True, "message": "%s in a moment" % word}
 
@@ -1352,17 +1345,17 @@ TIMELAPSE_WIDTH = 960
 
 def camera_snapshot(wait=SNAPSHOT_WAIT):
     """A fresh JPEG from the camera (started for a moment if nobody watches), or None."""
-    if not CAMERA or not CAMERA.enabled():
+    if not app.CAMERA or not app.CAMERA.enabled():
         return None
-    CAMERA.add_client()
+    app.CAMERA.add_client()
     try:
-        with CAMERA.cond:
-            seq = CAMERA.frame_seq
-            ready = time.time() + (0 if CAMERA.live() else SNAPSHOT_WARMUP)
-            CAMERA.cond.wait_for(lambda: CAMERA.frame_seq != seq and CAMERA.frame_time >= ready, timeout=wait)
-            return CAMERA.frame if CAMERA.live() else None
+        with app.CAMERA.cond:
+            seq = app.CAMERA.frame_seq
+            ready = time.time() + (0 if app.CAMERA.live() else SNAPSHOT_WARMUP)
+            app.CAMERA.cond.wait_for(lambda: app.CAMERA.frame_seq != seq and app.CAMERA.frame_time >= ready, timeout=wait)
+            return app.CAMERA.frame if app.CAMERA.live() else None
     finally:
-        CAMERA.remove_client()
+        app.CAMERA.remove_client()
 
 
 class SnapshotHold:
@@ -1383,7 +1376,7 @@ class SnapshotHold:
         with self.lock:
             self.gen += 1
             if self.timer is None:
-                CAMERA.add_client()
+                app.CAMERA.add_client()
                 log_camera.info("still pictures asked for: the camera keeps running until %d s after the last one",
                                 SNAPSHOT_HOLD)
             else:
@@ -1397,7 +1390,7 @@ class SnapshotHold:
             if gen != self.gen:  # a newer request has restarted the clock
                 return
             self.timer = None
-            CAMERA.remove_client()
+            app.CAMERA.remove_client()
             log_camera.info("no still picture asked for %d s", SNAPSHOT_HOLD)
 
 
@@ -1423,7 +1416,7 @@ class Timelapse:
             log_notify.warning("timelapse folder %s: %s", TIMELAPSE_DIR, e)
 
     def start(self, job_file):
-        if not (SETTINGS["timelapse"] and CAMERA and CAMERA.enabled()):
+        if not (SETTINGS["timelapse"] and app.CAMERA and app.CAMERA.enabled()):
             return
         with self.lock:
             if self.rec:
@@ -1442,14 +1435,14 @@ class Timelapse:
         log_notify.info("timelapse started: a photo every %d s", rec["interval"])
 
     def _record(self, rec):
-        CAMERA.add_client()
+        app.CAMERA.add_client()
         n = 0
         try:
             next_shot = time.time() + SNAPSHOT_WARMUP
             while True:
                 stopped = rec["stop"].wait(max(0.0, next_shot - time.time()))
-                with CAMERA.cond:
-                    jpeg = CAMERA.frame if CAMERA.live() else None
+                with app.CAMERA.cond:
+                    jpeg = app.CAMERA.frame if app.CAMERA.live() else None
                 if jpeg:
                     path = os.path.join(rec["dir"], "%06d.jpg" % n)
                     n += 1
@@ -1473,7 +1466,7 @@ class Timelapse:
                     log_notify.info("timelapse: long job, now a photo every %d s", rec["interval"])
                 next_shot += rec["interval"]
         finally:
-            CAMERA.remove_client()
+            app.CAMERA.remove_client()
 
     def stop(self):
         """End the recording and make the video. Returns its path, or None (no camera, too short)."""
@@ -1642,9 +1635,9 @@ class Notifier:
             kind, data = self.q.get()
             try:
                 # The timelapse only goes to Telegram: none without a bot and a chat
-                if kind == "job_start" and TIMELAPSE and self.configured():
-                    TIMELAPSE.start(data.get("file"))
-                video = TIMELAPSE.stop() if kind == "job_end" and TIMELAPSE else None
+                if kind == "job_start" and app.TIMELAPSE and self.configured():
+                    app.TIMELAPSE.start(data.get("file"))
+                video = app.TIMELAPSE.stop() if kind == "job_end" and app.TIMELAPSE else None
                 if self.configured():
                     self._report(kind, data, video)
             except Exception:
@@ -1883,7 +1876,7 @@ class Notifier:
 
     def _devices_message(self, note=""):
         """The /devices message: the devices' state as buttons, a tap switches one. (text, reply_markup)"""
-        view = SHOP.view() if SHOP else None
+        view = app.SHOP.view() if app.SHOP else None
         head = "\U0001f50c <b>Shop devices</b> · %s" % _html(SETTINGS["name"])
         if not view:
             return (head + "\nNone yet: add them in the dashboard, Settings → Home Assistant → Shop devices.", None)
@@ -1943,41 +1936,41 @@ class Notifier:
         who = (cq.get("from") or {}).get("first_name") or "Telegram"
         if data == "shop:refresh":
             answer()
-            threading.Thread(target=lambda: (SHOP and SHOP.poll(), self._edit_devices(msg)), name="telegram-devices",
+            threading.Thread(target=lambda: (app.SHOP and app.SHOP.poll(), self._edit_devices(msg)), name="telegram-devices",
                              daemon=True).start()
             return
         try:
             _, i, crc, want = data.split(":")
-            device = (SHOP.devices() if SHOP else [])[int(i)]
+            device = (app.SHOP.devices() if app.SHOP else [])[int(i)]
             if "%08x" % zlib.crc32(device["entity"].encode()) != crc:
                 raise ValueError
         except (ValueError, IndexError):
             answer("The list changed: here it is again.")
             self._edit_devices(msg)
             return
-        name = device["name"] or SHOP.states.get(device["entity"], {}).get("name") or device["entity"]
+        name = device["name"] or app.SHOP.states.get(device["entity"], {}).get("name") or device["entity"]
         if want == "-":
             answer("%s can't be switched now." % name)
             return
         on = want == "1"
-        if SHOP.states.get(device["entity"], {}).get("state") == ("on" if on else "off"):
+        if app.SHOP.states.get(device["entity"], {}).get("state") == ("on" if on else "off"):
             answer("%s is already %s." % (name, "on" if on else "off"))   # an old button: just show the state
             self._edit_devices(msg)
             return
         try:
-            SHOP.switch(device["entity"], on)
+            app.SHOP.switch(device["entity"], on)
         except (ValueError, RuntimeError) as e:
             answer("Could not switch %s: %s" % (name, e))
             return
         answer("Turning %s %s…" % (name, "on" if on else "off"))
         log_shop.info("%s turned %s from Telegram (%s)", device["entity"], "on" if on else "off", who)
-        HUB.log("info", "%s turned %s (Telegram)" % (name, "on" if on else "off"))
+        app.HUB.log("info", "%s turned %s (Telegram)" % (name, "on" if on else "off"))
 
         def follow():   # until Home Assistant shows it (as the dashboard's "Turning on…")
             until = time.time() + SHOP_FAST_FOR
-            while time.time() < until and SHOP.states.get(device["entity"], {}).get("state") != ("on" if on else "off"):
+            while time.time() < until and app.SHOP.states.get(device["entity"], {}).get("state") != ("on" if on else "off"):
                 time.sleep(0.5)
-            done = SHOP.states.get(device["entity"], {}).get("state") == ("on" if on else "off")
+            done = app.SHOP.states.get(device["entity"], {}).get("state") == ("on" if on else "off")
             self._edit_devices(msg, "%s turned %s." % (_html(name), "on" if on else "off") if done else
                                "%s: no answer from Home Assistant yet; Refresh to see." % _html(name))
         threading.Thread(target=follow, name="telegram-devices", daemon=True).start()
@@ -2006,7 +1999,7 @@ class Notifier:
         if cmd == "status":
             self.send(status_text(), photo=True)
         elif cmd == "photo":
-            if CAMERA and CAMERA.enabled():
+            if app.CAMERA and app.CAMERA.enabled():
                 self.send("\U0001f4f7 %s" % _html(SETTINGS["name"]), photo=True)
             else:
                 self.send("There is no camera on this machine.")
@@ -2020,7 +2013,7 @@ class Notifier:
 
 
 def status_text():
-    s = HUB.snapshot()[1]
+    s = app.HUB.snapshot()[1]
     head = "<b>%s</b>" % _html(SETTINGS["name"])
     if not s["bridge_online"]:
         return head + " · OFFLINE (TNG not connected)"
@@ -2067,7 +2060,7 @@ def os_release():
 
 def system_view():
     """Everything the System window shows."""
-    state = HUB.snapshot()[1]
+    state = app.HUB.snapshot()[1]
     installed = os.path.join(TNG_PROFILE, "Scripts", "planetcnc_bridge.py")
     ours, theirs = _file_digest(os.path.join(APP_DIR, "bridge", "planetcnc_bridge.py")), _file_digest(installed)
     return {
@@ -2078,10 +2071,10 @@ def system_view():
             "os": os_release(),
             "kernel": "%s %s" % (platform.release(), platform.machine()),
             "python": sys.version.split()[0],
-            "uptime": (SYSTEM.latest or {}).get("uptime") if SYSTEM else None,
+            "uptime": (app.SYSTEM.latest or {}).get("uptime") if app.SYSTEM else None,
             "server_started": SERVER_STARTED,
         },
-        "app": UPDATER.status() if UPDATER else {"git": False, "message": UPDATES_OFF_REASON},
+        "app": app.UPDATER.status() if app.UPDATER else {"git": False, "message": app.UPDATES_OFF_REASON},
         "bridge": {
             "online": state["bridge_online"],
             "protocol": state.get("bridge_protocol"),
@@ -2089,7 +2082,7 @@ def system_view():
             "installed": "missing" if theirs is None else "current" if theirs == ours else "different",
             "path": installed,
         },
-        "os": OS_PACKAGES.status() if OS_PACKAGES else None,
+        "os": app.OS_PACKAGES.status() if app.OS_PACKAGES else None,
         "running": bool(state.get("running")),
     }
 
@@ -2219,9 +2212,9 @@ class AirQuality:
         if new:
             text = ", ".join("%s %s%s" % (n["label"], n["value"], n["unit"]) for n in new)
             log_air.warning("high: %s", text)
-            HUB.log("warn", "Air quality high: %s" % text)
-            if NOTIFY:
-                NOTIFY.event("air", items=new)
+            app.HUB.log("warn", "Air quality high: %s" % text)
+            if app.NOTIFY:
+                app.NOTIFY.event("air", items=new)
 
     def poll(self):
         """Read every sensor once. Returns True when it worked."""
@@ -2273,9 +2266,9 @@ class AirQuality:
         """Say in the Console (which also goes to the log) when the air stops being measured, and when it is again."""
         if down and not self.down_since:
             self.down_since = time.time()
-            HUB.log("warn", "Air quality not measured: %s" % why)
+            app.HUB.log("warn", "Air quality not measured: %s" % why)
         elif not down and self.down_since:
-            HUB.log("ok", "Air quality measured again (after %s)" % fmt_duration(time.time() - self.down_since))
+            app.HUB.log("ok", "Air quality measured again (after %s)" % fmt_duration(time.time() - self.down_since))
             self.down_since = 0.0
 
     def _run(self):
@@ -2453,9 +2446,9 @@ class ShopDevices:
                     log_shop.warning("%s", e)
                 self.error = str(e)
         if changed:
-            with HUB.cond:
-                HUB.state_seq += 1   # show it on every open dashboard now, not with the next update
-                HUB.cond.notify_all()
+            with app.HUB.cond:
+                app.HUB.state_seq += 1   # show it on every open dashboard now, not with the next update
+                app.HUB.cond.notify_all()
         return not self.error
 
     def _run(self):
@@ -2773,7 +2766,7 @@ def boot_time():
                 return int(line.split()[1])
             except (ValueError, IndexError):
                 break
-    up = ((SYSTEM.latest if SYSTEM else None) or {}).get("uptime")
+    up = ((app.SYSTEM.latest if app.SYSTEM else None) or {}).get("uptime")
     return None if up is None else int((time.time() - up) // 60 * 60)
 
 
@@ -2905,7 +2898,7 @@ class HomeAssistant:
     @staticmethod
     def entities():
         """The entities to announce: the software ones only when this install can update itself."""
-        return [e for e in HA_ENTITIES if e.group != "app" or UPDATER]
+        return [e for e in HA_ENTITIES if e.group != "app" or app.UPDATER]
 
     def base_topic(self):
         return (SETTINGS["mqtt_base"] or self.default_base()).strip("/")
@@ -2943,7 +2936,7 @@ class HomeAssistant:
                 elif isinstance(e, ConnectionRefusedError):
                     error = "nothing answers on %s port %s" % (SETTINGS["mqtt_host"], SETTINGS["mqtt_port"])
                 if self.connected:
-                    HUB.log("warn", "Home Assistant: MQTT connection lost (%s)" % error)
+                    app.HUB.log("warn", "Home Assistant: MQTT connection lost (%s)" % error)
                 if error != self.error:
                     log_mqtt.warning("%s; trying again in %d s", error, backoff)
                 self.connected, self.error = False, error
@@ -2964,7 +2957,7 @@ class HomeAssistant:
                             SETTINGS["mqtt_user"], SETTINGS["mqtt_password"], will=(status, "offline"))
         try:
             log_mqtt.info("connected to %s:%s, topics %s/...", SETTINGS["mqtt_host"], SETTINGS["mqtt_port"], self.base)
-            HUB.log("ok", "Home Assistant: connected to the MQTT broker %s" % SETTINGS["mqtt_host"])
+            app.HUB.log("ok", "Home Assistant: connected to the MQTT broker %s" % SETTINGS["mqtt_host"])
             self.connected, self.error = True, ""
             client.subscribe(ha_status)
             self._announce(client)
@@ -3044,8 +3037,8 @@ class HomeAssistant:
     def operation(self, line):
         """(number, count, name, first line, first line of the next one) of the operation the
         program is at, or None."""
-        with HUB.cond:
-            pid, text = HUB.program["id"], HUB.program["text"]
+        with app.HUB.cond:
+            pid, text = app.HUB.program["id"], app.HUB.program["text"]
         if self.ops[0] != pid:  # read each program once
             ops = program_operations(text)
             self.ops = (pid, ops, [o[0] for o in ops], text.count("\n") + 1)
@@ -3058,7 +3051,7 @@ class HomeAssistant:
 
     def _values(self, now):
         """{entity key: (state, attributes)} and the bridge's availability."""
-        _, s = HUB.snapshot()
+        _, s = app.HUB.snapshot()
         online, job = s["bridge_online"], bool(s.get("job"))
         status = ("Offline" if not online else "E-stop" if s.get("estop") else "Paused" if s.get("paused")
                   else "Running" if s.get("running") else "Idle")
@@ -3084,7 +3077,7 @@ class HomeAssistant:
             "spindle": (_r(s.get("spindle") or 0, 0), None),
             "feed": (_r((s.get("feed") or 0) * inch, 0), None),
         }
-        sys_ = (SYSTEM.latest if SYSTEM else None) or {}
+        sys_ = (app.SYSTEM.latest if app.SYSTEM else None) or {}
         net, when = self.network
         if now - when >= max(5, SETTINGS["mqtt_system_every"] - 1):
             try:
@@ -3110,14 +3103,14 @@ class HomeAssistant:
                                                   if net.get("wifi_" + k) is not None}),
             "wifi_quality": (net.get("wifi_quality"), None),
         })
-        if UPDATER:
+        if app.UPDATER:
             v.update(self._software())
         return v, "online" if online else "offline"
 
     @staticmethod
     def _software():
         """The installed version, how far GitHub is ahead and its new commits (the System page's check)."""
-        u = UPDATER.status()
+        u = app.UPDATER.status()
         cur, latest, commits = u.get("current") or {}, u.get("latest") or {}, u.get("commits") or []
         known = bool(cur) and not u.get("error")
         checked = _iso(u["checked"]) if u.get("checked") else None
@@ -3531,25 +3524,9 @@ class SurfacingLast:
             return dict(last)
 
 
-HUB = Hub()
-TUNING = None
-PRESETS = None
-BITS = None
-SURF_DEFAULTS = None
-SURF_LAST = None
-CAMERA = None
-SYSTEM = None
-UPDATER = None
-OS_PACKAGES = None
-NOTIFY = None
-TIMELAPSE = None
-HA = None
-AIR = None
-SHOP = None
 REJECTED_BRIDGES = set()  # addresses already reported for a wrong token
 CLIENT_LOG_RATE = {}      # browser address -> (minute started, lines received), for CLIENT_LOG_LIMIT
 CLIENT_LOG_LOCK = threading.Lock()
-CONFIG = argparse.Namespace(token="", files_dir="", files_default="", line_offset=0, camera_note="", version="")
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -3618,10 +3595,10 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         path = urlparse(self.path).path
         if path == "/api/state":
-            self._json(200, HUB.snapshot()[1])
+            self._json(200, app.HUB.snapshot()[1])
         elif path == "/api/program":
-            with HUB.cond:
-                prog = dict(HUB.program)
+            with app.HUB.cond:
+                prog = dict(app.HUB.program)
             self._json(200, prog)
         elif path == "/api/events":
             self._sse()
@@ -3634,7 +3611,7 @@ class Handler(BaseHTTPRequestHandler):
         elif path == "/api/tng/commands":
             self._tng_read("cmd_list", "[]")
         elif path == "/api/update":
-            self._json(200, UPDATER.status() if UPDATER else {"git": False, "message": UPDATES_OFF_REASON})
+            self._json(200, app.UPDATER.status() if app.UPDATER else {"git": False, "message": app.UPDATES_OFF_REASON})
         elif path == "/api/system":
             self._json(200, system_view())
         elif path == "/api/settings":
@@ -3644,7 +3621,7 @@ class Handler(BaseHTTPRequestHandler):
                 after = int(self._query("after") or 0)
             except ValueError:
                 after = 0
-            self._json(200, {"lines": HUB.console_since(after)})
+            self._json(200, {"lines": app.HUB.console_since(after)})
         elif path == "/api/files":
             self._files_list()
         elif path == "/api/folders":
@@ -3654,12 +3631,12 @@ class Handler(BaseHTTPRequestHandler):
         elif path == "/api/files/download":
             self._files_download()
         elif path == "/api/tuning":
-            entries, seq = TUNING.list()
+            entries, seq = app.TUNING.list()
             self._json(200, {"ok": True, "entries": entries, "seq": seq})
         elif path in ("/api/surfacing/presets", "/api/planing/presets"):   # planing: the old name
-            self._json(200, {"ok": True, "presets": PRESETS.list()})
+            self._json(200, {"ok": True, "presets": app.PRESETS.list()})
         elif path in ("/api/surfacing/bits", "/api/planing/bits"):
-            self._json(200, {"ok": True, "presets": BITS.list()})
+            self._json(200, {"ok": True, "presets": app.BITS.list()})
         elif path == "/dev" and DEV_MODE:
             # Dev mode's page for the simulated machine (dev/machine.html): stop, start, move the Z zero
             try:
@@ -3668,12 +3645,12 @@ class Handler(BaseHTTPRequestHandler):
             except OSError:
                 self._send(404, "dev/machine.html not found", "text/plain")
         elif path == "/api/surfacing/last":
-            state = HUB.snapshot()[1]
-            self._json(200, {"ok": True, "last": SURF_LAST.get(),
+            state = app.HUB.snapshot()[1]
+            self._json(200, {"ok": True, "last": app.SURF_LAST.get(),
                              "now": {"zOffset": work_z_offset(state), "tool": state.get("tool"),
                                      "online": state["bridge_online"]}})
         elif path == "/api/surfacing/defaults":
-            self._json(200, {"ok": True, "values": SURF_DEFAULTS.get()})
+            self._json(200, {"ok": True, "values": app.SURF_DEFAULTS.get()})
         elif path == "/api/shop/choices":
             self._shop_choices()
         elif path == "/api/shop/icon":
@@ -3698,9 +3675,9 @@ class Handler(BaseHTTPRequestHandler):
             return
         if path == "/api/air/check":
             if self._require_writer():
-                AIR.poll()
+                app.AIR.poll()
                 self._json(200, dict(self._settings_view(), message=(
-                    "Home Assistant: %d sensors read" % len(AIR.values) if not AIR.error else AIR.error)))
+                    "Home Assistant: %d sensors read" % len(app.AIR.values) if not app.AIR.error else app.AIR.error)))
             return
         if path == "/api/shop/switch":
             if self._require_writer():
@@ -3720,7 +3697,7 @@ class Handler(BaseHTTPRequestHandler):
             return
         if path == "/api/telegram/test":
             if self._require_writer():
-                result = NOTIFY.test() if NOTIFY else {"ok": False, "message": "not available"}
+                result = app.NOTIFY.test() if app.NOTIFY else {"ok": False, "message": "not available"}
                 self._json(200 if result["ok"] else 409, result)
             return
         if path in ("/api/system/os/check", "/api/system/os/upgrade", "/api/system/power"):
@@ -3744,7 +3721,7 @@ class Handler(BaseHTTPRequestHandler):
             return
         if path in ("/api/surfacing/presets", "/api/surfacing/bits", "/api/planing/presets", "/api/planing/bits"):
             if self._require_writer():
-                self._presets_change(PRESETS if path.endswith("presets") else BITS)
+                self._presets_change(app.PRESETS if path.endswith("presets") else app.BITS)
             return
         if path == "/api/surfacing/defaults":
             if self._require_writer():
@@ -3775,7 +3752,7 @@ class Handler(BaseHTTPRequestHandler):
             return
         if path == "/api/state":
             self._bridge_log(data.pop("log", None) or [])
-            HUB.add_results(data.pop("results", None) or [])
+            app.HUB.add_results(data.pop("results", None) or [])
             reply = {"ok": True}
             if "values" in data:
                 # Generic bridge: raw values in, dashboard state out. Send the spec when the
@@ -3789,15 +3766,15 @@ class Handler(BaseHTTPRequestHandler):
             else:
                 state = data  # bridge from before protocol 2: sends the finished state itself
                 state["bridge_protocol"] = 1
-            HUB.set_state(state, source=self.client_address[0])
-            with HUB.cond:
-                reply["program_id"] = HUB.program["id"]
+            app.HUB.set_state(state, source=self.client_address[0])
+            with app.HUB.cond:
+                reply["program_id"] = app.HUB.program["id"]
             # The program id lets the bridge resend the program after a server restart.
-            reply["commands"] = HUB.take_commands()
+            reply["commands"] = app.HUB.take_commands()
             self._json(200, reply)
         elif path == "/api/program":
             name, text = str(data.get("name", "")), str(data.get("text", ""))
-            pid = HUB.set_program(name, text)
+            pid = app.HUB.set_program(name, text)
             log_bridge.info("program received: %s (%d lines, %.0f KB, id %s)", name or "(none)",
                             text.count("\n") + (1 if text and not text.endswith("\n") else 0), len(text) / 1024, pid)
             self._json(200, {"ok": True, "program_id": pid})
@@ -3905,9 +3882,9 @@ class Handler(BaseHTTPRequestHandler):
         except OSError as e:
             LOG.warning("could not save the log level: %s", e)
         LOG.info("detailed (debug) logging %s from %s", "on" if debug else "off", self.client_address[0])
-        with HUB.cond:
-            HUB.state_seq += 1  # tell the dashboards, so they send their debug lines too
-            HUB.cond.notify_all()
+        with app.HUB.cond:
+            app.HUB.state_seq += 1  # tell the dashboards, so they send their debug lines too
+            app.HUB.cond.notify_all()
         self._json(200, {"ok": True, "debug": debug})
 
     # ---------- read anything from TNG (through the bridge) ----------
@@ -3924,13 +3901,13 @@ class Handler(BaseHTTPRequestHandler):
         except ValueError:
             self._json(400, {"ok": False, "message": "args must be a JSON list"})
             return
-        if not HUB.snapshot()[1]["bridge_online"]:
+        if not app.HUB.snapshot()[1]["bridge_online"]:
             self._json(409, {"ok": False, "message": "TNG bridge is offline"})
             return
-        if (HUB.state.get("bridge_protocol") or 1) < 2:
+        if (app.HUB.state.get("bridge_protocol") or 1) < 2:
             self._json(409, {"ok": False, "message": "the running bridge is too old - update it"})
             return
-        result = HUB.wait_result(HUB.queue_command({"op": "call", "f": fn_name, "args": args}))
+        result = app.HUB.wait_result(app.HUB.queue_command({"op": "call", "f": fn_name, "args": args}))
         self._json(200 if result["ok"] else 409, result)
 
     # ---------- E-stop: the one command the dashboard can give the machine ----------
@@ -3938,16 +3915,16 @@ class Handler(BaseHTTPRequestHandler):
     def _estop(self):
         """Switch TNG's E-stop on. The bridge only ever engages it; releasing happens at the machine."""
         who = "%s %s" % (self.client_address[0], short_agent(self.headers.get("User-Agent", "")))
-        state = HUB.snapshot()[1]
+        state = app.HUB.snapshot()[1]
         if not state["bridge_online"]:
             result = {"ok": False, "message": "TNG bridge is offline - the dashboard cannot reach the machine"}
         elif (state.get("bridge_protocol") or 1) < ESTOP_PROTOCOL:
             result = {"ok": False, "message": "the bridge running in TNG is too old for the E-stop - "
                                               "install the update, or restart TNG"}
         else:
-            HUB.log("err", "E-STOP pressed on the dashboard (%s)" % who)
-            result = HUB.wait_result(HUB.queue_command({"op": "estop"}, first=True))
-        HUB.log("ok" if result["ok"] else "err",
+            app.HUB.log("err", "E-STOP pressed on the dashboard (%s)" % who)
+            result = app.HUB.wait_result(app.HUB.queue_command({"op": "estop"}, first=True))
+        app.HUB.log("ok" if result["ok"] else "err",
                 "E-stop: %s" % (result.get("message") or ("done" if result["ok"] else "failed")))
         self._json(200 if result["ok"] else 409, result)
 
@@ -3996,7 +3973,7 @@ class Handler(BaseHTTPRequestHandler):
         else:
             self._json(400, {"ok": False, "message": "unknown action"})
             return
-        HUB.log("info", "Dev machine: %s" % msg)
+        app.HUB.log("info", "Dev machine: %s" % msg)
         self._json(200, {"ok": True, "message": msg, "file": DEMO["path"], "hold": DEMO["hold"],
                          "zOffset": -DEMO_OFFSET[2]})
 
@@ -4035,13 +4012,13 @@ class Handler(BaseHTTPRequestHandler):
         name = re.sub(r'[<>:"|?*\x00-\x1f]', "_", name).lstrip(".") or "program.nc"
         if not name.lower().endswith(GCODE_EXTS):
             name += ".nc"
-        state = HUB.snapshot()[1]
+        state = app.HUB.snapshot()[1]
         if state.get("running"):
             # Never touch the file of a program that may be running
             self._json(409, {"ok": False, "message": "the machine is running - send it when it has stopped"})
             return
         z_offset = work_z_offset(state)
-        last = SURF_LAST.get() if surf is not None and surf.get("more") else None
+        last = app.SURF_LAST.get() if surf is not None and surf.get("more") else None
         if surf is not None and surf.get("more"):
             # Surface more continues from where the last program ended, from the same Z zero: refuse if Z was
             # set again since (it would cut from the wrong height), or if it doesn't go deeper than before
@@ -4083,7 +4060,7 @@ class Handler(BaseHTTPRequestHandler):
                       "first": last.get("first") or last.get("name") if more else name,
                       "more": (int(last.get("more") or 0) + 1) if more else 0}
             try:
-                result["surfacing_last"] = SURF_LAST.set(record)
+                result["surfacing_last"] = app.SURF_LAST.set(record)
             except OSError as e:
                 log_files.error("cannot save %s: %s", SURF_LAST_FILE, e)
             log_files.info("surfacing program loaded: %s, last pass at Z%s%s", name, final_top,
@@ -4092,7 +4069,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def _open_in_tng(self, full):
         """Ask TNG to load `full` (a G-code file on this machine); the result for the page."""
-        state = HUB.snapshot()[1]
+        state = app.HUB.snapshot()[1]
         if not full.lower().endswith(GCODE_EXTS):
             result = {"ok": False, "message": "not a G-code file"}
         elif not state["bridge_online"]:
@@ -4104,8 +4081,8 @@ class Handler(BaseHTTPRequestHandler):
             result = {"ok": False, "message": "the machine is running - load it when it has stopped"}
         else:
             who = "%s %s" % (self.client_address[0], short_agent(self.headers.get("User-Agent", "")))
-            result = HUB.wait_result(HUB.queue_command({"op": "open", "path": full}))
-            HUB.log("info" if result["ok"] else "err", "Load in TNG: %s - %s (%s)" % (
+            result = app.HUB.wait_result(app.HUB.queue_command({"op": "open", "path": full}))
+            app.HUB.log("info" if result["ok"] else "err", "Load in TNG: %s - %s (%s)" % (
                 os.path.basename(full), result.get("message") or ("done" if result["ok"] else "failed"), who))
             if result["ok"]:
                 result["loaded"] = self._wait_loaded(full)
@@ -4118,7 +4095,7 @@ class Handler(BaseHTTPRequestHandler):
         """True once TNG reports `full` as its loaded program (TNG may open it a moment later)."""
         end = time.time() + timeout
         while True:
-            if norm_path(HUB.snapshot()[1].get("file")) == norm_path(full):
+            if norm_path(app.HUB.snapshot()[1].get("file")) == norm_path(full):
                 return True
             if time.time() >= end:
                 return False
@@ -4131,18 +4108,18 @@ class Handler(BaseHTTPRequestHandler):
             data = json.loads(self._read_body() or b"{}")
         except ValueError:
             data = {}
-        if not OS_PACKAGES:
+        if not app.OS_PACKAGES:
             self._json(409, {"ok": False, "message": "only available on a Linux computer with apt"})
             return
         if action == "check":
-            self._json(200, dict(OS_PACKAGES.check(), ok=True))
+            self._json(200, dict(app.OS_PACKAGES.check(), ok=True))
             return
-        if HUB.snapshot()[1].get("running"):
+        if app.HUB.snapshot()[1].get("running"):
             self._json(409, {"ok": False, "message": "A program is running - do this afterwards"})
             return
         who = "%s %s" % (self.client_address[0], short_agent(self.headers.get("User-Agent", "")))
         if action == "upgrade":
-            result = OS_PACKAGES.upgrade(who)
+            result = app.OS_PACKAGES.upgrade(who)
         else:
             result = power_action(str(data.get("action", "")), who)
         self._json(200 if result["ok"] else 409, result)
@@ -4152,18 +4129,18 @@ class Handler(BaseHTTPRequestHandler):
     def _update(self, action):
         if not self._require_writer():
             return
-        if not UPDATER:
-            self._json(409, {"ok": False, "message": UPDATES_OFF_REASON})
+        if not app.UPDATER:
+            self._json(409, {"ok": False, "message": app.UPDATES_OFF_REASON})
             return
         if action == "check":
-            self._json(200, UPDATER.check())
+            self._json(200, app.UPDATER.check())
             return
-        if HUB.snapshot()[1].get("running"):
+        if app.HUB.snapshot()[1].get("running"):
             self._json(409, {"ok": False, "message": "A program is running - update afterwards"})
             return
-        HUB.log("cmd", "software %s" % action)
-        result = UPDATER.apply(action)
-        HUB.log("ok" if result["ok"] else "err", (result.get("output") or result.get("message", "")).strip()[-300:])
+        app.HUB.log("cmd", "software %s" % action)
+        result = app.UPDATER.apply(action)
+        app.HUB.log("ok" if result["ok"] else "err", (result.get("output") or result.get("message", "")).strip()[-300:])
         self._json(200 if result["ok"] else 409, result)
         if result.get("restarting"):
             # systemd (Restart=always) starts the new version a few seconds after we exit.
@@ -4175,11 +4152,11 @@ class Handler(BaseHTTPRequestHandler):
     # ---------- shop devices (Home Assistant) ----------
 
     def _shop_choices(self):
-        if not SHOP or not ha_configured():
+        if not app.SHOP or not ha_configured():
             self._json(409, {"ok": False, "message": "set up the Home Assistant address and token first"})
             return
         try:
-            self._json(200, {"ok": True, "entities": SHOP.choices()})
+            self._json(200, {"ok": True, "entities": app.SHOP.choices()})
         except RuntimeError as e:
             self._json(502, {"ok": False, "message": str(e)})
 
@@ -4202,7 +4179,7 @@ class Handler(BaseHTTPRequestHandler):
             return
         entity, on = str(data.get("entity") or ""), bool(data.get("on"))
         try:
-            name = SHOP.switch(entity, on) if SHOP else None
+            name = app.SHOP.switch(entity, on) if app.SHOP else None
         except ValueError as e:
             self._json(400, {"ok": False, "message": str(e)})
             return
@@ -4211,19 +4188,19 @@ class Handler(BaseHTTPRequestHandler):
             self._json(502, {"ok": False, "message": str(e)})
             return
         log_shop.info("%s turned %s from %s", entity, "on" if on else "off", self.client_address[0])
-        HUB.log("info", "%s turned %s" % (name, "on" if on else "off"))
+        app.HUB.log("info", "%s turned %s" % (name, "on" if on else "off"))
         self._json(200, {"ok": True, "message": "%s turned %s" % (name, "on" if on else "off")})
 
     def _settings_view(self):
         return {"ok": True, "name": SETTINGS["name"],
-                "camera": CAMERA.choice if CAMERA else "none", "camera_cmd": bool(CAMERA and CAMERA.command),
+                "camera": app.CAMERA.choice if app.CAMERA else "none", "camera_cmd": bool(app.CAMERA and app.CAMERA.command),
                 "camera_view": bool(SETTINGS["camera_view"]),
-                "camera_note": CONFIG.camera_note, "cameras": list_cameras() if CAMERA else [],
+                "camera_note": CONFIG.camera_note, "cameras": list_cameras() if app.CAMERA else [],
                 "files_dir": CONFIG.files_dir, "files_dir_set": bool(SETTINGS["files_dir"]),
                 "files_default": CONFIG.files_default,
                 "tool_shape": bool(SETTINGS["tool_shape"]), "tool_cam": SETTINGS["tool_cam"],
                 "tool_cams": [{"id": k, "label": v} for k, v in TOOL_CAMS.items()],
-                "telegram": NOTIFY.view() if NOTIFY else None,
+                "telegram": app.NOTIFY.view() if app.NOTIFY else None,
                 "notify_progress": SETTINGS["notify_progress"], "notify_minutes": SETTINGS["notify_minutes"],
                 "notify_photos": bool(SETTINGS["notify_photos"]),
                 "notify_replace": bool(SETTINGS["notify_replace"]),
@@ -4231,8 +4208,8 @@ class Handler(BaseHTTPRequestHandler):
                                   for kind, label, _ in NOTIFY_EVENTS],
                 "timelapse": bool(SETTINGS["timelapse"]),
                 "timelapse_interval": SETTINGS["timelapse_interval"],
-                "has_camera": bool(CAMERA),
-                "mqtt": HA.view() if HA else None, "air": AIR.settings_view() if AIR else None,
+                "has_camera": bool(app.CAMERA),
+                "mqtt": app.HA.view() if app.HA else None, "air": app.AIR.settings_view() if app.AIR else None,
                 "shop_devices": SETTINGS["shop_devices"], "shop_max": SHOP_MAX}
 
     def _settings_change(self):
@@ -4247,7 +4224,7 @@ class Handler(BaseHTTPRequestHandler):
             changes["name"] = name or DEFAULT_NAME
         if "camera" in data:
             choice = str(data["camera"])
-            if not CAMERA or CAMERA.command:
+            if not app.CAMERA or app.CAMERA.command:
                 self._json(409, {"ok": False, "message": CONFIG.camera_note or "camera disabled"})
                 return
             if choice not in ("auto", "none") and choice not in [c["path"] for c in list_cameras()]:
@@ -4379,41 +4356,41 @@ class Handler(BaseHTTPRequestHandler):
             return
         LOG.info("settings changed from %s: %s", self.client_address[0],
                  {k: ("***" if k in ("telegram_token", "mqtt_password", "ha_token") and v else v) for k, v in changes.items()})
-        if "telegram_token" in changes and NOTIFY:
-            NOTIFY.connect()
-            v = NOTIFY.view()
-            HUB.log("info" if v["bot"] or not v["token_set"] else "warn", "Telegram: %s" % (
+        if "telegram_token" in changes and app.NOTIFY:
+            app.NOTIFY.connect()
+            v = app.NOTIFY.view()
+            app.HUB.log("info" if v["bot"] or not v["token_set"] else "warn", "Telegram: %s" % (
                 "connected as @%s" % v["bot"] if v["bot"] else v["error"] or "off"))
-        if HA and any(k in changes for k in ("mqtt_enabled", "mqtt_host", "mqtt_port", "mqtt_user", "mqtt_password",
+        if app.HA and any(k in changes for k in ("mqtt_enabled", "mqtt_host", "mqtt_port", "mqtt_user", "mqtt_password",
                                               "mqtt_prefix", "mqtt_base")):
-            HA.settings_changed()
-            HUB.log("info", "Home Assistant (MQTT): %s" % ("connecting to %s" % SETTINGS["mqtt_host"] if HA.enabled()
+            app.HA.settings_changed()
+            app.HUB.log("info", "Home Assistant (MQTT): %s" % ("connecting to %s" % SETTINGS["mqtt_host"] if app.HA.enabled()
                                                             else "off"))
-        if SHOP and changes.keys() & {"ha_url", "ha_token", "shop_devices"}:
-            SHOP.reconfigure()
+        if app.SHOP and changes.keys() & {"ha_url", "ha_token", "shop_devices"}:
+            app.SHOP.reconfigure()
             if "shop_devices" in changes:
-                HUB.log("info", "Shop devices: %s" % (", ".join(d["name"] or d["entity"] for d in changes["shop_devices"])
+                app.HUB.log("info", "Shop devices: %s" % (", ".join(d["name"] or d["entity"] for d in changes["shop_devices"])
                                                       or "none"))
-        if AIR and changes.keys() & {"ha_url", "ha_token", "air_prefix"}:
-            AIR.reconfigure()
-            HUB.log("info", "Air quality: %s" % ("reading %s from %s" % (SETTINGS["air_prefix"], SETTINGS["ha_url"])
-                                                 if AIR.configured() else "off"))
-        if "camera" in changes and changes["camera"] != CAMERA.choice:
-            CAMERA.set_choice(changes["camera"])
-            HUB.log("info", "Camera: %s" % changes["camera"])
+        if app.AIR and changes.keys() & {"ha_url", "ha_token", "air_prefix"}:
+            app.AIR.reconfigure()
+            app.HUB.log("info", "Air quality: %s" % ("reading %s from %s" % (SETTINGS["air_prefix"], SETTINGS["ha_url"])
+                                                 if app.AIR.configured() else "off"))
+        if "camera" in changes and changes["camera"] != app.CAMERA.choice:
+            app.CAMERA.set_choice(changes["camera"])
+            app.HUB.log("info", "Camera: %s" % changes["camera"])
         if "camera_view" in changes:
-            HUB.log("info", "Camera on the dashboard: %s" % ("shown" if changes["camera_view"] else "hidden"))
+            app.HUB.log("info", "Camera on the dashboard: %s" % ("shown" if changes["camera_view"] else "hidden"))
         if "name" in changes:
-            HUB.log("info", "Machine name: %s" % changes["name"])
+            app.HUB.log("info", "Machine name: %s" % changes["name"])
         if "tool_shape" in changes or "tool_cam" in changes:
-            HUB.log("info", "Tool in 3D view: %s" % (
+            app.HUB.log("info", "Tool in 3D view: %s" % (
                 "from %s tool comments" % TOOL_CAMS[SETTINGS["tool_cam"]] if SETTINGS["tool_shape"] else "standard"))
         if "files_dir" in changes:
             apply_files_dir()
-            HUB.log("info", "Files folder: %s" % (CONFIG.files_dir or "none"))
-        with HUB.cond:
-            HUB.state_seq += 1  # push the change to every open dashboard
-            HUB.cond.notify_all()
+            app.HUB.log("info", "Files folder: %s" % (CONFIG.files_dir or "none"))
+        with app.HUB.cond:
+            app.HUB.state_seq += 1  # push the change to every open dashboard
+            app.HUB.cond.notify_all()
         self._json(200, dict(self._settings_view(), message="Saved"))
 
     # ---------- file folder (--files-dir) ----------
@@ -4639,7 +4616,7 @@ class Handler(BaseHTTPRequestHandler):
         if name == old:
             self._json(200, {"ok": True, "message": "%s keeps its name" % old})
             return
-        loaded = HUB.snapshot()[1].get("file")
+        loaded = app.HUB.snapshot()[1].get("file")
         if loaded and norm_path(loaded).startswith(norm_path(full) + os.sep):
             self._json(409, {"ok": False, "message": "%s holds the file loaded in TNG: it cannot be renamed" % old})
             return
@@ -4679,7 +4656,7 @@ class Handler(BaseHTTPRequestHandler):
         if os.path.dirname(full) == folder:
             self._json(200, {"ok": True, "message": "%s is already there" % name})
             return
-        loaded = HUB.snapshot()[1].get("file")
+        loaded = app.HUB.snapshot()[1].get("file")
         if loaded and norm_path(loaded) == norm_path(full):
             self._json(409, {"ok": False, "message": "%s is loaded in TNG: it cannot be moved" % name})
             return
@@ -4718,7 +4695,7 @@ class Handler(BaseHTTPRequestHandler):
                 if not isinstance(ops, list) or len(json.dumps(ops)) > 200000:
                     self._json(400, {"ok": False, "message": "invalid operations"})
                     return
-                entry = TUNING.add({"time": time.time(), "name": os.path.basename(full), "path": rel, "abs": full,
+                entry = app.TUNING.add({"time": time.time(), "name": os.path.basename(full), "path": rel, "abs": full,
                                     "source": str(data.get("source", ""))[:300], "base": str(data.get("base", ""))[:300],
                                     "units": "in" if data.get("units") == "in" else "mm", "ops": ops,
                                     "status": "", "note": str(data.get("note", ""))[:1000], "runs": []})
@@ -4733,10 +4710,10 @@ class Handler(BaseHTTPRequestHandler):
                     changes["status"] = data["status"]
                 if "note" in data:
                     changes["note"] = str(data["note"])[:1000]
-                e = TUNING.update(str(data.get("id", "")), changes)
+                e = app.TUNING.update(str(data.get("id", "")), changes)
                 result = (200 if e else 404, {"ok": bool(e), "entry": e, "message": "" if e else "entry not found"})
             elif action == "delete":
-                ok = TUNING.delete(str(data.get("id", "")))
+                ok = app.TUNING.delete(str(data.get("id", "")))
                 result = (200 if ok else 404, {"ok": ok, "message": "deleted" if ok else "entry not found"})
             else:
                 self._json(400, {"ok": False, "message": "unknown action"})
@@ -4745,9 +4722,9 @@ class Handler(BaseHTTPRequestHandler):
             log_files.error("cannot save the feeds log: %s", e)
             self._json(500, {"ok": False, "message": "could not save: %s" % e})
             return
-        with HUB.cond:
-            HUB.state_seq += 1  # every open dashboard reloads the log
-            HUB.cond.notify_all()
+        with app.HUB.cond:
+            app.HUB.state_seq += 1  # every open dashboard reloads the log
+            app.HUB.cond.notify_all()
         self._json(*result)
 
     # ---------- material presets of the /surfacing page ----------
@@ -4756,12 +4733,12 @@ class Handler(BaseHTTPRequestHandler):
         """Save the /surfacing page's "More settings": {"values": {key: value, ...}}, any of them."""
         try:
             data = json.loads(self._read_body() or b"{}")
-            values = SURF_DEFAULTS.clean(data.get("values"))
+            values = app.SURF_DEFAULTS.clean(data.get("values"))
         except (ValueError, AttributeError) as e:
             self._json(400, {"ok": False, "message": str(e) if isinstance(e, ValueError) else "invalid json"})
             return
         try:
-            saved = SURF_DEFAULTS.update(values)
+            saved = app.SURF_DEFAULTS.update(values)
         except OSError as e:
             log_files.error("cannot save the surfacing defaults: %s", e)
             self._json(500, {"ok": False, "message": "could not save: %s" % e})
@@ -4862,10 +4839,10 @@ class Handler(BaseHTTPRequestHandler):
         last_seq = -1
         try:
             while True:
-                with HUB.cond:
+                with app.HUB.cond:
                     # Wake on change, or every second so 'bridge offline' gets noticed.
-                    HUB.cond.wait_for(lambda: HUB.state_seq != last_seq, timeout=1.0)
-                seq, snap = HUB.snapshot()
+                    app.HUB.cond.wait_for(lambda: app.HUB.state_seq != last_seq, timeout=1.0)
+                seq, snap = app.HUB.snapshot()
                 last_seq = seq
                 self.wfile.write(("data: " + json.dumps(snap) + "\n\n").encode("utf-8"))
                 self.wfile.flush()
@@ -4880,7 +4857,7 @@ class Handler(BaseHTTPRequestHandler):
                           fmt_duration(time.time() - started), sent, reason, STREAMS.change("dashboard", -1))
 
     def _camera_stream(self):
-        if CAMERA is None:
+        if app.CAMERA is None:
             self._send(404, "Camera disabled", "text/plain")
             return
         self.send_response(200)
@@ -4895,11 +4872,11 @@ class Handler(BaseHTTPRequestHandler):
         who = "%s %s" % (self.client_address[0], short_agent(self.headers.get("User-Agent")))
         log_camera.info("viewer connected: %s (%d open)", who, STREAMS.change("camera", 1))
         started, sent, reason = time.time(), 0, "?"
-        CAMERA.add_client()
+        app.CAMERA.add_client()
         try:
             seq = -1
             while True:
-                jpeg, seq = CAMERA.wait_frame(seq, CAMERA_KEEPALIVE)
+                jpeg, seq = app.CAMERA.wait_frame(seq, CAMERA_KEEPALIVE)
                 self.wfile.write(b"--frame\r\nContent-Type: image/jpeg\r\nContent-Length: %d\r\n\r\n"
                                  % len(jpeg) + jpeg + b"\r\n")
                 sent += 1
@@ -4909,14 +4886,14 @@ class Handler(BaseHTTPRequestHandler):
             reason = "closed by the browser" if isinstance(e, (BrokenPipeError, ConnectionResetError,
                                                                ConnectionAbortedError)) else str(e)
         finally:
-            CAMERA.remove_client()
+            app.CAMERA.remove_client()
             log_camera.info("viewer disconnected: %s after %s, %d frames sent (%s; %d still open)", who,
                             fmt_duration(time.time() - started), sent, reason, STREAMS.change("camera", -1))
 
     def _camera_still(self):
         """One JPEG from the camera, for bookmarks, other programs (home automation,
         OBS) and anything that can't show an MJPEG stream."""
-        if CAMERA is None or not CAMERA.enabled():
+        if app.CAMERA is None or not app.CAMERA.enabled():
             self._send(404, "No camera", "text/plain")
             return
         if self.command == "HEAD":
@@ -5009,8 +4986,6 @@ def demo_moves(text):
     return pts
 
 
-
-
 DEMO_ESTOP = threading.Event()   # the dashboard's E-stop in demo mode
 # The demo machine's program, as TNG's: its own demo part, or one loaded from the dashboard (Files, Surfacing).
 # hold: stopped, waiting idle with it (after a program was loaded, or when dev mode stops the job) until started
@@ -5025,7 +5000,7 @@ def demo_commands():
     while True:
         time.sleep(0.2)
         results = []
-        for c in HUB.take_commands():
+        for c in app.HUB.take_commands():
             if c.get("op") == "estop":
                 DEMO_ESTOP.set()
                 results.append({"id": c["id"], "ok": True, "message": "E-stop engaged (demo)"})
@@ -5038,18 +5013,18 @@ def demo_commands():
                     results.append({"id": c["id"], "ok": False, "message": "demo: cannot read it: %s" % e})
                     continue
                 DEMO.update(path=c["path"], text=text, hold=True, own=False)
-                HUB.set_program(c["path"], text)
+                app.HUB.set_program(c["path"], text)
                 results.append({"id": c["id"], "ok": True, "message": "loaded (demo)"})
             else:
                 results.append({"id": c["id"], "ok": True, "message": "demo: %s accepted" % c.get("op")})
-        HUB.add_results(results)
+        app.HUB.add_results(results)
 
 
 def demo_estop(pos, line_no, line_count):
     """Hold the demo machine in E-stop for a while, as if someone then released it at the machine."""
     end = time.time() + DEMO_ESTOP_HOLD
     while time.time() < end:
-        HUB.set_state({"work": pos + [0.0] * 6, "machine": demo_machine(pos),
+        app.HUB.set_state({"work": pos + [0.0] * 6, "machine": demo_machine(pos),
                        "line": line_no, "line_count": line_count, "feed": 0.0, "spindle": 0.0, "tool": 1,
                        "units": "mm", "coordsys": "G54", "running": False, "paused": False, "estop": True,
                        "idle": False, "limits": DEMO_LIMITS, "file": DEMO["path"], "bridge_protocol": OPEN_PROTOCOL})
@@ -5071,11 +5046,11 @@ def demo_own():
     """Back to the demo's own part, run in a loop."""
     text = demo_program()
     DEMO.update(path="C:/CNC/demo_part.nc", text=text, own=True)
-    HUB.set_program(DEMO["path"], text)
+    app.HUB.set_program(DEMO["path"], text)
 
 
 def demo_idle(pos, line, line_count):
-    HUB.set_state({"work": pos + [0.0] * 6, "machine": demo_machine(pos),
+    app.HUB.set_state({"work": pos + [0.0] * 6, "machine": demo_machine(pos),
                    "line": line, "line_count": line_count, "feed": 0.0,
                    "spindle": 0.0, "tool": 1, "units": "mm", "coordsys": "G54",
                    "running": False, "paused": False, "estop": False, "idle": True,
@@ -5124,7 +5099,7 @@ def run_demo(idle=False):
                     target = p  # stopped mid-move: the next round sees why
                     break
                 p = [pos[k] + ((x, y, z)[k] - pos[k]) * i / steps for k in range(3)]
-                HUB.set_state({
+                app.HUB.set_state({
                     "work": p + [0.0] * 6,
                     "machine": demo_machine(p),
                     "line": line_no, "line_count": line_count,
@@ -5157,14 +5132,14 @@ def watch_bridge():
     online = False
     while True:
         time.sleep(1.0)
-        with HUB.cond:
-            now_online = HUB.last_state_time > 0 and time.time() - HUB.last_state_time < BRIDGE_TIMEOUT
+        with app.HUB.cond:
+            now_online = app.HUB.last_state_time > 0 and time.time() - app.HUB.last_state_time < BRIDGE_TIMEOUT
         if online and not now_online:
-            with HUB.cond:
-                HUB.offline_since = HUB.last_state_time
-            HUB.log("warn", "TNG bridge lost - no updates for %d s" % BRIDGE_TIMEOUT)
-            if NOTIFY and HUB.state.get("job"):
-                NOTIFY.event("bridge_lost")
+            with app.HUB.cond:
+                app.HUB.offline_since = app.HUB.last_state_time
+            app.HUB.log("warn", "TNG bridge lost - no updates for %d s" % BRIDGE_TIMEOUT)
+            if app.NOTIFY and app.HUB.state.get("job"):
+                app.NOTIFY.event("bridge_lost")
         online = now_online
 
 
@@ -5176,13 +5151,13 @@ def fmt_duration(sec):
 def heartbeat():
     """A status line every few minutes: where the job stood and how the server was doing,
     for reconstructing what happened before a problem."""
-    last = (time.time(), HUB.bridge_updates)
+    last = (time.time(), app.HUB.bridge_updates)
     while True:
         time.sleep(HEARTBEAT_EVERY)
-        now, updates = time.time(), HUB.bridge_updates
+        now, updates = time.time(), app.HUB.bridge_updates
         rate = (updates - last[1]) / (now - last[0])
         last = (now, updates)
-        seq, s = HUB.snapshot()
+        seq, s = app.HUB.snapshot()
         parts = ["bridge %s (%.1f updates/s)" % ("online" if s["bridge_online"] else "OFFLINE", rate)]
         if s.get("job"):
             total = s.get("line_count") or 0
@@ -5227,6 +5202,7 @@ def lan_address():
 
 
 def main():
+    app.HUB = Hub()
     ap = argparse.ArgumentParser(description="PlanetCNC Observatory server")
     ap.add_argument("--host", default="0.0.0.0")
     ap.add_argument("--port", type=int, default=8080)
@@ -5281,49 +5257,48 @@ def main():
             log_files.warning("folder %s not found, file view disabled", files_dir)
     apply_files_dir()
 
-    global CAMERA, SYSTEM, UPDATER, UPDATES_OFF_REASON, TUNING, PRESETS, BITS, SURF_DEFAULTS, OS_PACKAGES, NOTIFY, TIMELAPSE, HA, AIR, SHOP, SURF_LAST
-    TUNING = TuningLog(TUNING_FILE)
-    PRESETS = SurfacingPresets(PRESETS_FILE, old_path=OLD_PRESETS_FILE)
-    BITS = SurfacingPresets(BITS_FILE, keys=("d",), what="bit", what_plural="bits", old_path=OLD_BITS_FILE)
-    SURF_DEFAULTS = SurfacingDefaults(SURF_DEFAULTS_FILE)
-    SURF_LAST = SurfacingLast(SURF_LAST_FILE)
+    app.TUNING = TuningLog(TUNING_FILE)
+    app.PRESETS = SurfacingPresets(PRESETS_FILE, old_path=OLD_PRESETS_FILE)
+    app.BITS = SurfacingPresets(BITS_FILE, keys=("d",), what="bit", what_plural="bits", old_path=OLD_BITS_FILE)
+    app.SURF_DEFAULTS = SurfacingDefaults(SURF_DEFAULTS_FILE)
+    app.SURF_LAST = SurfacingLast(SURF_LAST_FILE)
     threading.Thread(target=watch_bridge, name="watch-bridge", daemon=True).start()
     threading.Thread(target=heartbeat, name="heartbeat", daemon=True).start()
     if SystemStats.available():
-        SYSTEM = SystemStats()
+        app.SYSTEM = SystemStats()
     if Updater.available() and not DEV_MODE:
-        UPDATER = Updater()
-        UPDATER.refresh(fetch=False)
+        app.UPDATER = Updater()
+        app.UPDATER.refresh(fetch=False)
     else:
-        UPDATES_OFF_REASON = ("off in dev mode: the app folder is a working copy" if DEV_MODE else
+        app.UPDATES_OFF_REASON = ("off in dev mode: the app folder is a working copy" if DEV_MODE else
                               "git is not installed (sudo apt install git)" if not shutil.which("git") else
                               "%s is not a git clone - see README" % APP_DIR)
-        log_update.warning(UPDATES_OFF_REASON)
+        log_update.warning(app.UPDATES_OFF_REASON)
     if OsPackages.available() and not args.demo:
-        OS_PACKAGES = OsPackages()
+        app.OS_PACKAGES = OsPackages()
     if args.camera_cmd:
-        CAMERA = Camera(command=args.camera_cmd)
+        app.CAMERA = Camera(command=args.camera_cmd)
         CONFIG.camera_note = "set by --camera-cmd on the server"
         log_camera.info("custom command: %s", args.camera_cmd)
     elif shutil.which("ffmpeg"):
         choice = SETTINGS["camera"] or args.camera
-        CAMERA = Camera(choice, args.camera_size, args.camera_fps)
+        app.CAMERA = Camera(choice, args.camera_size, args.camera_fps)
         log_camera.info("%s (%s @ %d fps); found: %s", choice, args.camera_size, args.camera_fps,
                         ", ".join(c["label"] for c in list_cameras()) or "no camera")
     else:
         CONFIG.camera_note = "ffmpeg is not installed (sudo apt install ffmpeg)"
         log_camera.warning("ffmpeg not found, camera disabled (sudo apt install ffmpeg)")
 
-    TIMELAPSE = Timelapse()
-    NOTIFY = Notifier()
+    app.TIMELAPSE = Timelapse()
+    app.NOTIFY = Notifier()
     startup_notices()
-    HA = HomeAssistant(args.port)
-    AIR = AirQuality()
-    SHOP = ShopDevices()
+    app.HA = HomeAssistant(args.port)
+    app.AIR = AirQuality()
+    app.SHOP = ShopDevices()
 
     if args.demo:
-        if not SYSTEM:
-            SYSTEM = DemoStats()
+        if not app.SYSTEM:
+            app.SYSTEM = DemoStats()
         # dev/run.py --idle: the machine waits instead of cutting its demo part
         threading.Thread(target=run_demo, args=(os.environ.get("PCNC_DEMO_IDLE") == "1",), daemon=True).start()
         threading.Thread(target=demo_commands, daemon=True).start()
@@ -5344,8 +5319,8 @@ def main():
     # being stopped): tell Telegram, unless the System page already did, and exit normally so it
     # gets logged. An update's restart doesn't come this way.
     def on_term(*_):
-        if NOTIFY and not STOP_ANNOUNCED:
-            NOTIFY.system("\U0001f534 <b>Observatory is stopping</b>: the Raspberry Pi is shutting down or "
+        if app.NOTIFY and not STOP_ANNOUNCED:
+            app.NOTIFY.system("\U0001f534 <b>Observatory is stopping</b>: the Raspberry Pi is shutting down or "
                           "rebooting, or the service was stopped.", now=True)
         sys.exit(0)
     signal.signal(signal.SIGTERM, on_term)
