@@ -61,6 +61,7 @@ from obs.shop import SHOP_MAX, ShopDevices, load_shop_devices, mdi_path, shop_de
 from obs.system import OsPackages, power_action, startup_notices, system_view
 from obs.telegram import Notifier
 from obs.timelapse import Timelapse
+from obs.tuning import TUNING_FILE, TuningLog, program_operations
 from obs.updates import Updater
 from obs.util import fmt_duration, job_name, lan_address, to_float
 
@@ -209,66 +210,6 @@ class MqttClient:
         except OSError:
             pass
         self.sock.close()
-
-
-# The comment block an adjusted file starts with (see web/tune.js): not an operation name.
-TUNE_HEADER_START = "(--- Feeds and steps adjusted on the CNC dashboard"
-TUNE_HEADER_END = "(--- end of adjustments ---)"
-GCODE_WORD = re.compile(r"([A-Z])\s*([-+]?(?:\d+\.?\d*|\.\d+))")
-
-
-def program_operations(text):
-    """The operations of a program, read as the Feeds & steps window does (web/tune.js): CAM
-    programs such as Fusion write each operation's name, e.g. (2D Adaptive1), on a comment line
-    before it. An operation starts at a comment line once the previous one has moved; of
-    several comment lines before the first move, the last one names it. Operations that don't
-    cut (setup, the end of the program) are left out.
-    Returns [(first line, name)], line numbers from 1 as the dashboard counts them."""
-    lines = text.splitlines()
-    skip = range(0)
-    start = next((i for i, l in enumerate(lines[:400]) if l.strip().startswith(TUNE_HEADER_START)), None)
-    if start is not None:
-        end = next((i for i in range(start, min(len(lines), 400)) if lines[i].strip() == TUNE_HEADER_END), None)
-        if end is not None:
-            skip = range(start, end + 1)
-    ops, op, moved, motion = [], None, True, 0
-    for i, line in enumerate(lines):
-        if i in skip:
-            continue
-        comments = [c.strip() for c in re.findall(r"\(([^)]*)\)", line)]
-        code = re.sub(r"\([^)]*\)", " ", line)
-        if ";" in code:
-            code, _, rest = code.partition(";")
-            comments.append(rest.strip())
-        words = GCODE_WORD.findall(code.upper())
-        if not words and any(comments) and not any(
-                re.match(r"T\d+\s+D=", c, re.I) or re.match(r"(extra|original) pass ", c, re.I) for c in comments):
-            name = " ".join(" ".join(c for c in comments if c).replace("(", " ").replace(")", " ").split())
-            if moved:
-                op = {"line": i + 1, "name": name or "Operation %d" % (len(ops) + 1), "cuts": False}
-                ops.append(op)
-                moved = False
-            elif name:
-                op["name"], op["line"] = name, i + 1   # it starts at the comment that names it
-            continue
-        if op is None:
-            op = {"line": i + 1, "name": "Operation 1", "cuts": False}
-            ops.append(op)
-        homing = False
-        for letter, value in words:
-            if letter != "G":
-                continue
-            g = round(float(value) * 10)
-            if g in (0, 10, 20, 30) or (730 <= g <= 890 and g % 10 == 0):
-                motion = g // 10
-            elif g in (280, 300, 530):   # G28 / G30 home, G53 machine coordinates: not part of the cut
-                homing = True
-        if homing or not any(letter in "XYZ" for letter, _ in words):
-            continue
-        moved = True
-        if motion:
-            op["cuts"] = True
-    return [(o["line"], o["name"]) for o in ops if o["cuts"]]
 
 
 def _iso(t):
@@ -629,7 +570,6 @@ class HomeAssistant:
 # The feeds log and the Surfacing page's presets, defaults and last program, kept in the data folder
 # ---------------------------------------------------------------------------
 
-TUNING_FILE = os.path.join(DATA_DIR, "tuning.json")   # the feeds log, see TuningLog
 PRESETS_FILE = os.path.join(DATA_DIR, "surfacing_presets.json")   # material presets of the /surfacing page
 BITS_FILE = os.path.join(DATA_DIR, "surfacing_bits.json")         # surfacing bits of the /surfacing page
 SURF_DEFAULTS_FILE = os.path.join(DATA_DIR, "surfacing_defaults.json")   # the /surfacing page's "More settings"
@@ -639,98 +579,6 @@ OLD_BITS_FILE = os.path.join(DATA_DIR, "planing_bits.json")
 SENT_DIR = os.path.join(DATA_DIR, "sent")    # programs loaded in TNG without being saved (/api/tng/send)
 SURF_LAST_FILE = os.path.join(DATA_DIR, "surfacing_last.json")   # the last surfacing program loaded (Surface more)
 MAX_SEND_BYTES = 20 * 2**20
-
-
-class TuningLog:
-    """Feeds and steps changed in the dashboard's Feeds & steps window: one entry per saved file,
-    with how each job with that file went. Kept in tuning.json next to this file, so the values
-    that worked can be copied back into the CAM program later."""
-
-    MAX_ENTRIES = 500
-    STATUSES = ("", "good", "bad")
-
-    def __init__(self, path):
-        self.path = path
-        self.lock = threading.Lock()
-        self.entries = []
-        self.seq = 0
-        self.job = None   # (entry id, start time) while a job with an adjusted file runs
-        try:
-            with open(path, encoding="utf-8") as f:
-                data = json.load(f)
-            self.entries = [e for e in data.get("entries", []) if isinstance(e, dict) and e.get("id")]
-        except FileNotFoundError:
-            pass
-        except (OSError, ValueError, AttributeError) as e:
-            log_files.warning("cannot read %s: %s - starting an empty feeds log", path, e)
-
-    def _save(self):
-        tmp = self.path + ".tmp"
-        with open(tmp, "w", encoding="utf-8") as f:
-            json.dump({"entries": self.entries}, f, indent=1)
-        os.replace(tmp, self.path)
-        self.seq += 1
-
-    def list(self):
-        with self.lock:
-            return [dict(e) for e in self.entries], self.seq
-
-    def add(self, entry):
-        with self.lock:
-            entry["id"] = "%x" % int(time.time() * 1000)
-            while any(e["id"] == entry["id"] for e in self.entries):
-                entry["id"] += "x"
-            self.entries.append(entry)
-            del self.entries[:-self.MAX_ENTRIES]
-            self._save()
-            return entry
-
-    def update(self, entry_id, changes):
-        with self.lock:
-            for e in self.entries:
-                if e["id"] == entry_id:
-                    e.update(changes)
-                    self._save()
-                    return dict(e)
-        return None
-
-    def delete(self, entry_id):
-        with self.lock:
-            n = len(self.entries)
-            self.entries = [e for e in self.entries if e["id"] != entry_id]
-            if len(self.entries) == n:
-                return False
-            self._save()
-            return True
-
-    def job_started(self, path):
-        key = norm_path(path) if path else None
-        self.job = None
-        with self.lock:
-            for e in reversed(self.entries):
-                if key and e.get("abs") and norm_path(e["abs"]) == key:
-                    self.job = (e["id"], time.time())
-                    break
-
-    def job_ended(self, line, line_count):
-        """Record how the job went; returns the file name when it was an adjusted file."""
-        if not self.job:
-            return None
-        entry_id, started = self.job
-        self.job = None
-        run = {"start": started, "end": time.time(), "line": line, "lines": line_count,
-               "done": bool(line_count) and line >= line_count - 2}
-        with self.lock:
-            for e in self.entries:
-                if e["id"] == entry_id:
-                    e.setdefault("runs", []).append(run)
-                    del e["runs"][:-20]
-                    try:
-                        self._save()
-                    except OSError as err:
-                        log_files.error("cannot save the feeds log: %s", err)
-                    return e.get("name", "")
-        return None
 
 
 class SurfacingPresets:
