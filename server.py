@@ -58,6 +58,9 @@ from obs.app import APP_DIR, CONFIG, DATA_DIR, DEV_MODE, WEB_DIR
 from obs.logs import (LOG, LOGS, LOG_FILE, STREAMS, heartbeat, log_air, log_bridge, log_camera, log_client,
                       log_files, log_http, log_machine, log_mqtt, log_notify, log_shop, log_system, log_update,
                       short_agent)
+from obs.settings import (AIR_DEFAULT_PREFIX, DEFAULT_NAME, MAX_NAME_LENGTH, NOTIFY_EVENTS, NOTIFY_MINUTES,
+                          NOTIFY_PROGRESS_STEPS, SETTINGS, SETTINGS_FILE, TIMELAPSE_INTERVALS, TOOL_CAMS,
+                          apply_files_dir, files_rel, load_settings, norm_path, notify_rule, save_settings)
 from obs.util import fmt_duration, html_escape, job_name, lan_address, read_text, to_float
 
 
@@ -1944,7 +1947,6 @@ AIR_POLL = 10.0          # the SEN55 reports every 10 s
 AIR_RETRY = 30.0         # after an error
 AIR_RESOLVE_EVERY = 300  # look for missing sensors again this often
 AIR_STALE = 60.0         # values older than this are shown as old
-AIR_DEFAULT_PREFIX = "sensor.smart_sen55"
 # Which sensor is which, from the end of its entity id (after "<prefix>_"). ESPHome names them from
 # the sensor names, e.g. " PM <2.5µm Weight concentration" -> sensor.smart_sen55_pm_2_5um_weight_concentration.
 AIR_MATCH = (("pm1", r"pm_?1(?:_0)?(?:um|_|$)"), ("pm25", r"pm_?2_?5"), ("pm4", r"pm_?4(?:_0)?(?:um|_|$)"),
@@ -2165,6 +2167,15 @@ def mdi_path(icon):
         MDI_CACHE[icon] = m.group(1)
         return m.group(1)
     raise RuntimeError("cannot download the icon %s (%s): is the Pi online?" % (icon, error))
+
+
+def load_shop_devices():
+    """Check the shop devices just loaded from settings.json (after load_settings)."""
+    try:
+        SETTINGS["shop_devices"] = shop_devices_clean(SETTINGS["shop_devices"])
+    except ValueError as e:
+        LOG.warning("shop devices in %s: %s - none used", SETTINGS_FILE, e)
+        SETTINGS["shop_devices"] = []
 
 
 def shop_devices_clean(value, fetch=False):
@@ -2951,10 +2962,9 @@ class HomeAssistant:
 
 
 # ---------------------------------------------------------------------------
-# Settings changed from the dashboard, kept in settings.json next to this file (DATA_DIR)
+# The feeds log and the Surfacing page's presets, defaults and last program, kept in the data folder
 # ---------------------------------------------------------------------------
 
-SETTINGS_FILE = os.path.join(DATA_DIR, "settings.json")
 TUNING_FILE = os.path.join(DATA_DIR, "tuning.json")   # the feeds log, see TuningLog
 PRESETS_FILE = os.path.join(DATA_DIR, "surfacing_presets.json")   # material presets of the /surfacing page
 BITS_FILE = os.path.join(DATA_DIR, "surfacing_bits.json")         # surfacing bits of the /surfacing page
@@ -2965,121 +2975,6 @@ OLD_BITS_FILE = os.path.join(DATA_DIR, "planing_bits.json")
 SENT_DIR = os.path.join(DATA_DIR, "sent")    # programs loaded in TNG without being saved (/api/tng/send)
 SURF_LAST_FILE = os.path.join(DATA_DIR, "surfacing_last.json")   # the last surfacing program loaded (Surface more)
 MAX_SEND_BYTES = 20 * 2**20
-DEFAULT_NAME = "PlanetCNC"
-OLD_DEFAULT_NAMES = ("CNC Monitor",)   # earlier defaults, saved in settings.json: shown as the new one
-MAX_NAME_LENGTH = 40
-# camera / files_dir None: what --camera / --files-dir say
-# Which CAM program wrote the G-code, for reading the tool sizes from its comments (see gcode.js).
-TOOL_CAMS = {"fusion": "Fusion 360"}
-
-SETTINGS = {"name": DEFAULT_NAME, "camera": None, "camera_view": True, "log_debug": False, "files_dir": None,
-            "tool_shape": True, "tool_cam": "fusion",
-            # Telegram notifications and the job timelapse (see Notifier, Timelapse)
-            "telegram_token": "", "telegram_chat": "", "notify_progress": 10, "notify_minutes": 0,
-            "notify_photos": True, "notify_replace": True,
-            "notify_events": {},   # per message kind: {"send": bool, "silent": bool}, where it differs from NOTIFY_EVENTS
-            "timelapse": True, "timelapse_interval": 10,
-            # Home Assistant over MQTT (see HomeAssistant); mqtt_base "" = planetcnc_observatory/<host name>
-            "mqtt_enabled": False, "mqtt_host": "", "mqtt_port": 1883, "mqtt_user": "", "mqtt_password": "",
-            "mqtt_prefix": "homeassistant", "mqtt_base": "", "mqtt_machine_every": 5, "mqtt_system_every": 30,
-            # Home Assistant's REST API: the air quality (see AirQuality) and the shop devices (see ShopDevices)
-            "ha_url": "", "ha_token": "", "air_prefix": AIR_DEFAULT_PREFIX, "shop_devices": []}
-NOTIFY_PROGRESS_STEPS = (0, 5, 10, 20, 25, 50)
-NOTIFY_MINUTES = (0, 5, 10, 15, 30, 60)   # progress message at least this often (0 = only by percentage)
-TIMELAPSE_INTERVALS = (5, 10, 20, 30, 60)
-SETTINGS_LOCK = threading.Lock()
-# The Telegram messages, in the order Settings shows them: (kind, label, silent by default).
-# All are sent by default. A silent message arrives without sound or vibration.
-NOTIFY_EVENTS = (
-    ("job_start", "Job started", False),
-    ("progress", "Progress", True),
-    ("paused", "Paused", False),
-    ("resumed", "Resumed", True),
-    ("estop", "E-stop", False),
-    ("job_end", "Job finished or stopped", False),
-    ("bridge_lost", "TNG not reachable during a job", False),
-    ("pi", "Raspberry Pi warnings (under-voltage, heat)", False),
-    ("air", "Air quality high (dust, VOC, NOx)", False),
-    ("system", "Updates, start-up and shut-down of the Pi", False),
-)
-
-
-def notify_rule(kind):
-    """(send, silent) for a kind of Telegram message, from Settings."""
-    default = next((silent for k, _, silent in NOTIFY_EVENTS if k == kind), False)
-    rule = (SETTINGS["notify_events"] or {}).get(kind) or {}
-    return bool(rule.get("send", True)), bool(rule.get("silent", default))
-
-
-def load_settings():
-    try:
-        with open(SETTINGS_FILE, encoding="utf-8") as f:
-            saved = json.load(f)
-    except FileNotFoundError:
-        return
-    except (OSError, ValueError) as e:
-        LOG.warning("cannot read %s: %s - using default settings", SETTINGS_FILE, e)
-        return
-    if isinstance(saved, dict):
-        SETTINGS.update({k: v for k, v in saved.items() if k in SETTINGS})
-        if "notify_events" not in saved:  # from before the per-message settings: keep what was chosen
-            SETTINGS["notify_events"] = {kind: {"send": False} for kind, old in (("pi", "notify_pi"), ("system", "notify_system"))
-                                         if saved.get(old) is False}
-    if not isinstance(SETTINGS["notify_events"], dict):
-        SETTINGS["notify_events"] = {}
-    try:
-        SETTINGS["shop_devices"] = shop_devices_clean(SETTINGS["shop_devices"])
-    except ValueError as e:
-        LOG.warning("shop devices in %s: %s - none used", SETTINGS_FILE, e)
-        SETTINGS["shop_devices"] = []
-    if SETTINGS["name"] in OLD_DEFAULT_NAMES:
-        SETTINGS["name"] = DEFAULT_NAME
-
-
-def save_settings(changes):
-    with SETTINGS_LOCK:
-        SETTINGS.update(changes)
-        tmp = SETTINGS_FILE + ".tmp"
-        # Only this user may read it: it holds the Telegram bot token, the MQTT password and the Home Assistant token.
-        with open(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w", encoding="utf-8") as f:
-            json.dump(SETTINGS, f, indent=2)
-        try:
-            os.chmod(tmp, 0o600)  # also when the file existed with wider rights
-        except OSError:
-            pass
-        os.replace(tmp, SETTINGS_FILE)
-
-
-def apply_files_dir():
-    """Use the folder chosen in Settings, or --files-dir if none is chosen or it is gone."""
-    choice = SETTINGS["files_dir"]
-    if choice and os.path.isdir(choice):
-        CONFIG.files_dir = os.path.realpath(choice)
-    else:
-        if choice:
-            log_files.warning("folder %s (from Settings) not found, using %s", choice, CONFIG.files_default or "none")
-        CONFIG.files_dir = CONFIG.files_default
-    if CONFIG.files_dir:
-        log_files.info("folder %s", CONFIG.files_dir)
-
-
-def norm_path(p):
-    """A file path as TNG or this server writes it, made comparable (TNG writes //home/...)."""
-    if not p:
-        return ""
-    if p.startswith("//") and os.sep == "/":
-        p = "/" + p.lstrip("/")
-    return os.path.normcase(os.path.realpath(p))
-
-
-def files_rel(p):
-    """Path of `p` inside the Files folder, or "" when it's elsewhere."""
-    if not p or not CONFIG.files_dir:
-        return ""
-    full, root = norm_path(p), norm_path(CONFIG.files_dir)
-    if not full.startswith(root + os.sep):
-        return ""
-    return os.path.relpath(full, root).replace(os.sep, "/")
 
 
 class TuningLog:
@@ -5005,6 +4900,7 @@ def main():
     sys.stdout.reconfigure(line_buffering=True)  # show messages in journalctl right away, not when a buffer fills
     CONFIG.token = args.token
     load_settings()
+    load_shop_devices()
     LOGS.setup(args.log_dir, args.log_max_mb, args.log_keep_days, args.debug or SETTINGS["log_debug"])
     try:
         version = subprocess.run(["git", "log", "-1", "--format=%h %s"], cwd=APP_DIR, capture_output=True,
