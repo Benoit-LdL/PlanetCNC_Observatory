@@ -62,6 +62,7 @@ from obs.pi import DemoStats, SystemStats, boot_time, network_info, power_text
 from obs.settings import (AIR_DEFAULT_PREFIX, DEFAULT_NAME, MAX_NAME_LENGTH, NOTIFY_EVENTS, NOTIFY_MINUTES,
                           NOTIFY_PROGRESS_STEPS, SETTINGS, SETTINGS_FILE, TIMELAPSE_INTERVALS, TOOL_CAMS,
                           apply_files_dir, load_settings, norm_path, notify_rule, save_settings)
+from obs.updates import Updater
 from obs.util import fmt_duration, html_escape, job_name, lan_address, read_text, to_float
 
 
@@ -70,126 +71,6 @@ MAX_UPLOAD_BYTES = 200 * 1024 * 1024
 SLOW_REQUEST = 3.0             # requests taking longer than this are logged as warnings
 STREAM_WRITE_TIMEOUT = 20.0    # a browser that stops reading a live stream for this long is dropped
 CLIENT_LOG_LIMIT = 120         # lines per minute a browser may send to the log
-
-# ---------------------------------------------------------------------------
-# Software update from GitHub (the app folder must be a git clone; see update.sh)
-# ---------------------------------------------------------------------------
-
-UPDATE_SCRIPT = os.path.join(APP_DIR, "update.sh")
-UPDATE_CHECK_EVERY = 6 * 3600
-
-
-class Updater:
-    def __init__(self):
-        self.lock = threading.Lock()
-        self.info = {"git": True, "checked": None, "error": ""}
-        self.busy = False
-        self.check_lock = threading.Lock()   # one GitHub check at a time, see check()
-        threading.Thread(target=self._auto_check, daemon=True).start()
-
-    @staticmethod
-    def available():
-        return bool(shutil.which("git")) and os.path.isdir(os.path.join(APP_DIR, ".git"))
-
-    def _git(self, *args, timeout=30):
-        r = subprocess.run(["git", *args], cwd=APP_DIR, capture_output=True, text=True, timeout=timeout)
-        if r.returncode:
-            raise RuntimeError((r.stderr or r.stdout).strip() or "git %s failed" % args[0])
-        return r.stdout.rstrip()  # keep leading spaces: `git status --porcelain` lines start with one
-
-    def _commit(self, ref):
-        sha, subject, date = self._git("log", "-1", "--format=%h%x1f%s%x1f%cI", ref).split("\x1f")
-        return {"sha": sha, "subject": subject, "date": date}
-
-    def refresh(self, fetch):
-        info = {"git": True, "error": "", "checked": self.info.get("checked")}
-        try:
-            if fetch:
-                self._git("fetch", "--quiet", "origin", timeout=60)
-                info["checked"] = time.time()
-            info["branch"] = self._git("rev-parse", "--abbrev-ref", "HEAD")
-            info["current"] = self._commit("HEAD")
-            try:
-                info["latest"] = self._commit("@{u}")
-                log = self._git("log", "--format=%h%x1f%s%x1f%cI%x1f%an", "HEAD..@{u}")
-                info["commits"] = [dict(zip(("sha", "subject", "date", "author"), line.split("\x1f")))
-                                   for line in log.splitlines() if line]
-                info["behind"] = len(info["commits"])
-                info["ahead"] = int(self._git("rev-list", "--count", "@{u}..HEAD"))
-            except RuntimeError:
-                info["error"] = "this branch has no counterpart on GitHub"
-            info["dirty"] = [line[3:] for line in
-                             self._git("status", "--porcelain", "--untracked-files=no").splitlines()]
-            info["can_rollback"] = os.path.isfile(os.path.join(APP_DIR, ".git", "pcnc_previous"))
-            try:
-                info["web_url"] = github_web_url(self._git("remote", "get-url", "origin"))
-            except RuntimeError:
-                info["web_url"] = None
-        except (RuntimeError, OSError, subprocess.SubprocessError) as e:
-            info["error"] = str(e)
-        info["auto_restart"] = bool(os.environ.get("INVOCATION_ID"))  # set when systemd runs us
-        if info["error"]:
-            log_update.warning("update check: %s", info["error"])
-        elif fetch:
-            log_update.info("checked GitHub: %s (installed %s)", "%d update(s) available" % info.get("behind", 0)
-                            if info.get("behind") else "up to date", info["current"]["sha"])
-        with self.lock:
-            self.info = info
-        return dict(info, ok=not info["error"])
-
-    def status(self):
-        with self.lock:
-            return dict(self.info, busy=self.busy)
-
-    def summary(self):
-        with self.lock:
-            return {"behind": self.info.get("behind", 0), "current": (self.info.get("current") or {}).get("sha")}
-
-    def check(self):
-        """Check GitHub now. The System page checks each time it opens, so a check may already
-        be running (another browser, the 6-hourly one): then wait for it and use its answer."""
-        if not self.check_lock.acquire(blocking=False):
-            with self.check_lock:
-                pass
-            with self.lock:
-                return dict(self.info, ok=not self.info["error"])
-        try:
-            return self.refresh(fetch=True)
-        finally:
-            self.check_lock.release()
-
-    def apply(self, action):
-        """Run update.sh (update | rollback). Returns {ok, output, restarting}."""
-        with self.lock:
-            if self.busy:
-                return {"ok": False, "message": "an update is already running"}
-            self.busy = True
-        try:
-            before = self._git("rev-parse", "HEAD")
-            r = subprocess.run(["sh", UPDATE_SCRIPT, action], cwd=APP_DIR, capture_output=True, text=True, timeout=180)
-            output = (r.stdout + r.stderr).strip()
-            changed = self._git("rev-parse", "HEAD") != before
-        except (RuntimeError, OSError, subprocess.SubprocessError) as e:
-            log_update.exception("%s failed", action)
-            return {"ok": False, "message": str(e), "output": str(e)}
-        finally:
-            with self.lock:
-                self.busy = False
-        self.refresh(fetch=False)
-        restarting = r.returncode == 0 and changed and bool(os.environ.get("INVOCATION_ID"))
-        if r.returncode == 0 and changed and not restarting:
-            output += "\nRestart server.py to run the new version."
-        (log_update.info if r.returncode == 0 else log_update.error)(
-            "%s (exit code %d): %s", action, r.returncode, output.replace("\n", " | "))
-        return {"ok": r.returncode == 0, "message": output.splitlines()[-1] if output else "",
-                "output": output, "restarting": restarting}
-
-    def _auto_check(self):
-        time.sleep(20)
-        while True:
-            self.check()
-            time.sleep(UPDATE_CHECK_EVERY)
-
 
 # ---------------------------------------------------------------------------
 # System window: OS packages (apt), reboot / shut down, host details.
@@ -1832,12 +1713,6 @@ HA_ENTITIES = [
 ]
 HA_COMMITS_MAX = 50        # the Commits behind sensor lists at most this many new commits as an attribute
 HA_SUMMARY_MAX = 255       # Home Assistant's limit for an update entity's release summary
-
-
-def github_web_url(remote):
-    """https://github.com/owner/repo for a GitHub remote (https or ssh), else None."""
-    m = re.match(r"(?:https?://|ssh://)?(?:[^@/]+@)?github\.com[:/]([^/]+)/([^/]+?)(?:\.git)?/?$", remote or "")
-    return "https://github.com/%s/%s" % m.groups() if m else None
 
 
 def release_summary(commits):
