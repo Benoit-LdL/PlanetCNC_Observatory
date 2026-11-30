@@ -945,6 +945,9 @@ span.ptab::after { display: none; }
 .tune-head { display: flex; align-items: center; gap: 8px; padding: 20px 20px 8px 24px; font-size: 22px; line-height: 28px; }
 .tune-head span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tune-head b { font-weight: 500; }
+.tune-head { padding: 16px 20px 16px; border-bottom: 1px solid var(--md-outline-variant); }
+.tune-head .dlg-icon { flex: none; overflow: visible; }
+.tune-head + .tune-warn { margin-top: 16px; }
 .tune-intro { margin: 0; padding: 8px 24px; font-size: 14px; color: var(--md-on-surface-variant); }
 .tune-warn { margin: 8px 24px 0; padding: 12px 16px; font-size: 14px; border-radius: 16px;
              background: var(--md-error-container); color: var(--md-on-error-container); }
@@ -1020,18 +1023,42 @@ span.ptab::after { display: none; }
           box-shadow: 0 8px 28px rgba(0, 0, 0, .35); flex-direction: column; }
 .m3-dlg[open] { display: flex; }
 .m3-dlg::backdrop { background: var(--md-scrim); }
-.m3-dlg-head { display: flex; flex-direction: column; gap: 10px; padding: 24px 24px 12px; }
+/* The dialog's look (not the E-stop's own bezel): a border in the accent colour with a faint halo, a
+   strip of it along the top, and a background tinted with it at the top, fading into the usual surface
+   under the header row. Red for a question about something that can't be undone (.danger). */
+.m3-dlg:not(.estop-dlg), .tune-dlg {
+  --dlg-accent: var(--md-primary);
+  --dlg-edge: color-mix(in srgb, var(--dlg-accent) 45%, var(--md-outline-variant));
+  border: 1px solid var(--dlg-edge);
+  background:
+    linear-gradient(var(--dlg-accent), var(--dlg-accent)) top / 100% 4px no-repeat,
+    linear-gradient(color-mix(in srgb, var(--dlg-accent) 10%, var(--md-surface-container-high)), var(--md-surface-container-high) 96px);
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--dlg-edge) 18%, transparent), 0 8px 28px rgba(0, 0, 0, .35);
+}
+.m3-dlg.danger { --dlg-accent: var(--md-error); }
+/* The header row: the icon in a tinted circle, the title, and a × (dialog.js closes it), over a line */
+.dlg-head { display: flex; align-items: center; gap: 12px; padding: 18px 12px 14px 20px; border-bottom: 1px solid var(--md-outline-variant); }
+.dlg-head h2 { flex: 1; min-width: 0; margin: 0; font-size: 22px; line-height: 28px; font-weight: 400; }
+.dlg-icon { display: grid; place-items: center; width: 40px; height: 40px; flex: none; border-radius: 50%;
+            color: var(--dlg-accent, var(--md-primary)); background: color-mix(in srgb, var(--dlg-accent, var(--md-primary)) 16%, transparent);
+            box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--dlg-accent, var(--md-primary)) 35%, transparent); }
+.dlg-icon svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.dlg-x { align-self: flex-start; margin-top: -4px; }
+.m3-dlg-head { display: flex; flex-direction: column; gap: 10px; padding: 16px 24px 12px; }
 .m3-dlg-head h2 { margin: 0; font-size: 24px; line-height: 32px; font-weight: 400; }
 .m3-dlg-foot { display: flex; justify-content: flex-end; gap: 8px; padding: 12px 24px 20px; }
+/* The buttons row: over a line, the main button with a glow of its colour */
+.m3-dlg:not(.estop-dlg) > .m3-dlg-foot { margin-top: 20px; padding-top: 16px; border-top: 1px solid var(--md-outline-variant); }
+:is(.m3-dlg-foot, .tune-foot) .vbtn.primary:not(:disabled) { box-shadow: 0 2px 12px color-mix(in srgb, var(--md-primary) 45%, transparent); }
+:is(.m3-dlg-foot, .tune-foot) .vbtn.danger-fill:not(:disabled) { box-shadow: 0 2px 12px color-mix(in srgb, var(--md-error) 45%, transparent); }
 /* Questions and messages (dialog.js) */
-.ask-dlg { width: min(460px, calc(100vw - 32px)); padding: 24px 24px 0; }
-.ask-dlg h2 { margin: 0 0 16px; font-size: 24px; line-height: 32px; font-weight: 400; }
+.ask-dlg { width: min(460px, calc(100vw - 32px)); padding: 0; }
+.ask-dlg h2 { font-size: 22px; line-height: 28px; font-weight: 400; }
 .ask-dlg.danger h2 { color: var(--md-error); }
-.ask-body { display: flex; flex-direction: column; gap: 12px; color: var(--md-on-surface-variant); font-size: 14px; line-height: 20px; overflow-wrap: anywhere; }
+.ask-body { display: flex; flex-direction: column; gap: 12px; padding: 20px 24px 0; color: var(--md-on-surface-variant); font-size: 14px; line-height: 20px; overflow-wrap: anywhere; }
 .ask-body p { margin: 0; }
 .ask-field { margin-top: 12px; }
 .ask-field label { background: var(--md-surface-container-high); }
-.ask-dlg .m3-dlg-foot { padding: 24px 0 20px; }
 /* The E-stop popup (system-ui.js): a red and white hazard-stripe bezel around the usual dialog */
 .estop-dlg { width: min(480px, calc(100vw - 32px)); padding: 14px; border-radius: 32px;
              background: repeating-linear-gradient(-45deg, #d32f2f 0 16px, #ffffff 16px 32px);
@@ -1219,6 +1246,7 @@ span.ptab::after { display: none; }
 .pl-sum dt { color: var(--md-on-surface-variant); }
 .pl-sum dd { margin: 0; font-family: var(--mono); text-align: right; }
 .pl-notes { margin: 4px 0 0; padding: 0; list-style: none; font-size: 13px; display: flex; flex-direction: column; gap: 6px; }
+.pl-notes:empty { display: none; }
 .pl-notes li { padding: 8px 12px; border-radius: 12px; background: var(--md-warning-container); color: var(--md-on-warning-container); }
 .pl-notes li.err { background: var(--md-error-container); color: var(--md-on-error-container); }
 .pl-foot { flex: none; display: flex; flex-direction: column; gap: 6px; padding: 12px 16px 14px; border-top: 1px solid var(--md-outline-variant); }
@@ -1238,7 +1266,9 @@ span.ptab::after { display: none; }
 /* Surface more…: on its own row, under Save and Load (the last program loaded, deeper) */
 .pl-more { justify-content: center; width: 100%; }
 .more-dlg { width: min(480px, calc(100vw - 32px)); }
-.more-dlg .pl-sum { font-size: 13px; }
+.more-dlg .pl-sum { font-size: 13px; border: 1px solid var(--md-outline-variant); border-left: 3px solid var(--md-primary);
+                    background: var(--md-surface-container-highest); }
+.more-dlg .pl-sum dd { color: var(--md-on-surface); font-weight: 500; }
 .more-dlg .pl-msg { margin: 0; }
 .pl-msg { font-size: 13px; min-height: 18px; }
 .pl-msg:empty { display: none; }

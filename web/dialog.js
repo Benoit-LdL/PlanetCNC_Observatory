@@ -5,13 +5,33 @@
 //   tell({title, text, danger})                   -> when closed
 // `text` may hold several paragraphs, separated by a blank line. With `danger` the main button is
 // red, and Cancel has the focus, so Enter can't do something that can't be undone.
+// The icon beside the title follows the kind (a warning, a question, a field, a message); `icon`
+// picks another one of ICONS.
 
-function open({ title, text = '', ok = 'OK', cancel = 'Cancel', danger = false, field = null }) {
+const ICONS = {
+  warn: '<path d="M12 3.5 2.5 20h19z"/><path d="M12 10v4M12 17v.01"/>',
+  ask: '<circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .9-1 1.6v.4M12 17v.01"/>',
+  edit: '<path d="M4 20h4L19 9l-4-4L4 16z"/><path d="m13.5 6.5 4 4"/>',
+  info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8v.01"/>',
+};
+const svg = (paths) => `<svg viewBox="0 0 24 24" aria-hidden="true">${paths}</svg>`;
+
+// The × in a dialog's header row (here, and the dialogs written in the pages) closes it, as Esc does
+document.addEventListener('click', (e) => {
+  const x = e.target.closest?.('dialog .dlg-x');
+  if (x) x.closest('dialog').close();
+});
+
+function open({ title, text = '', ok = 'OK', cancel = 'Cancel', danger = false, field = null, icon = null }) {
   return new Promise((resolve) => {
     const dlg = document.createElement('dialog');
     dlg.className = 'm3-dlg ask-dlg' + (danger ? ' danger' : '');
-    const head = document.createElement('h2');
-    head.textContent = title;
+    const kind = icon || (danger ? 'warn' : field ? 'edit' : cancel ? 'ask' : 'info');
+    const head = document.createElement('header');
+    head.className = 'dlg-head';
+    head.innerHTML = `<span class="dlg-icon">${svg(ICONS[kind] || ICONS.info)}</span><h2></h2>`
+      + `<button type="button" class="icon-btn dlg-x" aria-label="Close">${svg('<path d="M6 6l12 12M18 6 6 18"/>')}</button>`;
+    head.querySelector('h2').textContent = title;
     const body = document.createElement('div');
     body.className = 'ask-body';
     for (const para of String(text).split(/\n\s*\n/)) {
