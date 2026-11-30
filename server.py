@@ -52,18 +52,19 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, quote, urlencode, urlparse
 
 from obs import app
-from obs.air import AIR_RETRY, AirQuality
+from obs.air import AirQuality
 from obs.app import APP_DIR, CONFIG, DATA_DIR, DEV_MODE, WEB_DIR
 from obs.bridge import (BRIDGE_SPEC, BRIDGE_TIMEOUT, ESTOP_PROTOCOL, Hub, OPEN_PROTOCOL, TNG_READ_FUNCS,
                         TNG_READ_PREFIXES, derive_state, watch_bridge)
 from obs.camera import CAMERA_KEEPALIVE, Camera, SNAPSHOT_HOLD_STATE, SNAPSHOT_WARMUP, camera_snapshot, list_cameras
-from obs.ha_api import ha_configured, ha_request
+from obs.ha_api import ha_configured
 from obs.logs import (LOG, LOGS, LOG_FILE, STREAMS, heartbeat, log_bridge, log_camera, log_client, log_files,
                       log_http, log_mqtt, log_notify, log_shop, log_update, short_agent)
 from obs.pi import DemoStats, SystemStats, boot_time, network_info, power_text
 from obs.settings import (AIR_DEFAULT_PREFIX, DEFAULT_NAME, MAX_NAME_LENGTH, NOTIFY_EVENTS, NOTIFY_MINUTES,
-                          NOTIFY_PROGRESS_STEPS, SETTINGS, SETTINGS_FILE, TIMELAPSE_INTERVALS, TOOL_CAMS,
-                          apply_files_dir, load_settings, norm_path, notify_rule, save_settings)
+                          NOTIFY_PROGRESS_STEPS, SETTINGS, TIMELAPSE_INTERVALS, TOOL_CAMS, apply_files_dir,
+                          load_settings, norm_path, notify_rule, save_settings)
+from obs.shop import SHOP_FAST_FOR, SHOP_MAX, ShopDevices, load_shop_devices, mdi_path, shop_devices_clean
 from obs.updates import Updater
 from obs.util import fmt_duration, html_escape, job_name, lan_address, read_text, to_float
 
@@ -1015,223 +1016,6 @@ def system_view():
         "os": app.OS_PACKAGES.status() if app.OS_PACKAGES else None,
         "running": bool(state.get("running")),
     }
-
-
-# ---------------------------------------------------------------------------
-# Shop devices: switches, lights and fans that Home Assistant knows (a smart plug for the dust extraction,
-# the lights, an air filter), chosen in Settings > Home Assistant and switched from the dashboard. The app
-# only switches the devices chosen there, and only on or off: automations belong in Home Assistant.
-# ---------------------------------------------------------------------------
-
-SHOP_DOMAINS = ("switch", "light", "fan", "input_boolean")
-SHOP_ICONS = ("plug", "fan", "light", "air", "vacuum")   # web/topbar-boot.js SHOP_ICONS draws them
-# ...or any Material Design Icon, named as in Home Assistant ("mdi:saw-blade"). Its drawing (the SVG path) is
-# downloaded once from the icon set's npm package and saved with the device ("path"), so the pages need neither
-# the internet nor the whole set: state.shop and Settings send it along, and the pages draw it filled.
-SHOP_MDI = re.compile(r"^mdi:[a-z0-9]+(?:-[a-z0-9]+)*$")
-SHOP_PATH = re.compile(r"^[MmLlHhVvCcSsQqTtAaZz0-9 .,eE+-]{1,12000}$")   # SVG path data, nothing else
-MDI_SOURCES = ("https://cdn.jsdelivr.net/npm/@mdi/svg/svg/%s.svg", "https://unpkg.com/@mdi/svg/svg/%s.svg")
-MDI_CACHE = {}           # "mdi:saw-blade" -> its path, downloaded since the server started
-SHOP_MAX = 12
-SHOP_POLL = 5.0          # the devices' state is read this often
-SHOP_FAST = 1.0          # ...and this often for SHOP_FAST_FOR seconds after a switch, until it shows
-SHOP_FAST_FOR = 8.0
-SHOP_ENTITY = re.compile(r"^(%s)\.[a-z0-9_]+$" % "|".join(SHOP_DOMAINS))
-
-
-def mdi_path(icon):
-    """The drawing (SVG path data, on a 24 x 24 grid) of a Material Design Icon such as "mdi:saw-blade".
-    Raises ValueError (no such icon) or RuntimeError (can't download it)."""
-    if not SHOP_MDI.match(icon):
-        raise ValueError("an icon is named like mdi:saw-blade")
-    if icon in MDI_CACHE:
-        return MDI_CACHE[icon]
-    error = None
-    for source in MDI_SOURCES:
-        req = urllib.request.Request(source % icon[4:], headers={"User-Agent": "PlanetCNC-Observatory"})
-        try:
-            with urllib.request.urlopen(req, timeout=8) as r:
-                svg = r.read(65536).decode("utf-8", "replace")
-        except urllib.error.HTTPError as e:
-            if e.code == 404:
-                raise ValueError("there is no icon called %s (see pictogrammers.com/library/mdi)" % icon)
-            error = "HTTP %d" % e.code
-            continue
-        except (urllib.error.URLError, OSError) as e:
-            error = getattr(e, "reason", e)
-            continue
-        m = re.search(r'<path[^>]*\sd="([^"]+)"', svg)
-        if not m or not SHOP_PATH.match(m.group(1)):
-            error = "not an icon"
-            continue
-        MDI_CACHE[icon] = m.group(1)
-        return m.group(1)
-    raise RuntimeError("cannot download the icon %s (%s): is the Pi online?" % (icon, error))
-
-
-def load_shop_devices():
-    """Check the shop devices just loaded from settings.json (after load_settings)."""
-    try:
-        SETTINGS["shop_devices"] = shop_devices_clean(SETTINGS["shop_devices"])
-    except ValueError as e:
-        LOG.warning("shop devices in %s: %s - none used", SETTINGS_FILE, e)
-        SETTINGS["shop_devices"] = []
-
-
-def shop_devices_clean(value, fetch=False):
-    """The device list from Settings, checked: [{"entity", "name", "icon"}, plus "path" for an mdi: icon].
-    The drawing of an mdi: icon is the one saved before for it, else (with `fetch`, when saving Settings)
-    downloaded; a device loaded from the file whose drawing is missing gets the plug. Raises ValueError."""
-    if not isinstance(value, list):
-        raise ValueError("shop_devices: a list")
-    known = dict(MDI_CACHE)   # the drawings at hand: downloaded, or saved with a device
-    for d in value if not fetch else SETTINGS["shop_devices"] or []:
-        if isinstance(d, dict) and SHOP_MDI.match(str(d.get("icon") or "")) and SHOP_PATH.match(str(d.get("path") or "")):
-            known.setdefault(d["icon"], d["path"])
-    out, seen = [], set()
-    for d in value:
-        if not isinstance(d, dict):
-            raise ValueError("shop_devices: a list of devices")
-        entity = str(d.get("entity") or "").strip().lower()
-        if not SHOP_ENTITY.match(entity):
-            raise ValueError("%s: only a switch, light, fan or input_boolean can be a shop device" % (entity or "?"))
-        if entity in seen:
-            continue
-        seen.add(entity)
-        icon, path = str(d.get("icon") or "").strip().lower(), ""
-        if SHOP_MDI.match(icon):
-            path = known.get(icon, "")
-            if not path and fetch:
-                try:
-                    path = known[icon] = mdi_path(icon)
-                except RuntimeError as e:
-                    raise ValueError(str(e))
-            if not path:
-                icon = "plug"
-        elif icon not in SHOP_ICONS:
-            icon = "plug"
-        out.append(dict({"entity": entity, "name": " ".join(str(d.get("name") or "").split())[:MAX_NAME_LENGTH],
-                         "icon": icon}, **({"path": path} if path else {})))
-    if len(out) > SHOP_MAX:
-        raise ValueError("at most %d shop devices" % SHOP_MAX)
-    return out
-
-
-class ShopDevices:
-    """Reads the shop devices' state from Home Assistant (`view()` goes with every state update) and switches
-    them on and off."""
-
-    def __init__(self):
-        self.states = {}       # entity id -> {"state": "on"/"off"/"unavailable"/..., "name": str, "pct": int or None}
-        self.updated = 0.0
-        self.error = ""
-        self.fast_until = 0.0
-        self.gen = 0
-        self.lock = threading.Lock()
-        self.wake = threading.Event()
-        threading.Thread(target=self._run, name="shop", daemon=True).start()
-
-    @staticmethod
-    def devices():
-        return SETTINGS["shop_devices"] or []
-
-    def reconfigure(self):
-        self.gen += 1
-        self.states, self.updated, self.error = {}, 0.0, ""
-        self.wake.set()
-
-    def poll(self):
-        with self.lock:
-            gen, devices = self.gen, self.devices()
-            if not ha_configured() or not devices:
-                self.states, self.error = {}, ""
-                return False
-            try:
-                states = {}
-                for d in devices:
-                    eid = d["entity"]
-                    try:
-                        st = ha_request("/api/states/" + quote(eid)) or {}
-                    except RuntimeError as e:
-                        if "HTTP 404" not in str(e):
-                            raise
-                        states[eid] = {"state": "missing", "name": "", "pct": None}
-                        continue
-                    attrs = st.get("attributes") or {}
-                    pct = attrs.get("percentage") if eid.startswith("fan.") else None
-                    states[eid] = {"state": str(st.get("state") or "unknown"),
-                                   "name": str(attrs.get("friendly_name") or ""),
-                                   "pct": round(pct) if isinstance(pct, (int, float)) else None}
-                if gen != self.gen:
-                    return False
-                changed = states != self.states or self.error
-                self.states, self.updated = states, time.time()
-                if self.error:
-                    log_shop.info("Home Assistant: reading again")
-                self.error = ""
-            except RuntimeError as e:
-                if gen != self.gen:
-                    return False
-                changed = str(e) != self.error
-                if changed:
-                    log_shop.warning("%s", e)
-                self.error = str(e)
-        if changed:
-            with app.HUB.cond:
-                app.HUB.state_seq += 1   # show it on every open dashboard now, not with the next update
-                app.HUB.cond.notify_all()
-        return not self.error
-
-    def _run(self):
-        while True:
-            try:
-                ok = self.poll()
-            except Exception:  # never let a hiccup stop the polling
-                log_shop.exception("shop devices poll failed")
-                ok = False
-            fast = time.time() < self.fast_until
-            self.wake.wait(SHOP_FAST if fast else SHOP_POLL if ok or not self.devices() else AIR_RETRY)
-            self.wake.clear()
-
-    def switch(self, entity, on):
-        """Turn a shop device on or off. Raises ValueError (not a shop device) or RuntimeError (Home Assistant)."""
-        device = next((d for d in self.devices() if d["entity"] == entity), None)
-        if not device:
-            raise ValueError("%s isn't a shop device (Settings > Home Assistant)" % entity)
-        if not ha_configured():
-            raise RuntimeError("Home Assistant isn't set up")
-        domain = entity.split(".", 1)[0]
-        ha_request("/api/services/%s/%s" % (domain, "turn_on" if on else "turn_off"), {"entity_id": entity})
-        self.fast_until = time.time() + SHOP_FAST_FOR
-        self.wake.set()
-        return device["name"] or self.states.get(entity, {}).get("name") or entity
-
-    def view(self):
-        """For the dashboard; None when there are no devices or no Home Assistant."""
-        devices = self.devices()
-        if not ha_configured() or not devices:
-            return None
-        return {"devices": [dict(d, name=d["name"] or self.states.get(d["entity"], {}).get("name") or d["entity"],
-                                 state=self.states.get(d["entity"], {}).get("state"),
-                                 pct=self.states.get(d["entity"], {}).get("pct"))
-                            for d in devices],
-                "error": self.error, "read": bool(self.updated)}
-
-    @staticmethod
-    def choices():
-        """The switches, lights and fans Home Assistant has, for Settings. Raises RuntimeError."""
-        states = ha_request("/api/states")
-        if not isinstance(states, list):
-            raise RuntimeError("unexpected answer from Home Assistant")
-        out = []
-        for st in states:
-            eid = st.get("entity_id", "") if isinstance(st, dict) else ""
-            if SHOP_ENTITY.match(eid):
-                attrs = st.get("attributes") or {}
-                icon = str(attrs.get("icon") or "")   # the icon chosen for it in Home Assistant, if any
-                out.append({"entity": eid, "name": str(attrs.get("friendly_name") or ""),
-                            "state": str(st.get("state") or ""), "icon": icon if SHOP_MDI.match(icon) else ""})
-        return sorted(out, key=lambda e: (e["name"] or e["entity"]).lower())   # Settings groups them by kind
 
 
 # ---------------------------------------------------------------------------
