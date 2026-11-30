@@ -1,0 +1,209 @@
+"""The Raspberry Pi's health: CPU, RAM, temperature, disk, power (Linux only), its network, and made-up
+values for the demo on a computer that isn't a Pi."""
+
+import logging
+import math
+import os
+import re
+import shutil
+import subprocess
+import threading
+import time
+
+from obs import app
+from obs.logs import log_system
+from obs.util import lan_address, read_text
+
+
+PROC_STAT = "/proc/stat"
+PROC_MEMINFO = "/proc/meminfo"
+PROC_UPTIME = "/proc/uptime"
+THERMAL_ZONE = "/sys/class/thermal/thermal_zone0/temp"
+PROC_NET_ROUTE = "/proc/net/route"
+PROC_NET_WIRELESS = "/proc/net/wireless"
+SYS_NET = "/sys/class/net"
+
+
+class SystemStats:
+    """Samples the Pi's health every few seconds; `latest` is sent with every state update."""
+
+    def __init__(self, interval=2.0):
+        self.interval = interval
+        self.latest = None
+        self._last_cpu = None
+        self._throttled = None
+        self._throttle_checked = 0.0
+        self._levels = {}   # last reported level per warning, so each change is logged once
+        threading.Thread(target=self._run, daemon=True).start()
+
+    @staticmethod
+    def available():
+        return os.path.exists(PROC_STAT)
+
+    def _run(self):
+        while True:
+            try:
+                self.latest = self._sample()
+                self._warn(self.latest)
+            except Exception:  # never let a stats hiccup take the server down
+                log_system.exception("system stats failed")
+            time.sleep(self.interval)
+
+    def _level(self, key, level, text):
+        """Log `text` when the level of `key` changes (None = all fine)."""
+        if self._levels.get(key) == level:
+            return
+        if level or key in self._levels:
+            log_system.log(logging.WARNING if level else logging.INFO, text)
+            if app.NOTIFY and key in ("power", "temp"):
+                app.NOTIFY.event("pi", text=text)
+        self._levels[key] = level
+
+    def _warn(self, s):
+        t = s.get("throttled")
+        if t is not None:
+            now = t & 0xF
+            words = [w for bit, w in ((1, "under-voltage"), (2, "CPU frequency capped"), (4, "throttled"),
+                                      (8, "temperature limit")) if now & bit]
+            self._level("power", now or None, "Pi power/temperature: " + (", ".join(words) if words else "back to normal")
+                        + " (vcgencmd get_throttled = 0x%x)" % t)
+        temp = s.get("temp")
+        if temp is not None:
+            self._level("temp", "hot" if temp >= 80 else "warm" if temp >= 75 else None,
+                        "Pi temperature %.0f \u00b0C%s" % (temp, " - the Pi slows itself down from 80 \u00b0C"
+                                                            if temp >= 75 else ""))
+        if s.get("mem_total"):
+            used = s["mem_used"] / s["mem_total"]
+            self._level("mem", "high" if used >= 0.9 else None, "Pi memory %.0f %% used" % (used * 100))
+        if s.get("disk_total"):
+            used = s["disk_used"] / s["disk_total"]
+            self._level("disk", "high" if used >= 0.9 else None, "Pi disk %.0f %% full" % (used * 100))
+
+    def _cpu_percent(self):
+        with open(PROC_STAT) as f:
+            vals = [int(v) for v in f.readline().split()[1:]]
+        idle, total = vals[3] + (vals[4] if len(vals) > 4 else 0), sum(vals)  # idle + iowait
+        prev, self._last_cpu = self._last_cpu, (idle, total)
+        if not prev or total == prev[1]:
+            return None
+        return 100.0 * (1 - (idle - prev[0]) / (total - prev[1]))
+
+    def _sample(self):
+        s = {"cpu": self._cpu_percent()}
+        mem = {}
+        with open(PROC_MEMINFO) as f:
+            for line in f:
+                key, _, rest = line.partition(":")
+                mem[key] = int(rest.split()[0]) * 1024
+        if "MemTotal" in mem and "MemAvailable" in mem:
+            s["mem_total"] = mem["MemTotal"]
+            s["mem_used"] = mem["MemTotal"] - mem["MemAvailable"]
+        try:
+            with open(THERMAL_ZONE) as f:
+                s["temp"] = int(f.read().strip()) / 1000.0
+        except (OSError, ValueError):
+            s["temp"] = None
+        try:
+            du = shutil.disk_usage("/")
+            s["disk_total"], s["disk_used"] = du.total, du.used
+        except OSError:
+            pass
+        try:
+            with open(PROC_UPTIME) as f:
+                s["uptime"] = float(f.read().split()[0])
+        except (OSError, ValueError):
+            pass
+        s["throttled"] = self._get_throttled()
+        return s
+
+    def _get_throttled(self):
+        """Raspberry Pi firmware flags (under-voltage, throttling), checked every 10 s."""
+        if time.time() - self._throttle_checked >= 10.0:
+            self._throttle_checked = time.time()
+            exe = shutil.which("vcgencmd")
+            if exe:
+                try:
+                    out = subprocess.run([exe, "get_throttled"], capture_output=True, text=True, timeout=3).stdout
+                    self._throttled = int(out.strip().split("=")[1], 16)  # "throttled=0x50005"
+                except (OSError, subprocess.SubprocessError, ValueError, IndexError):
+                    self._throttled = None
+        return self._throttled
+
+
+class DemoStats:
+    """--demo on a computer that isn't a Pi: made-up Pi health, so the rings have something to show."""
+
+    def __init__(self):
+        self.started = time.time() - 2 * 86400 - 7 * 3600
+
+    @property
+    def latest(self):
+        t = time.time()
+        gb = 1024 ** 3
+        return {"cpu": 18 + 8 * math.sin(t / 7), "mem_total": 8 * gb, "mem_used": int((1.9 + 0.1 * math.sin(t / 30)) * gb),
+                "temp": 52 + 3 * math.sin(t / 20), "disk_total": 58 * gb, "disk_used": 11 * gb,
+                "uptime": t - self.started, "throttled": 0}
+
+
+def network_info():
+    """The network the Pi reaches the home network through (its default route): interface,
+    address, MAC and, on WiFi, network name, signal and link details."""
+    info = {"interface": None, "ip": None, "mac": None, "ssid": None, "wifi_dbm": None, "wifi_quality": None,
+            "wifi_freq": None, "wifi_bitrate": None}
+    best = None
+    for line in read_text(PROC_NET_ROUTE).splitlines()[1:]:
+        f = line.split()  # Iface Destination Gateway Flags RefCnt Use Metric ...
+        try:
+            if len(f) >= 7 and f[1] == "00000000" and int(f[3], 16) & 1 and (best is None or int(f[6]) < best[0]):
+                best = int(f[6]), f[0]
+        except ValueError:
+            continue
+    address = lan_address()
+    info["ip"] = None if address == "localhost" else address
+    if not best:
+        return info
+    iface = info["interface"] = best[1]
+    info["mac"] = read_text(os.path.join(SYS_NET, iface, "address")).strip() or None
+    for line in read_text(PROC_NET_WIRELESS).splitlines()[2:]:
+        name, _, rest = line.partition(":")
+        if name.strip() == iface:
+            try:
+                dbm = float(rest.split()[2].rstrip("."))  # status, link, level (dBm), noise
+            except (ValueError, IndexError):
+                break
+            info["wifi_dbm"] = round(dbm)
+            # -100 dBm and below = 0 %, -50 dBm and above = 100 %, as most systems show it.
+            info["wifi_quality"] = max(0, min(100, round(2 * (dbm + 100))))
+    if info["wifi_dbm"] is not None:
+        iw = shutil.which("iw", path=os.environ.get("PATH", "") + os.pathsep + "/usr/sbin:/sbin")
+        if iw:
+            try:
+                out = subprocess.run([iw, "dev", iface, "link"], capture_output=True, text=True, timeout=3).stdout
+            except (OSError, subprocess.SubprocessError):
+                out = ""
+            for key, pattern in (("ssid", r"^\s*SSID:\s*(.+)$"), ("wifi_freq", r"^\s*freq:\s*([\d.]+)"),
+                                 ("wifi_bitrate", r"^\s*tx bitrate:\s*([\d.]+)")):
+                m = re.search(pattern, out, re.M)
+                if m:
+                    info[key] = m.group(1).strip() if key == "ssid" else float(m.group(1))
+    return info
+
+
+def power_text(t):
+    """vcgencmd get_throttled flags in words, as the menu's lightning mark says them (web/nav.js)."""
+    if t is None:
+        return None
+    return ("Under-voltage!" if t & 0x1 else "Throttled" if t & 0x6 else "Temperature limit" if t & 0x8
+            else "Under-voltage since boot" if t & 0x10000 else "Throttled since boot" if t & 0xE0000
+            else "Power OK")
+
+
+def boot_time():
+    for line in read_text(PROC_STAT).splitlines():
+        if line.startswith("btime "):
+            try:
+                return int(line.split()[1])
+            except (ValueError, IndexError):
+                break
+    up = ((app.SYSTEM.latest if app.SYSTEM else None) or {}).get("uptime")
+    return None if up is None else int((time.time() - up) // 60 * 60)
