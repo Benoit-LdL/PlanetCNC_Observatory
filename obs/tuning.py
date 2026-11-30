@@ -75,7 +75,7 @@ def program_operations(text):
 
 class TuningLog:
     """Feeds and steps changed in the dashboard's Feeds & steps window: one entry per saved file,
-    with how each job with that file went. Kept in tuning.json next to this file, so the values
+    with how each job with that file went. Kept in tuning.json in the data folder, so the values
     that worked can be copied back into the CAM program later."""
 
     MAX_ENTRIES = 500
