@@ -56,6 +56,7 @@ from urllib.parse import parse_qs, quote, urlencode, urlparse
 
 from obs import app
 from obs.app import APP_DIR, CONFIG, DATA_DIR, DEV_MODE, WEB_DIR
+from obs.util import fmt_duration, html_escape, job_name, lan_address, read_text, to_float
 
 
 BRIDGE_TIMEOUT = 3.0  # seconds without an update before the bridge is reported offline
@@ -273,13 +274,6 @@ class Streams:
 STREAMS = Streams()
 
 
-def _num(v, default=0.0):
-    try:
-        return float(v)
-    except (TypeError, ValueError):
-        return default
-
-
 def coordsys_name(n):
     """TNG's coordinate system number -> its G code: 1-6 = G54-G59, 7-9 = G59.1-G59.3."""
     n = int(n)
@@ -295,34 +289,34 @@ def derive_state(v):
     def axes(fn_key, param_keys):
         vals = v.get(fn_key)
         if isinstance(vals, list) and vals:
-            return [_num(x) for x in vals]
-        return [_num(v.get(k)) for k in param_keys]
+            return [to_float(x) for x in vals]
+        return [to_float(v.get(k)) for k in param_keys]
 
-    line = _num(v.get("linenum"), -1)
+    line = to_float(v.get("linenum"), -1)
     if line < 0:
-        line = _num(v.get("prog_line"))
-    lo = [_num(v.get("lim_%sn" % a)) for a in "xyz"]
-    hi = [_num(v.get("lim_%sp" % a)) for a in "xyz"]
+        line = to_float(v.get("prog_line"))
+    lo = [to_float(v.get("lim_%sn" % a)) for a in "xyz"]
+    hi = [to_float(v.get("lim_%sp" % a)) for a in "xyz"]
     return {
         "work": axes("work", ("x", "y", "z")),
         "machine": axes("machine", ("mx", "my", "mz")),
         "line": int(line) + CONFIG.line_offset,
-        "line_count": int(_num(v.get("line_count"))),
-        "feed": _num(v.get("speed")) or _num(v.get("speed_p")),
-        "spindle": _num(v.get("spindle")) or _num(v.get("spindle_p")),
-        "tool": int(_num(v.get("tool")) or _num(v.get("tool_sel"))),
+        "line_count": int(to_float(v.get("line_count"))),
+        "feed": to_float(v.get("speed")) or to_float(v.get("speed_p")),
+        "spindle": to_float(v.get("spindle")) or to_float(v.get("spindle_p")),
+        "tool": int(to_float(v.get("tool")) or to_float(v.get("tool_sel"))),
         "tool_name": str(v.get("tool_name") or ""),
         # First likely tool-table parameter that gives a real diameter; 0 = TNG didn't tell us.
-        "tool_diameter": next((d for d in (_num(v.get("tool_dia_%d" % i)) for i in range(len(TNG_TOOL_DIAMETER_PARAMS)))
+        "tool_diameter": next((d for d in (to_float(v.get("tool_dia_%d" % i)) for i in range(len(TNG_TOOL_DIAMETER_PARAMS)))
                                if 0 < d < 1000), 0.0),
-        "coordsys": str(v.get("coordsys") or "") or coordsys_name(_num(v.get("coordsys_num"))),
-        "units": "in" if _num(v.get("units")) == 20 else "mm",
-        "running": bool(_num(v.get("run"))),        # _hw_run: executing the NC program
-        "paused": bool(_num(v.get("pause"))),
-        "estop": bool(_num(v.get("estop"))),
-        "idle": bool(_num(v.get("idle"))),          # _hw_idle: on, connected, not moving
+        "coordsys": str(v.get("coordsys") or "") or coordsys_name(to_float(v.get("coordsys_num"))),
+        "units": "in" if to_float(v.get("units")) == 20 else "mm",
+        "running": bool(to_float(v.get("run"))),        # _hw_run: executing the NC program
+        "paused": bool(to_float(v.get("pause"))),
+        "estop": bool(to_float(v.get("estop"))),
+        "idle": bool(to_float(v.get("idle"))),          # _hw_idle: on, connected, not moving
         "file": str(v.get("file") or ""),
-        "time_to_end": _num(v.get("time_to_end"), -1),
+        "time_to_end": to_float(v.get("time_to_end"), -1),
         "limits": {"min": lo, "max": hi} if all(h > l for l, h in zip(lo, hi)) else None,
     }
 
@@ -568,14 +562,6 @@ V4L_BY_ID = "/dev/v4l/by-id"
 NOT_CAMERAS = ("bcm2835-codec", "bcm2835-isp", "rpivid", "rpi-hevc", "pispbe", "hevc")
 
 
-def _read_text(path, default=""):
-    try:
-        with open(path) as f:
-            return f.read().strip()
-    except OSError:
-        return default
-
-
 def list_cameras():
     """Capture devices as [{"path", "label"}], by their stable /dev/v4l/by-id name where there is one
     (a USB camera keeps that name when it is plugged into another port)."""
@@ -594,9 +580,9 @@ def list_cameras():
     for n in sorted(names, key=lambda n: int(n[5:]) if n[5:].isdigit() else 1 << 30):
         base = os.path.join(SYS_V4L, n)
         # A USB camera has several nodes; index 0 is the picture, the others metadata.
-        if not n.startswith("video") or _read_text(os.path.join(base, "index"), "0") != "0":
+        if not n.startswith("video") or read_text(os.path.join(base, "index"), "0") != "0":
             continue
-        name = _read_text(os.path.join(base, "name"), n)
+        name = read_text(os.path.join(base, "name"), n)
         if name.startswith(NOT_CAMERAS):
             continue
         dev = "/dev/" + n
@@ -1260,7 +1246,7 @@ def startup_notices():
         now = app.UPDATER._commit("HEAD")
     except (RuntimeError, OSError, subprocess.SubprocessError):
         return
-    boot = _read_text(BOOT_ID)
+    boot = read_text(BOOT_ID)
     try:
         with open(SEEN_FILE, encoding="utf-8") as f:
             seen = json.load(f)
@@ -1275,7 +1261,7 @@ def startup_notices():
         return   # first start: nothing to compare with
     lines = []
     if boot and boot != seen.get("boot"):
-        lines.append("\U0001f7e2 <b>Raspberry Pi started</b>: %s is running." % _html(SETTINGS["name"]))
+        lines.append("\U0001f7e2 <b>Raspberry Pi started</b>: %s is running." % html_escape(SETTINGS["name"]))
     if now["sha"] != seen.get("sha"):
         back = False
         try:
@@ -1284,8 +1270,8 @@ def startup_notices():
         except (RuntimeError, OSError, subprocess.SubprocessError):
             pass
         lines.append("%s <b>Observatory %s</b>: %s → %s\n%s" % (
-            "↩️" if back else "✅", "rolled back" if back else "updated", _html(seen.get("sha", "?")),
-            now["sha"], _html(now["subject"])))
+            "↩️" if back else "✅", "rolled back" if back else "updated", html_escape(seen.get("sha", "?")),
+            now["sha"], html_escape(now["subject"])))
     if lines:
         app.NOTIFY.system("\n\n".join(lines))
 
@@ -1308,7 +1294,7 @@ def power_action(action, who):
         if app.NOTIFY:
             app.NOTIFY.system("%s <b>%s</b> the Raspberry Pi (asked from %s)." % (
                 "\U0001f504" if action == "reboot" else "\U0001f534",
-                "Rebooting" if action == "reboot" else "Shutting down", _html(who)), now=True)
+                "Rebooting" if action == "reboot" else "Shutting down", html_escape(who)), now=True)
             STOP_ANNOUNCED = True   # don't report the service stopping as well
         try:
             r = subprocess.run(as_root(cmd), stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=30)
@@ -1544,14 +1530,6 @@ class Timelapse:
         return self.rec is not None
 
 
-def _html(text):
-    return str(text).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
-
-
-def _job_name(path):
-    return os.path.basename(str(path or "").replace("\\", "/")) or "program"
-
-
 class Notifier:
     """Follows the machine state, runs the timelapse, and reports to Telegram.
 
@@ -1653,7 +1631,7 @@ class Notifier:
                 log_notify.info("could not delete the previous progress message: %s", e)
 
     def _report(self, kind, d, video=None):
-        name = _html(_job_name(d.get("file")))
+        name = html_escape(job_name(d.get("file")))
         photo = SETTINGS["notify_photos"]
         if kind in ("job_start", "job_end"):
             self._drop_progress()  # a leftover from the last job, or this job's last one: the end says it all
@@ -1682,7 +1660,7 @@ class Notifier:
                 return
             photo = True  # the end always shows the result: the timelapse, or else a photo
         elif kind == "estop":
-            text = "\U0001f6d1 <b>E-STOP</b> on %s%s" % (_html(SETTINGS["name"]), " at line %s of %s" % (
+            text = "\U0001f6d1 <b>E-STOP</b> on %s%s" % (html_escape(SETTINGS["name"]), " at line %s of %s" % (
                 d.get("line"), name) if d.get("running") or d.get("line") else "")
         elif kind == "paused":
             text = "⏸ <b>Paused</b>: %s at line %s" % (name, d.get("line"))
@@ -1692,10 +1670,10 @@ class Notifier:
             text, photo = "⚠️ <b>TNG not reachable</b> during the job (no update for %d s). Check the machine." % (
                 BRIDGE_TIMEOUT), False
         elif kind == "pi":
-            text, photo = "⚠️ <b>Raspberry Pi</b>: %s" % _html(d.get("text")), False
+            text, photo = "⚠️ <b>Raspberry Pi</b>: %s" % html_escape(d.get("text")), False
         elif kind == "air":
-            text = "😷 <b>Air quality high</b> at %s" % _html(SETTINGS["name"]) + "".join(
-                "\n• <b>%s %s%s</b> (high from %s): %s" % (_html(n["label"]), n["value"], n["unit"], n["limit"], _html(n["advice"]))
+            text = "😷 <b>Air quality high</b> at %s" % html_escape(SETTINGS["name"]) + "".join(
+                "\n• <b>%s %s%s</b> (high from %s): %s" % (html_escape(n["label"]), n["value"], n["unit"], n["limit"], html_escape(n["advice"]))
                 for n in d.get("items") or [])
             photo = False
         else:
@@ -1838,7 +1816,7 @@ class Notifier:
         if not SETTINGS["telegram_chat"]:
             return {"ok": False, "message": "choose the chat first: send /start to your bot, then Refresh"}
         error = self.send("\U0001f44b Test from <b>%s</b>. Messages about jobs will arrive here.\n\n%s" % (
-            _html(SETTINGS["name"]), status_text()), photo=SETTINGS["notify_photos"])
+            html_escape(SETTINGS["name"]), status_text()), photo=SETTINGS["notify_photos"])
         return {"ok": not error, "message": error or "Sent - look in Telegram"}
 
     # ----- commands from the chat: reading only -----
@@ -1877,7 +1855,7 @@ class Notifier:
     def _devices_message(self, note=""):
         """The /devices message: the devices' state as buttons, a tap switches one. (text, reply_markup)"""
         view = app.SHOP.view() if app.SHOP else None
-        head = "\U0001f50c <b>Shop devices</b> · %s" % _html(SETTINGS["name"])
+        head = "\U0001f50c <b>Shop devices</b> · %s" % html_escape(SETTINGS["name"])
         if not view:
             return (head + "\nNone yet: add them in the dashboard, Settings → Home Assistant → Shop devices.", None)
         rows = []
@@ -1895,7 +1873,7 @@ class Notifier:
         rows.append([{"text": "\U0001f504 Refresh", "callback_data": "shop:refresh"}])
         lines = [head]
         if view["error"]:
-            lines.append("\u26a0\ufe0f " + _html(view["error"]))
+            lines.append("\u26a0\ufe0f " + html_escape(view["error"]))
         lines.append(note or "Tap a device to switch it on or off.")
         lines.append("<i>%s</i>" % time.strftime("%H:%M:%S"))
         return "\n".join(lines), {"inline_keyboard": rows}
@@ -1971,8 +1949,8 @@ class Notifier:
             while time.time() < until and app.SHOP.states.get(device["entity"], {}).get("state") != ("on" if on else "off"):
                 time.sleep(0.5)
             done = app.SHOP.states.get(device["entity"], {}).get("state") == ("on" if on else "off")
-            self._edit_devices(msg, "%s turned %s." % (_html(name), "on" if on else "off") if done else
-                               "%s: no answer from Home Assistant yet; Refresh to see." % _html(name))
+            self._edit_devices(msg, "%s turned %s." % (html_escape(name), "on" if on else "off") if done else
+                               "%s: no answer from Home Assistant yet; Refresh to see." % html_escape(name))
         threading.Thread(target=follow, name="telegram-devices", daemon=True).start()
 
     def _command(self, msg):
@@ -2000,7 +1978,7 @@ class Notifier:
             self.send(status_text(), photo=True)
         elif cmd == "photo":
             if app.CAMERA and app.CAMERA.enabled():
-                self.send("\U0001f4f7 %s" % _html(SETTINGS["name"]), photo=True)
+                self.send("\U0001f4f7 %s" % html_escape(SETTINGS["name"]), photo=True)
             else:
                 self.send("There is no camera on this machine.")
         elif cmd == "devices":
@@ -2009,18 +1987,18 @@ class Notifier:
             self.send("This bot reports on <b>%s</b>: jobs starting and ending, progress, pauses and E-stop, with "
                       "camera photos and a timelapse of each job. It can't control the machine; it can switch the "
                       "shop devices set up in the dashboard (/devices).\n\n%s"
-                      % (_html(SETTINGS["name"]), "\n".join("/%s - %s" % c for c in self.COMMANDS)))
+                      % (html_escape(SETTINGS["name"]), "\n".join("/%s - %s" % c for c in self.COMMANDS)))
 
 
 def status_text():
     s = app.HUB.snapshot()[1]
-    head = "<b>%s</b>" % _html(SETTINGS["name"])
+    head = "<b>%s</b>" % html_escape(SETTINGS["name"])
     if not s["bridge_online"]:
         return head + " · OFFLINE (TNG not connected)"
     word = "E-STOP" if s.get("estop") else "PAUSED" if s.get("paused") else "RUNNING" if s.get("running") else "IDLE"
     lines = [head + " · " + word]
     if s.get("file"):
-        lines.append(_html(_job_name(s["file"])))
+        lines.append(html_escape(job_name(s["file"])))
     total = s.get("line_count") or 0
     if s.get("job") and total:
         line = s.get("line") or 0
@@ -2052,7 +2030,7 @@ def _file_digest(path):
 
 def os_release():
     info = {}
-    for line in _read_text("/etc/os-release").splitlines():
+    for line in read_text("/etc/os-release").splitlines():
         k, _, v = line.partition("=")
         info[k] = v.strip().strip('"')
     return info.get("PRETTY_NAME") or platform.platform()
@@ -2067,7 +2045,7 @@ def system_view():
         "host": {
             "hostname": socket.gethostname(),
             "address": lan_address(),
-            "model": _read_text("/proc/device-tree/model").rstrip("\x00") or platform.machine(),
+            "model": read_text("/proc/device-tree/model").rstrip("\x00") or platform.machine(),
             "os": os_release(),
             "kernel": "%s %s" % (platform.release(), platform.machine()),
             "python": sys.version.split()[0],
@@ -2712,7 +2690,7 @@ def network_info():
     info = {"interface": None, "ip": None, "mac": None, "ssid": None, "wifi_dbm": None, "wifi_quality": None,
             "wifi_freq": None, "wifi_bitrate": None}
     best = None
-    for line in _read_text(PROC_NET_ROUTE).splitlines()[1:]:
+    for line in read_text(PROC_NET_ROUTE).splitlines()[1:]:
         f = line.split()  # Iface Destination Gateway Flags RefCnt Use Metric ...
         try:
             if len(f) >= 7 and f[1] == "00000000" and int(f[3], 16) & 1 and (best is None or int(f[6]) < best[0]):
@@ -2724,8 +2702,8 @@ def network_info():
     if not best:
         return info
     iface = info["interface"] = best[1]
-    info["mac"] = _read_text(os.path.join(SYS_NET, iface, "address")).strip() or None
-    for line in _read_text(PROC_NET_WIRELESS).splitlines()[2:]:
+    info["mac"] = read_text(os.path.join(SYS_NET, iface, "address")).strip() or None
+    for line in read_text(PROC_NET_WIRELESS).splitlines()[2:]:
         name, _, rest = line.partition(":")
         if name.strip() == iface:
             try:
@@ -2760,7 +2738,7 @@ def power_text(t):
 
 
 def boot_time():
-    for line in _read_text(PROC_STAT).splitlines():
+    for line in read_text(PROC_STAT).splitlines():
         if line.startswith("btime "):
             try:
                 return int(line.split()[1])
@@ -3063,7 +3041,7 @@ class HomeAssistant:
         v = {
             "status": (status, None),
             "job": ("ON" if job else "OFF", None),
-            "program": (_job_name(s["file"]) if s.get("file") else None, {"path": s.get("file") or ""}),
+            "program": (job_name(s["file"]) if s.get("file") else None, {"path": s.get("file") or ""}),
             "operation": (op[2] if op else None,
                           {"number": op[0], "count": op[1], "first_line": op[3]} if op else {}),
             "progress": (_r(100.0 * line / total) if job and total else None,
@@ -3803,7 +3781,7 @@ class Handler(BaseHTTPRequestHandler):
                 continue
             level = {"debug": logging.DEBUG, "warn": logging.WARNING, "error": logging.ERROR}.get(e.get("level"),
                                                                                                   logging.INFO)
-            late = time.time() - _num(e.get("t"), time.time())
+            late = time.time() - to_float(e.get("t"), time.time())
             log_bridge.log(level, "[TNG] %s%s", str(e.get("msg", ""))[:4000],
                            " (at %s)" % time.strftime("%H:%M:%S", time.localtime(e["t"])) if late > 3 else "")
 
@@ -3828,7 +3806,7 @@ class Handler(BaseHTTPRequestHandler):
             if isinstance(e, dict):
                 level = {"debug": logging.DEBUG, "warn": logging.WARNING,
                          "error": logging.ERROR}.get(e.get("level"), logging.INFO)
-                late = now - _num(e.get("t"), now)  # sent later, e.g. after the connection came back
+                late = now - to_float(e.get("t"), now)  # sent later, e.g. after the connection came back
                 log_client.log(level, "[%s] %s%s", who, str(e.get("msg", ""))[:4000],
                                " (page time %s)" % time.strftime("%H:%M:%S", time.localtime(e["t"])) if late > 5 else "")
         if len(entries) > allowed:
@@ -5143,11 +5121,6 @@ def watch_bridge():
         online = now_online
 
 
-def fmt_duration(sec):
-    sec = int(sec)
-    return "%d:%02d:%02d" % (sec // 3600, sec // 60 % 60, sec % 60) if sec >= 3600 else "%d:%02d" % (sec // 60, sec % 60)
-
-
 def heartbeat():
     """A status line every few minutes: where the job stood and how the server was doing,
     for reconstructing what happened before a problem."""
@@ -5168,7 +5141,7 @@ def heartbeat():
             parts.append("no job running")
         parts.append("%d dashboard(s), %d camera viewer(s)" % (STREAMS.open["dashboard"], STREAMS.open["camera"]))
         parts.append("%d threads" % threading.active_count())
-        rss = _read_text("/proc/self/statm").split()
+        rss = read_text("/proc/self/statm").split()
         if len(rss) > 1:
             parts.append("server memory %.0f MB" % (int(rss[1]) * os.sysconf("SC_PAGE_SIZE") / 2**20))
         sysinfo = s.get("system") or {}
@@ -5189,16 +5162,6 @@ class Server(ThreadingHTTPServer):
             log_http.debug("connection from %s ended: %s", client_address[0], exc)
         else:
             log_http.error("error while answering %s", client_address[0], exc_info=True)
-
-
-def lan_address():
-    """This machine's address on the local network, i.e. what other computers should open."""
-    try:
-        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
-            s.connect(("10.255.255.255", 1))  # UDP connect sends nothing; it just picks the outgoing interface
-            return s.getsockname()[0]
-    except OSError:
-        return "localhost"
 
 
 def main():
