@@ -971,11 +971,11 @@ so every device sees the same ones. To see them all, change, rename, import or
 export them, use the [Stock & Bit page](#stock--bit) (the link under the
 cutting values, or **Stock & Bit** in the menu).
 
-**Save** writes the program to the top of the Files folder (set in Settings),
+**Save to Pi** writes the program to the top of the Files folder (set in Settings),
 named after the stock, size and depth, e.g. `surface_oak_600x200_3mm.nc`
 (`…_to22mm.nc` with Z zero on the spoilboard); you
 can type another name. If the file exists, it asks before replacing it.
-**Load into machine** (next to **Save**) opens it in TNG, ready to run, without saving it in the Files
+**Load into machine** (next to **Save to Pi**) opens it in TNG, ready to run, without saving it in the Files
 folder: it goes to a working file in `sent/` next to the server (only the
 latest one is kept), named as in the name field. It is greyed out while the
 machine runs or TNG isn't connected. Starting
@@ -985,7 +985,7 @@ the program always happens at the machine. The last values entered are remembere
 top. Instead of setting Z again on the new surface and loading the same
 program, it loads the last program again, deeper, from the same Z zero:
 
-1. Press **Surface more…** under Save and Load. It continues the last program
+1. Press **Surface more…** under Save to Pi and Load into machine. It continues the last program
    loaded into the machine from this page (on any device).
 2. Type how much more to remove, e.g. `0.5`. It shows what the new program
    does: from where the last one ended to the new depth (Z−3 → Z−3.5), the
