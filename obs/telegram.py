@@ -1,0 +1,514 @@
+"""Telegram notifications. The bot reports: messages and camera photos about jobs, and answers /status
+and /photo in the configured chat. It can't control the machine; /devices switches the shop devices
+(Home Assistant, see shop.py), only from the configured chat. It only makes outgoing connections to
+Telegram (long polling), so nothing on the Pi is opened to the internet."""
+
+import json
+import os
+import queue
+import threading
+import time
+import urllib.error
+import urllib.request
+import zlib
+from urllib.parse import urlencode
+
+from obs import app
+from obs.bridge import BRIDGE_TIMEOUT
+from obs.camera import camera_snapshot
+from obs.logs import log_notify, log_shop
+from obs.settings import SETTINGS, notify_rule
+from obs.shop import SHOP_FAST_FOR
+from obs.util import fmt_duration, html_escape, job_name
+
+
+TELEGRAM_API = os.environ.get("PCNC_TELEGRAM_API", "https://api.telegram.org")  # changeable for testing
+TELEGRAM_POLL = 50              # seconds a getUpdates long poll waits for messages
+TELEGRAM_MAX_UPLOAD = 49 * 2**20
+TELEGRAM_OLD_MESSAGE = 120      # commands older than this (s) when they arrive are ignored
+
+
+class Notifier:
+    """Follows the machine state, runs the timelapse, and reports to Telegram.
+
+    on_state() is called with every state change (under the hub's lock), so it only decides
+    what happened and queues it; one worker thread takes photos, makes the timelapse and
+    talks to Telegram. A second thread long-polls Telegram for /status, /photo and /devices, and
+    the shop devices' buttons.
+    """
+
+    COMMANDS = [("status", "What the machine is doing, with a photo"), ("photo", "A camera photo"),
+                ("devices", "Switch the shop devices on and off"), ("help", "What this bot does")]
+
+    def __init__(self):
+        self.q = queue.Queue()
+        self.lock = threading.Lock()
+        self.bot = ""             # @username of the bot, once getMe worked
+        self.error = ""
+        self.chats = {}           # chats that wrote to the bot lately: id -> {"name", "t"}, for Settings
+        self.offset = 0
+        self.job = None           # {"file", "started", "bucket", "estop"} while a job runs
+        self.progress_msg = None  # id of the job's latest progress message (worker thread only), to replace it
+        self.poll_wake = threading.Event()
+        threading.Thread(target=self._work, name="notify", daemon=True).start()
+        threading.Thread(target=self._poll, name="telegram-poll", daemon=True).start()
+
+    # ----- what happened (called with the hub's lock held: only queue) -----
+
+    def on_state(self, old, new):
+        if not old:
+            return
+        # "job", not "running": homing, jogging and MDI moves are not reported (see Hub._mark_job)
+        running, was = bool(new.get("job")), bool(old.get("job"))
+        if new.get("estop") and not old.get("estop"):  # first: the most urgent message
+            self.q.put(("estop", dict(new, line=old.get("line") if was else new.get("line"), running=was)))
+        if running and not was:
+            # A job that was already going when the server started: only its end is reported.
+            self.job = {"file": new.get("file"), "started": time.time(), "bucket": None, "late": bool(new.get("job_late")),
+                        "last": time.time()}
+            if not self.job["late"]:
+                self.q.put(("job_start", dict(new)))
+        elif was and not running:
+            job, self.job = self.job, None
+            self.q.put(("job_end", dict(old, job=job, estop=bool(new.get("estop")))))
+        if new.get("paused") != old.get("paused") and running and was:
+            self.q.put(("paused" if new.get("paused") else "resumed", dict(new)))
+            if self.job:
+                self.job["last"] = time.time()  # the timed progress messages count from here
+        self._progress(new)
+
+    def _progress(self, new):
+        """A progress message at every `notify_progress` % and, when `notify_minutes` is set, also
+        when that long has passed since the last message - whichever comes first. A percentage
+        step right after a timed message (within half the interval) is skipped: no pairs."""
+        job, total = self.job, new.get("line_count") or 0
+        if not job or job["late"] or not new.get("job") or not total:
+            return
+        step, minutes = SETTINGS["notify_progress"], SETTINGS["notify_minutes"]
+        pct = 100.0 * (new.get("line") or 0) / total
+        if step:
+            bucket = int(pct // step)
+            if job["bucket"] is None or step != job.get("step"):  # first look, or the setting changed:
+                job["bucket"], job["step"] = bucket, step            # nothing to report for what already passed
+            elif bucket > job["bucket"]:
+                job["bucket"] = bucket
+                just_timed = job.get("timed") and time.time() - job["last"] < minutes * 30
+                if 0 < bucket * step < 100 and not just_timed:
+                    job["last"], job["timed"] = time.time(), False
+                    self.q.put(("progress", dict(new, pct=bucket * step)))
+                    return
+        if minutes and time.time() - job["last"] >= minutes * 60 and not new.get("paused") and pct < 100:
+            job["last"], job["timed"] = time.time(), True
+            self.q.put(("progress", dict(new, pct=int(pct))))
+
+    def event(self, kind, **data):
+        self.q.put((kind, data))
+
+    # ----- the worker -----
+
+    def _work(self):
+        while True:
+            kind, data = self.q.get()
+            try:
+                # The timelapse only goes to Telegram: none without a bot and a chat
+                if kind == "job_start" and app.TIMELAPSE and self.configured():
+                    app.TIMELAPSE.start(data.get("file"))
+                video = app.TIMELAPSE.stop() if kind == "job_end" and app.TIMELAPSE else None
+                if self.configured():
+                    self._report(kind, data, video)
+            except Exception:
+                log_notify.exception("%s notification failed", kind)
+
+    def _drop_progress(self):
+        """Delete the job's last progress message (when Settings say to replace them)."""
+        msg, self.progress_msg = self.progress_msg, None
+        if msg:
+            try:
+                self.api("deleteMessage", {"chat_id": SETTINGS["telegram_chat"], "message_id": msg}, timeout=10)
+            except RuntimeError as e:  # e.g. older than 48 h, or deleted by hand: leave it
+                log_notify.info("could not delete the previous progress message: %s", e)
+
+    def _report(self, kind, d, video=None):
+        name = html_escape(job_name(d.get("file")))
+        photo = SETTINGS["notify_photos"]
+        if kind in ("job_start", "job_end"):
+            self._drop_progress()  # a leftover from the last job, or this job's last one: the end says it all
+        send, quiet = notify_rule(kind)  # Settings: whether to send it, and whether with sound
+        if not send:
+            return
+        if kind == "job_start":
+            left = d.get("time_to_end") or -1
+            text = "▶️ <b>Job started</b>: %s%s" % (name, "\nEstimated %s" % fmt_duration(left) if left > 0 else "")
+        elif kind == "progress":
+            left = d.get("time_to_end") or -1
+            text = "⏳ <b>%d %%</b> of %s\nLine %s of %s%s" % (d["pct"], name, d.get("line"), d.get("line_count"),
+                                                                    ", %s left" % fmt_duration(left) if left > 0 else "")
+        elif kind == "job_end":
+            job = d.get("job") or {}
+            took = " in %s" % fmt_duration(time.time() - job["started"]) if job.get("started") else ""
+            line, total = d.get("line") or 0, d.get("line_count") or 0
+            if total and line >= total - 2:
+                text = "✅ <b>Job finished</b>: %s%s" % (name, took)
+            else:
+                text = "⏹ <b>Job stopped%s</b>: %s at line %s of %s%s%s" % (
+                    " by E-stop" if d.get("estop") else "", name, line, total or "?",
+                    " (%d %%)" % (100 * line / total) if total else "", took.replace(" in", " after"))
+            if video:
+                self._send_file("sendAnimation", "animation", video, text, quiet)
+                return
+            photo = True  # the end always shows the result: the timelapse, or else a photo
+        elif kind == "estop":
+            text = "\U0001f6d1 <b>E-STOP</b> on %s%s" % (html_escape(SETTINGS["name"]), " at line %s of %s" % (
+                d.get("line"), name) if d.get("running") or d.get("line") else "")
+        elif kind == "paused":
+            text = "⏸ <b>Paused</b>: %s at line %s" % (name, d.get("line"))
+        elif kind == "resumed":
+            text, photo = "▶️ Resumed: %s" % name, False
+        elif kind == "bridge_lost":
+            text, photo = "⚠️ <b>TNG not reachable</b> during the job (no update for %d s). Check the machine." % (
+                BRIDGE_TIMEOUT), False
+        elif kind == "pi":
+            text, photo = "⚠️ <b>Raspberry Pi</b>: %s" % html_escape(d.get("text")), False
+        elif kind == "air":
+            text = "😷 <b>Air quality high</b> at %s" % html_escape(SETTINGS["name"]) + "".join(
+                "\n• <b>%s %s%s</b> (high from %s): %s" % (html_escape(n["label"]), n["value"], n["unit"], n["limit"], html_escape(n["advice"]))
+                for n in d.get("items") or [])
+            photo = False
+        else:
+            return
+        if kind == "progress" and SETTINGS["notify_replace"]:
+            # One progress message at a time: the new one, then the previous one goes (as the
+            # Moonraker Telegram bot's progress_update_message does), so the chat isn't flooded.
+            err, msg = self._send(text, photo=photo, quiet=quiet)
+            if not err:
+                self._drop_progress()
+                self.progress_msg = msg
+            return
+        self.send(text, photo=photo, quiet=quiet)
+
+    # ----- Telegram -----
+
+    def configured(self):
+        return bool(SETTINGS["telegram_token"] and SETTINGS["telegram_chat"])
+
+    def api(self, method, fields=None, file=None, timeout=30):
+        """Call the Bot API. `file` = (field, filename, bytes, content type) uploads it."""
+        token = SETTINGS["telegram_token"]
+        if not token:
+            raise RuntimeError("no bot token")
+        fields = {k: (json.dumps(v) if isinstance(v, (list, dict)) else str(v)) for k, v in (fields or {}).items()}
+        if file:
+            boundary = "pcnc" + os.urandom(12).hex()
+            parts = []
+            for k, v in fields.items():
+                parts.append(('--%s\r\nContent-Disposition: form-data; name="%s"\r\n\r\n%s\r\n' % (boundary, k, v)).encode())
+            field, filename, data, ctype = file
+            parts.append(('--%s\r\nContent-Disposition: form-data; name="%s"; filename="%s"\r\nContent-Type: %s\r\n\r\n'
+                          % (boundary, field, filename, ctype)).encode() + data + b"\r\n")
+            parts.append(("--%s--\r\n" % boundary).encode())
+            body, ctype = b"".join(parts), "multipart/form-data; boundary=" + boundary
+        else:
+            body, ctype = urlencode(fields).encode(), "application/x-www-form-urlencoded"
+        req = urllib.request.Request("%s/bot%s/%s" % (TELEGRAM_API, token, method), data=body,
+                                     headers={"Content-Type": ctype})
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as r:
+                reply = json.loads(r.read() or b"{}")
+        except urllib.error.HTTPError as e:
+            try:
+                reply = json.loads(e.read() or b"{}")
+            except ValueError:
+                raise RuntimeError("Telegram answered HTTP %d" % e.code)
+        except (urllib.error.URLError, OSError) as e:  # never shows the URL, which holds the token
+            raise RuntimeError("cannot reach Telegram (%s)" % getattr(e, "reason", e))
+        if not reply.get("ok"):
+            raise RuntimeError(reply.get("description") or "Telegram refused the request")
+        return reply.get("result")
+
+    def send(self, text, photo=False, quiet=False, chat=None, timeout=30):
+        """A message, with a camera photo when asked and available. Returns an error text or ""."""
+        return self._send(text, photo, quiet, chat, timeout)[0]
+
+    def _send(self, text, photo=False, quiet=False, chat=None, timeout=30):
+        """As send(), returning (error text or "", the message's id or None)."""
+        chat = chat or SETTINGS["telegram_chat"]
+        jpeg = camera_snapshot() if photo else None
+        try:
+            if jpeg:
+                sent = self.api("sendPhoto", {"chat_id": chat, "caption": text[:1024], "parse_mode": "HTML",
+                                              "disable_notification": quiet},
+                                ("photo", "camera.jpg", jpeg, "image/jpeg"), timeout=timeout)
+            else:
+                sent = self.api("sendMessage", {"chat_id": chat, "text": text[:4096], "parse_mode": "HTML",
+                                                "disable_notification": quiet, "disable_web_page_preview": True},
+                                timeout=timeout)
+            return "", (sent or {}).get("message_id")
+        except RuntimeError as e:
+            log_notify.warning("sending to Telegram failed: %s", e)
+            return str(e), None
+
+    def system(self, text, now=False):
+        """A message about the app or the Pi (started, updated, shutting down), when Settings allow.
+        now: send it before returning, briefly (the Pi is about to go down); otherwise in the
+        background, trying again for a few minutes (just after a boot the network may not be up)."""
+        send, quiet = notify_rule("system")
+        if not self.configured() or not send:
+            return
+        if now:
+            err = self.send(text, quiet=quiet, timeout=5)
+            if err:
+                log_notify.warning("not sent before stopping: %s", err)
+            return
+
+        def retry():
+            for attempt in range(18):
+                err = self.send(text, quiet=quiet)
+                if not err or "cannot reach" not in err:
+                    return
+                time.sleep(10)
+            log_notify.warning("gave up sending: %s", text)
+        threading.Thread(target=retry, name="telegram-system", daemon=True).start()
+
+    def _send_file(self, method, field, path, caption, quiet=False):
+        if os.path.getsize(path) > TELEGRAM_MAX_UPLOAD:
+            self.send(caption + "\n(The timelapse is too big for Telegram; it's kept on the Pi, in the timelapses folder.)",
+                      quiet=quiet)
+            return
+        with open(path, "rb") as f:
+            data = f.read()
+        ctype = "image/gif" if path.endswith(".gif") else "video/mp4"
+        try:
+            self.api(method, {"chat_id": SETTINGS["telegram_chat"], "caption": caption[:1024], "parse_mode": "HTML",
+                              "disable_notification": quiet},
+                     (field, os.path.basename(path), data, ctype), timeout=300)
+        except RuntimeError as e:
+            log_notify.warning("sending the timelapse failed: %s", e)
+            self.send(caption)
+
+    def connect(self):
+        """Check the token (getMe) and set the bot's command menu. Called when the token changes."""
+        if not SETTINGS["telegram_token"]:
+            self.bot, self.error = "", ""
+            return
+        try:
+            me = self.api("getMe")
+            self.bot, self.error = me.get("username", ""), ""
+            self.api("setMyCommands", {"commands": [{"command": c, "description": d} for c, d in self.COMMANDS]})
+            log_notify.info("connected as @%s", self.bot)
+        except RuntimeError as e:
+            self.bot, self.error = "", str(e)
+            log_notify.warning("Telegram: %s", e)
+        self.offset = 0
+        self.poll_wake.set()
+
+    def view(self):
+        with self.lock:
+            chats = sorted(({"id": k, "name": v["name"], "t": v["t"]} for k, v in self.chats.items()),
+                           key=lambda c: -c["t"])
+        return {"token_set": bool(SETTINGS["telegram_token"]), "chat": SETTINGS["telegram_chat"],
+                "bot": self.bot, "error": self.error, "chats": chats}
+
+    def test(self):
+        if not SETTINGS["telegram_token"]:
+            return {"ok": False, "message": "enter the bot token first"}
+        if not SETTINGS["telegram_chat"]:
+            return {"ok": False, "message": "choose the chat first: send /start to your bot, then Refresh"}
+        error = self.send("\U0001f44b Test from <b>%s</b>. Messages about jobs will arrive here.\n\n%s" % (
+            html_escape(SETTINGS["name"]), status_text()), photo=SETTINGS["notify_photos"])
+        return {"ok": not error, "message": error or "Sent - look in Telegram"}
+
+    # ----- commands from the chat: reading only -----
+
+    def _poll(self):
+        while True:
+            if not SETTINGS["telegram_token"]:
+                self.poll_wake.wait(60)
+                self.poll_wake.clear()
+                continue
+            if not self.bot and not self.error:
+                self.connect()
+            try:
+                updates = self.api("getUpdates", {"offset": self.offset, "timeout": TELEGRAM_POLL,
+                                                  "allowed_updates": ["message", "callback_query"]},
+                                   timeout=TELEGRAM_POLL + 15)
+            except RuntimeError as e:
+                if str(e) != self.error:
+                    log_notify.warning("Telegram: %s", e)
+                self.error = str(e)
+                self.poll_wake.wait(30)
+                self.poll_wake.clear()
+                continue
+            if self.error and self.bot:
+                self.error = ""
+            for u in updates or []:
+                self.offset = max(self.offset, u.get("update_id", 0) + 1)
+                try:
+                    if "callback_query" in u:
+                        self._button(u["callback_query"])
+                    else:
+                        self._command(u.get("message") or {})
+                except Exception:
+                    log_notify.exception("answering a Telegram message failed")
+
+    def _devices_message(self, note=""):
+        """The /devices message: the devices' state as buttons, a tap switches one. (text, reply_markup)"""
+        view = app.SHOP.view() if app.SHOP else None
+        head = "\U0001f50c <b>Shop devices</b> · %s" % html_escape(SETTINGS["name"])
+        if not view:
+            return (head + "\nNone yet: add them in the dashboard, Settings → Home Assistant → Shop devices.", None)
+        rows = []
+        for i, d in enumerate(view["devices"]):
+            st = d["state"]
+            if st == "on":
+                label, want = "\U0001f7e2 %s · on%s" % (d["name"], " %d %%" % d["pct"] if d.get("pct") else ""), 0
+            elif st == "off":
+                label, want = "\u26aa %s · off" % d["name"], 1
+            else:
+                label, want = "\u26d4 %s · %s" % (d["name"], "not found" if st == "missing" else st or "…"), None
+            # 64 bytes at most: the device's place in the list and a checksum of its entity id, not the id
+            data = "shop:%d:%08x:%s" % (i, zlib.crc32(d["entity"].encode()), "-" if want is None else want)
+            rows.append([{"text": label[:60], "callback_data": data}])
+        rows.append([{"text": "\U0001f504 Refresh", "callback_data": "shop:refresh"}])
+        lines = [head]
+        if view["error"]:
+            lines.append("\u26a0\ufe0f " + html_escape(view["error"]))
+        lines.append(note or "Tap a device to switch it on or off.")
+        lines.append("<i>%s</i>" % time.strftime("%H:%M:%S"))
+        return "\n".join(lines), {"inline_keyboard": rows}
+
+    def _send_devices(self):
+        text, markup = self._devices_message()
+        fields = {"chat_id": SETTINGS["telegram_chat"], "text": text, "parse_mode": "HTML"}
+        if markup:
+            fields["reply_markup"] = markup
+        try:
+            self.api("sendMessage", fields)
+        except RuntimeError as e:
+            log_notify.warning("sending the devices failed: %s", e)
+
+    def _edit_devices(self, msg, note=""):
+        text, markup = self._devices_message(note)
+        try:
+            self.api("editMessageText", {"chat_id": msg["chat"]["id"], "message_id": msg["message_id"], "text": text,
+                                         "parse_mode": "HTML", "reply_markup": markup or {"inline_keyboard": []}})
+        except RuntimeError as e:
+            if "not modified" not in str(e):
+                log_notify.warning("updating the devices message failed: %s", e)
+
+    def _button(self, cq):
+        """A tap on a /devices button: switch the device, then show its new state in the message."""
+        msg = cq.get("message") or {}
+        cid = str((msg.get("chat") or {}).get("id", ""))
+        data = str(cq.get("data") or "")
+
+        def answer(text=""):
+            try:
+                self.api("answerCallbackQuery", {"callback_query_id": cq.get("id"), "text": text[:200]})
+            except RuntimeError as e:
+                log_notify.warning("answering a button failed: %s", e)
+        if cid != SETTINGS["telegram_chat"] or not data.startswith("shop:"):
+            answer("Not from this chat.")
+            return
+        who = (cq.get("from") or {}).get("first_name") or "Telegram"
+        if data == "shop:refresh":
+            answer()
+            threading.Thread(target=lambda: (app.SHOP and app.SHOP.poll(), self._edit_devices(msg)), name="telegram-devices",
+                             daemon=True).start()
+            return
+        try:
+            _, i, crc, want = data.split(":")
+            device = (app.SHOP.devices() if app.SHOP else [])[int(i)]
+            if "%08x" % zlib.crc32(device["entity"].encode()) != crc:
+                raise ValueError
+        except (ValueError, IndexError):
+            answer("The list changed: here it is again.")
+            self._edit_devices(msg)
+            return
+        name = device["name"] or app.SHOP.states.get(device["entity"], {}).get("name") or device["entity"]
+        if want == "-":
+            answer("%s can't be switched now." % name)
+            return
+        on = want == "1"
+        if app.SHOP.states.get(device["entity"], {}).get("state") == ("on" if on else "off"):
+            answer("%s is already %s." % (name, "on" if on else "off"))   # an old button: just show the state
+            self._edit_devices(msg)
+            return
+        try:
+            app.SHOP.switch(device["entity"], on)
+        except (ValueError, RuntimeError) as e:
+            answer("Could not switch %s: %s" % (name, e))
+            return
+        answer("Turning %s %s…" % (name, "on" if on else "off"))
+        log_shop.info("%s turned %s from Telegram (%s)", device["entity"], "on" if on else "off", who)
+        app.HUB.log("info", "%s turned %s (Telegram)" % (name, "on" if on else "off"))
+
+        def follow():   # until Home Assistant shows it (as the dashboard's "Turning on…")
+            until = time.time() + SHOP_FAST_FOR
+            while time.time() < until and app.SHOP.states.get(device["entity"], {}).get("state") != ("on" if on else "off"):
+                time.sleep(0.5)
+            done = app.SHOP.states.get(device["entity"], {}).get("state") == ("on" if on else "off")
+            self._edit_devices(msg, "%s turned %s." % (html_escape(name), "on" if on else "off") if done else
+                               "%s: no answer from Home Assistant yet; Refresh to see." % html_escape(name))
+        threading.Thread(target=follow, name="telegram-devices", daemon=True).start()
+
+    def _command(self, msg):
+        chat = msg.get("chat") or {}
+        if "id" not in chat:
+            return
+        cid = str(chat["id"])
+        name = chat.get("title") or " ".join(filter(None, (chat.get("first_name"), chat.get("last_name")))) \
+            or chat.get("username") or cid
+        with self.lock:
+            self.chats[cid] = {"name": name, "t": time.time()}
+            for old in sorted(self.chats, key=lambda k: self.chats[k]["t"])[:-10]:
+                del self.chats[old]
+        text = (msg.get("text") or "").strip()
+        if not text.startswith("/") or time.time() - msg.get("date", 0) > TELEGRAM_OLD_MESSAGE:
+            return
+        cmd = text.split()[0][1:].split("@")[0].lower()
+        if cid != SETTINGS["telegram_chat"]:
+            log_notify.info("message from chat %s (%s), which isn't the configured chat", cid, name)
+            self.send("This bot reports on a CNC machine. To get its messages in this chat, enter the chat id "
+                      "<code>%s</code> in the dashboard: Settings → Telegram." % cid, chat=cid)
+            return
+        log_notify.info("/%s from %s", cmd, name)
+        if cmd == "status":
+            self.send(status_text(), photo=True)
+        elif cmd == "photo":
+            if app.CAMERA and app.CAMERA.enabled():
+                self.send("\U0001f4f7 %s" % html_escape(SETTINGS["name"]), photo=True)
+            else:
+                self.send("There is no camera on this machine.")
+        elif cmd == "devices":
+            self._send_devices()
+        else:
+            self.send("This bot reports on <b>%s</b>: jobs starting and ending, progress, pauses and E-stop, with "
+                      "camera photos and a timelapse of each job. It can't control the machine; it can switch the "
+                      "shop devices set up in the dashboard (/devices).\n\n%s"
+                      % (html_escape(SETTINGS["name"]), "\n".join("/%s - %s" % c for c in self.COMMANDS)))
+
+
+def status_text():
+    s = app.HUB.snapshot()[1]
+    head = "<b>%s</b>" % html_escape(SETTINGS["name"])
+    if not s["bridge_online"]:
+        return head + " · OFFLINE (TNG not connected)"
+    word = "E-STOP" if s.get("estop") else "PAUSED" if s.get("paused") else "RUNNING" if s.get("running") else "IDLE"
+    lines = [head + " · " + word]
+    if s.get("file"):
+        lines.append(html_escape(job_name(s["file"])))
+    total = s.get("line_count") or 0
+    if s.get("job") and total:
+        line = s.get("line") or 0
+        lines.append("Line %s of %s (%d %%)" % (line, total, 100 * line / total))
+        left = s.get("time_to_end") or -1
+        started = s.get("job_started")
+        lines.append(" · ".join(filter(None, ("running %s" % fmt_duration(time.time() - started) if started else "",
+                                                  "%s left" % fmt_duration(left) if left > 0 else ""))))
+    units = "in/min" if s.get("units") == "in" else "mm/min"
+    lines.append("Feed %d %s · spindle %d rpm · T%s" % (s.get("feed") or 0, units, s.get("spindle") or 0,
+                                                                  s.get("tool") or "-"))
+    pi = s.get("system") or {}
+    if pi.get("temp") is not None:
+        lines.append("Pi %.0f °C%s" % (pi["temp"], ", CPU %.0f %%" % pi["cpu"] if pi.get("cpu") is not None else ""))
+    return "\n".join(line for line in lines if line)
