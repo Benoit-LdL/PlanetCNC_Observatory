@@ -8,7 +8,7 @@ main() sets them, and a name imported before that would stay None.
 import argparse
 import os
 
-# The app folder: server.py, web/, update.sh (this file is in its obs/ folder)
+# The app folder: server.py, web/, update.sh (this file is in its observatory/ folder)
 APP_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 WEB_DIR = os.path.join(APP_DIR, "web")
 # Where the settings, the logs of feeds, the presets, the timelapses... are kept: next to server.py, or

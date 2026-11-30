@@ -269,7 +269,7 @@
   // click switches it. Those that don't fit fold into a "+N" chip that opens the list. On a phone: a plug
   // button next to the air button, opening the list under the top bar. shop = state.shop as the server sends
   // it, {devices: [{entity, name, icon, state, pct}], error}, or null when none are set up (nav.js passes it
-  // on). The server only switches the devices in that list (ShopDevices in server.py).
+  // on). The server only switches the devices in that list (ShopDevices in observatory/shop.py).
   var SHOP_ICONS = {
     plug: { label: 'Plug', svg: '<path d="M9 3v5M15 3v5"/><path d="M6 8h12v3a6 6 0 0 1-12 0z"/><path d="M12 17v4"/>' },
     fan: { label: 'Fan', svg: '<g class="shop-spin"><circle cx="12" cy="12" r="1.5"/>'

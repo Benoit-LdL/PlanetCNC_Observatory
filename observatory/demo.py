@@ -5,8 +5,8 @@ import math
 import threading
 import time
 
-from obs import app
-from obs.bridge import OPEN_PROTOCOL
+from observatory import app
+from observatory.bridge import OPEN_PROTOCOL
 
 
 def demo_program():

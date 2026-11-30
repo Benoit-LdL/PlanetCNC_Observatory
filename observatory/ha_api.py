@@ -6,7 +6,7 @@ import json
 import urllib.error
 import urllib.request
 
-from obs.settings import SETTINGS
+from observatory.settings import SETTINGS
 
 
 def ha_configured():

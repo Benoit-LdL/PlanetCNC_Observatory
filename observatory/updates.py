@@ -7,8 +7,8 @@ import subprocess
 import threading
 import time
 
-from obs.app import APP_DIR
-from obs.logs import log_update
+from observatory.app import APP_DIR
+from observatory.logs import log_update
 
 
 UPDATE_SCRIPT = os.path.join(APP_DIR, "update.sh")

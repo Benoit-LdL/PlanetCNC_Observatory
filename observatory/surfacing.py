@@ -6,8 +6,8 @@ import math
 import os
 import threading
 
-from obs.app import DATA_DIR
-from obs.logs import log_files
+from observatory.app import DATA_DIR
+from observatory.logs import log_files
 
 
 PRESETS_FILE = os.path.join(DATA_DIR, "surfacing_presets.json")   # material presets of the /surfacing page

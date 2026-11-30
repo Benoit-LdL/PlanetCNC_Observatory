@@ -9,11 +9,11 @@ import urllib.error
 import urllib.request
 from urllib.parse import quote
 
-from obs import app
-from obs.air import AIR_RETRY
-from obs.ha_api import ha_configured, ha_request
-from obs.logs import LOG, log_shop
-from obs.settings import MAX_NAME_LENGTH, SETTINGS, SETTINGS_FILE
+from observatory import app
+from observatory.air import AIR_RETRY
+from observatory.ha_api import ha_configured, ha_request
+from observatory.logs import LOG, log_shop
+from observatory.settings import MAX_NAME_LENGTH, SETTINGS, SETTINGS_FILE
 
 
 SHOP_DOMAINS = ("switch", "light", "fan", "input_boolean")

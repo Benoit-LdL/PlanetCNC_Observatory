@@ -19,23 +19,24 @@ import zipfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, quote, urlparse
 
-from obs import app, demo
-from obs.app import APP_DIR, CONFIG, DEV_MODE, WEB_DIR
-from obs.bridge import BRIDGE_SPEC, ESTOP_PROTOCOL, OPEN_PROTOCOL, TNG_READ_FUNCS, TNG_READ_PREFIXES, derive_state
-from obs.camera import CAMERA_KEEPALIVE, SNAPSHOT_HOLD_STATE, camera_snapshot, list_cameras
-from obs.demo import DEMO, DEMO_OFFSET, DEMO_START, demo_own
-from obs.ha_api import ha_configured
-from obs.logs import (LOG, LOGS, LOG_FILE, STREAMS, log_bridge, log_camera, log_client, log_files, log_http,
-                      log_shop, short_agent)
-from obs.mqtt import MQTT_EVERY
-from obs.settings import (AIR_DEFAULT_PREFIX, DEFAULT_NAME, MAX_NAME_LENGTH, NOTIFY_EVENTS, NOTIFY_MINUTES,
-                          NOTIFY_PROGRESS_STEPS, SETTINGS, TIMELAPSE_INTERVALS, TOOL_CAMS, apply_files_dir,
-                          norm_path, notify_rule, save_settings)
-from obs.shop import SHOP_MAX, mdi_path, shop_devices_clean
-from obs.surfacing import MAX_SEND_BYTES, SENT_DIR, SURF_LAST_FILE, work_z_offset
-from obs.system import power_action, system_view
-from obs.tuning import TuningLog
-from obs.util import fmt_duration, to_float
+from observatory import app, demo
+from observatory.app import APP_DIR, CONFIG, DEV_MODE, WEB_DIR
+from observatory.bridge import (BRIDGE_SPEC, ESTOP_PROTOCOL, OPEN_PROTOCOL, TNG_READ_FUNCS, TNG_READ_PREFIXES,
+                                derive_state)
+from observatory.camera import CAMERA_KEEPALIVE, SNAPSHOT_HOLD_STATE, camera_snapshot, list_cameras
+from observatory.demo import DEMO, DEMO_OFFSET, DEMO_START, demo_own
+from observatory.ha_api import ha_configured
+from observatory.logs import (LOG, LOGS, LOG_FILE, STREAMS, log_bridge, log_camera, log_client, log_files, log_http,
+                              log_shop, short_agent)
+from observatory.mqtt import MQTT_EVERY
+from observatory.settings import (AIR_DEFAULT_PREFIX, DEFAULT_NAME, MAX_NAME_LENGTH, NOTIFY_EVENTS, NOTIFY_MINUTES,
+                                  NOTIFY_PROGRESS_STEPS, SETTINGS, TIMELAPSE_INTERVALS, TOOL_CAMS, apply_files_dir,
+                                  norm_path, notify_rule, save_settings)
+from observatory.shop import SHOP_MAX, mdi_path, shop_devices_clean
+from observatory.surfacing import MAX_SEND_BYTES, SENT_DIR, SURF_LAST_FILE, work_z_offset
+from observatory.system import power_action, system_view
+from observatory.tuning import TuningLog
+from observatory.util import fmt_duration, to_float
 
 
 GCODE_EXTS = (".nc", ".ngc", ".gcode", ".gc", ".tap", ".cnc", ".txt")  # as the Files tab and the bridge

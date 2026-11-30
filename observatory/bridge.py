@@ -10,12 +10,12 @@ import threading
 import time
 from collections import deque
 
-from obs import app
-from obs.app import CONFIG
-from obs.camera import camera_state
-from obs.logs import LOGS, log_bridge, log_machine
-from obs.settings import SETTINGS, files_rel
-from obs.util import to_float
+from observatory import app
+from observatory.app import CONFIG
+from observatory.camera import camera_state
+from observatory.logs import LOGS, log_bridge, log_machine
+from observatory.settings import SETTINGS, files_rel
+from observatory.util import to_float
 
 
 BRIDGE_TIMEOUT = 3.0  # seconds without an update before the bridge is reported offline

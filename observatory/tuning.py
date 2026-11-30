@@ -7,9 +7,9 @@ import re
 import threading
 import time
 
-from obs.app import DATA_DIR
-from obs.logs import log_files
-from obs.settings import norm_path
+from observatory.app import DATA_DIR
+from observatory.logs import log_files
+from observatory.settings import norm_path
 
 
 TUNING_FILE = os.path.join(DATA_DIR, "tuning.json")   # the feeds log, see TuningLog

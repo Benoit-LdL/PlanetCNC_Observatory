@@ -16,12 +16,12 @@ import threading
 import time
 from collections import deque
 
-from obs import app
-from obs.app import APP_DIR, DATA_DIR, DEV_MODE
-from obs.bridge import ESTOP_PROTOCOL
-from obs.logs import log_notify, log_update
-from obs.settings import SETTINGS
-from obs.util import html_escape, lan_address, read_text
+from observatory import app
+from observatory.app import APP_DIR, DATA_DIR, DEV_MODE
+from observatory.bridge import ESTOP_PROTOCOL
+from observatory.logs import log_notify, log_update
+from observatory.settings import SETTINGS
+from observatory.util import html_escape, lan_address, read_text
 
 
 APT_GET = "/usr/bin/apt-get"

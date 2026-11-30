@@ -5,8 +5,8 @@ import json
 import os
 import threading
 
-from obs.app import CONFIG, DATA_DIR
-from obs.logs import LOG, log_files
+from observatory.app import CONFIG, DATA_DIR
+from observatory.logs import LOG, log_files
 
 
 SETTINGS_FILE = os.path.join(DATA_DIR, "settings.json")

@@ -226,7 +226,7 @@ __marimo__/
 settings.json
 settings.json.tmp
 
-# Server logs (rotated and cleaned up by server.py)
+# Server logs (rotated and cleaned up by the server, observatory/logs.py)
 logs/
 
 # Feeds log (adjusted feeds and steps, and how the jobs went) saved on the Pi

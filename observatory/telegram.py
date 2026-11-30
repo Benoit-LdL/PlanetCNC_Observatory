@@ -13,13 +13,13 @@ import urllib.request
 import zlib
 from urllib.parse import urlencode
 
-from obs import app
-from obs.bridge import BRIDGE_TIMEOUT
-from obs.camera import camera_snapshot
-from obs.logs import log_notify, log_shop
-from obs.settings import SETTINGS, notify_rule
-from obs.shop import SHOP_FAST_FOR
-from obs.util import fmt_duration, html_escape, job_name
+from observatory import app
+from observatory.bridge import BRIDGE_TIMEOUT
+from observatory.camera import camera_snapshot
+from observatory.logs import log_notify, log_shop
+from observatory.settings import SETTINGS, notify_rule
+from observatory.shop import SHOP_FAST_FOR
+from observatory.util import fmt_duration, html_escape, job_name
 
 
 TELEGRAM_API = os.environ.get("PCNC_TELEGRAM_API", "https://api.telegram.org")  # changeable for testing

@@ -10,8 +10,8 @@ import sys
 import threading
 import time
 
-from obs import app
-from obs.util import fmt_duration, read_text
+from observatory import app
+from observatory.util import fmt_duration, read_text
 
 
 LOG_FORMAT = "%(asctime)s.%(msecs)03d %(levelname)-7s %(name)-14s %(message)s"

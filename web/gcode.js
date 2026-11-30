@@ -297,7 +297,7 @@ function readFusionTool(comment) {
   return [+t[1], { d: parseFloat(t[2]) || 0, cr: num(/CR=([\d.]+)/i), tipAngle, kind }];
 }
 
-/** Readers for the tool comments of each CAM program (the ids match TOOL_CAMS in server.py). */
+/** Readers for the tool comments of each CAM program (the ids match TOOL_CAMS in observatory/settings.py). */
 const TOOL_READERS = { fusion: readFusionTool };
 
 /**

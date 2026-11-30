@@ -7,11 +7,11 @@ import threading
 import time
 from urllib.parse import quote
 
-from obs import app
-from obs.ha_api import ha_configured, ha_request
-from obs.logs import log_air
-from obs.settings import AIR_DEFAULT_PREFIX, SETTINGS
-from obs.util import fmt_duration
+from observatory import app
+from observatory.ha_api import ha_configured, ha_request
+from observatory.logs import log_air
+from observatory.settings import AIR_DEFAULT_PREFIX, SETTINGS
+from observatory.util import fmt_duration
 
 
 AIR_POLL = 10.0          # the SEN55 reports every 10 s

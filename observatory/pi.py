@@ -10,9 +10,9 @@ import subprocess
 import threading
 import time
 
-from obs import app
-from obs.logs import log_system
-from obs.util import lan_address, read_text
+from observatory import app
+from observatory.logs import log_system
+from observatory.util import lan_address, read_text
 
 
 PROC_STAT = "/proc/stat"

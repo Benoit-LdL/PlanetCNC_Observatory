@@ -18,13 +18,13 @@ import socket
 import threading
 import time
 
-from obs import app
-from obs.app import CONFIG
-from obs.logs import log_mqtt
-from obs.pi import boot_time, network_info, power_text
-from obs.settings import SETTINGS
-from obs.tuning import program_operations
-from obs.util import job_name, lan_address
+from observatory import app
+from observatory.app import CONFIG
+from observatory.logs import log_mqtt
+from observatory.pi import boot_time, network_info, power_text
+from observatory.settings import SETTINGS
+from observatory.tuning import program_operations
+from observatory.util import job_name, lan_address
 
 
 MQTT_KEEPALIVE = 60

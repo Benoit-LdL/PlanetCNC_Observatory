@@ -9,11 +9,11 @@ import subprocess
 import threading
 import time
 
-from obs import app
-from obs.app import DATA_DIR
-from obs.camera import SNAPSHOT_WARMUP
-from obs.logs import log_notify
-from obs.settings import SETTINGS
+from observatory import app
+from observatory.app import DATA_DIR
+from observatory.camera import SNAPSHOT_WARMUP
+from observatory.logs import log_notify
+from observatory.settings import SETTINGS
 
 
 TIMELAPSE_DIR = os.path.join(DATA_DIR, "timelapses")

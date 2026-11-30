@@ -7,7 +7,7 @@ web dashboard to any browser.
 
 Standard library only - no pip install required.
 
-This file only starts the server: main() reads the options and creates the parts, which are in obs/:
+This file only starts the server: main() reads the options and creates the parts, which are in observatory/:
     app.py         shared paths, options, and the running objects (app.HUB, app.CAMERA...)
     bridge.py      what the bridge reads from TNG; the hub: machine state, program, commands, console
     handler.py     the web server: pages, the dashboard's API, live streams, files, settings, logs
@@ -49,26 +49,26 @@ import subprocess
 import sys
 import threading
 
-from obs import app, system
-from obs.air import AirQuality
-from obs.app import APP_DIR, CONFIG, DATA_DIR, DEV_MODE
-from obs.bridge import Hub, watch_bridge
-from obs.camera import Camera, list_cameras
-from obs.demo import demo_commands, run_demo
-from obs.handler import Handler, Server
-from obs.logs import LOG, LOGS, heartbeat, log_camera, log_files, log_update
-from obs.mqtt import HomeAssistant
-from obs.pi import DemoStats, SystemStats
-from obs.settings import SETTINGS, apply_files_dir, load_settings
-from obs.shop import ShopDevices, load_shop_devices
-from obs.surfacing import (BITS_FILE, OLD_BITS_FILE, OLD_PRESETS_FILE, PRESETS_FILE, SURF_DEFAULTS_FILE,
-                           SURF_LAST_FILE, SurfacingDefaults, SurfacingLast, SurfacingPresets)
-from obs.system import OsPackages, startup_notices
-from obs.telegram import Notifier
-from obs.timelapse import Timelapse
-from obs.tuning import TUNING_FILE, TuningLog
-from obs.updates import Updater
-from obs.util import lan_address
+from observatory import app, system
+from observatory.air import AirQuality
+from observatory.app import APP_DIR, CONFIG, DATA_DIR, DEV_MODE
+from observatory.bridge import Hub, watch_bridge
+from observatory.camera import Camera, list_cameras
+from observatory.demo import demo_commands, run_demo
+from observatory.handler import Handler, Server
+from observatory.logs import LOG, LOGS, heartbeat, log_camera, log_files, log_update
+from observatory.mqtt import HomeAssistant
+from observatory.pi import DemoStats, SystemStats
+from observatory.settings import SETTINGS, apply_files_dir, load_settings
+from observatory.shop import ShopDevices, load_shop_devices
+from observatory.surfacing import (BITS_FILE, OLD_BITS_FILE, OLD_PRESETS_FILE, PRESETS_FILE, SURF_DEFAULTS_FILE,
+                                   SURF_LAST_FILE, SurfacingDefaults, SurfacingLast, SurfacingPresets)
+from observatory.system import OsPackages, startup_notices
+from observatory.telegram import Notifier
+from observatory.timelapse import Timelapse
+from observatory.tuning import TUNING_FILE, TuningLog
+from observatory.updates import Updater
+from observatory.util import lan_address
 
 
 def main():

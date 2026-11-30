@@ -9,10 +9,10 @@ import threading
 import time
 from collections import deque
 
-from obs import app
-from obs.app import CONFIG
-from obs.logs import log_camera
-from obs.util import read_text
+from observatory import app
+from observatory.app import CONFIG
+from observatory.logs import log_camera
+from observatory.util import read_text
 
 
 CAMERA_IDLE_STOP = 10.0   # stop ffmpeg this many seconds after the last viewer leaves

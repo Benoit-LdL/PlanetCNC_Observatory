@@ -12,7 +12,7 @@ const $ = (id) => document.getElementById(id);
 const esc = (t) => String(t ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 const writeHeaders = { 'X-CNC-Control': '1', 'Content-Type': 'application/json' };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const ESTOP_PROTOCOL = 3;   // bridge version that accepts the E-stop (server.py ESTOP_PROTOCOL)
+const ESTOP_PROTOCOL = 3;   // bridge version that accepts the E-stop (observatory/bridge.py ESTOP_PROTOCOL)
 
 let state = {};
 let sys = null;             // last /api/system answer
