@@ -253,7 +253,7 @@ There are three parts:
    server as well. It only reads, with two exceptions: when the dashboard's
    E-stop button is pressed, it switches TNG's E-stop on, and it opens a
    program in TNG when asked to (never while the machine runs).
-2. **The server** (`server.py`) is a small web server written in Python, using
+2. **The server** (`server.py` and `obs/`) is a small web server written in Python, using
    only the standard library, so there's nothing to `pip install`. It turns the
    bridge's raw values into what the dashboard shows and pushes every change
    to each open dashboard. It also streams the camera, lists the Pi's files,
@@ -269,7 +269,8 @@ default the server only accepts a bridge from the Pi itself.
 
 | File | What it is |
 |---|---|
-| `server.py` | The web server. |
+| `server.py` | Starts the web server. |
+| `obs/` | The web server's parts, one file per subject: the bridge and the machine state, the pages and API (`handler.py`), settings, camera, Telegram, Home Assistant, updates... The top of `server.py` lists them. |
 | `bridge/planetcnc_bridge.py` | Runs inside TNG: reads TNG's state and sends it to the server. |
 | `bridge/bridge_autostart.py` | Started by TNG at startup; runs the bridge in the background and restarts it after a crash. |
 | `bridge/Expr_WebMonitor.txt` | Tells TNG to run `bridge_autostart.py` when it starts. |
@@ -1670,7 +1671,7 @@ The bridge is deliberately generic, so new dashboard features normally don't
 need a new bridge:
 
 - **Reading.** The server sends the bridge a list of TNG parameters and
-  functions to read (`BRIDGE_SPEC` in `server.py`). The bridge sends the raw
+  functions to read (`BRIDGE_SPEC` in `obs/bridge.py`). The bridge sends the raw
   values; the server turns them into what the dashboard shows.
 - **Read-only, plus the E-stop.** The server can also ask the bridge to call
   a single `planetcnc` function, but only reading functions (`param_get`,
