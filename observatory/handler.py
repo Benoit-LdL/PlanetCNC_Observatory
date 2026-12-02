@@ -1525,6 +1525,9 @@ class Handler(BaseHTTPRequestHandler):
 
 class Server(ThreadingHTTPServer):
     daemon_threads = True
+    # Connections waiting to be accepted. The default (5) is too few for a page that loads a dozen files at
+    # once while live streams are open: the browser then gets "connection refused" for some of them.
+    request_queue_size = 64
 
     def handle_error(self, request, client_address):
         """An exception in a request handler: log it with its traceback (default: stderr only)."""

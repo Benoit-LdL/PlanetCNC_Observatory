@@ -847,7 +847,8 @@ span.ptab::after { display: none; }
 .set-row select:disabled { opacity: .5; }
 .set-btns { display: flex; flex-wrap: wrap; gap: 8px; }
 .set-form { display: flex; flex-direction: column; gap: 12px; }   /* several fields saved together (Settings > Home Assistant > MQTT) */
-.set-hint, .set-help { margin: 0; font-size: 12px; line-height: 16px; color: var(--md-on-surface-variant); }
+.set-hint, .set-help { margin: 0; font-size: 12px; line-height: 16px; color: var(--md-on-surface-variant);
+                       overflow-wrap: anywhere; }   /* long paths (log folder, Files folder) wrap on phones */
 .set-hint.ok { color: var(--md-success); }
 .set-hint.err { color: var(--md-error); }
 .set-hint code, .set-help code { font: 11px var(--mono); }
@@ -1367,8 +1368,9 @@ table.mt.narrow .acts { width: auto; }   /* a 1% cell would stretch the table to
   .shell { display: block; }
   .rail { position: fixed; z-index: 20; left: 0; right: 0; bottom: 0; width: auto; height: 80px; padding: 0;
           flex-direction: row; justify-content: space-around; gap: 0; border-right: 0; border-top: 1px solid var(--chrome-line); }
-  .pagelink { flex: 1; width: auto; justify-content: center; }
-  .pagelink .ind { width: 64px; }
+  .pagelink { flex: 1; min-width: 0; width: auto; justify-content: center; }
+  .pagelink .ind { width: 100%; max-width: 64px; }   /* six items share a phone's width */
+  .pagelink > span:last-child { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .rail .pi-gauges, .rail .air-gauges { display: none !important; }
   .sys { gap: 8px; }
   .page { padding: 4px 12px 16px; overflow: visible; }
@@ -1411,6 +1413,9 @@ table.mt.narrow .acts { width: auto; }   /* a 1% cell would stretch the table to
 }
 @media (max-width: 480px) {
   .brand { display: none; }   /* the logo alone: the status and the E-stop need the room */
+}
+@media (max-width: 420px) {
+  .viewers { display: none !important; }   /* no room beside the status and the E-stop: the list is on the System page */
 }
 @media (max-width: 380px) {
   .estop-btn .estop-label { letter-spacing: 0; }
