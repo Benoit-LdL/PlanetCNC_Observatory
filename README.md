@@ -246,22 +246,6 @@ sudo systemctl restart planetcnc-web
 Use `update.sh`, not `git pull`: it also copies the bridge into TNG. The
 bridge reloads itself; restart TNG only if `bridge_autostart.py` changed.
 
-<details>
-<summary>Moving an old install from <code>~/PlanetCNC_webapp</code></summary>
-
-```bash
-sudo systemctl stop planetcnc-web
-mv ~/PlanetCNC_webapp ~/PlanetCNC_Observatory
-cd ~/PlanetCNC_Observatory
-git remote set-url origin https://github.com/Benoit-LdL/PlanetCNC_Observatory.git
-./update.sh
-sudo sed -i 's#/PlanetCNC_webapp#/PlanetCNC_Observatory#g' /etc/systemd/system/planetcnc-web.service
-sudo systemctl daemon-reload
-sudo systemctl start planetcnc-web
-```
-
-</details>
-
 ## Server options
 
 Pass on the `ExecStart` line, or as variables in `/etc/planetcnc-web.env`
