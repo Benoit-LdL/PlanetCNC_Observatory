@@ -14,7 +14,7 @@ What it does:
 - G-code with the current line, a console of events, and a file manager for a folder on the Pi.
 - G-code details in the file manager: a thumbnail of the toolpath, size, tools, dimensions, depth,
   an estimated time, and whether it fits the machine's travel.
-- Live USB camera, also as its own page and as MJPEG/JPEG URLs.
+- Live USB cameras (one or more), each also as its own page and as MJPEG/JPEG URLs.
 - Telegram bot: job messages with photos, a timelapse per job, `/status`, `/photo`, `/devices`.
 - Home Assistant: machine and Pi sensors over MQTT, SEN55 air quality and shop switches over the REST API.
 - Feeds & steps: rewrite feeds, speeds, peck and step-down of a program per operation (experimental).
@@ -233,7 +233,12 @@ feed, Pi health, network, and app version. Read-only. Plain MQTT, no TLS.
 - **Shop devices:** pick up to 12 switches, lights or fans to toggle from the top bar.
 
 **Camera.** Add an **MJPEG IP Camera** integration with
-`http://<pi-address>:8080/api/camera.mjpg` and `/api/camera.jpg` as still image.
+`http://<pi-address>:8080/api/camera.mjpg` and `/api/camera.jpg` as still image
+(add `?cam=2` for camera 2).
+
+**More cameras.** Settings → Camera → add a camera. Each has its own device, size and frame rate;
+the dashboard switches between them and `/camera?cam=2` shows one on its own. Two USB cameras on
+a Pi share its USB bandwidth: use a lower size or frame rate if one stops.
 
 ## Updating
 
@@ -267,6 +272,7 @@ where listed. Settings made in the page take precedence.
 | `--camera-size` | | 1280x720 | |
 | `--camera-fps` | | 15 | |
 | `--camera-cmd` | `PCNC_CAMERA_CMD` | – | Command writing MJPEG to stdout, e.g. `rpicam-vid -t 0 -n --codec mjpeg -o -`. |
+| `--more-camera-cmd` | | – | The same for camera 2 (then 3...); may be given several times. |
 | `--files-dir` | `PCNC_FILES_DIR` | ~/Desktop | `none` hides the Files tab. |
 | `--line-offset` | | 0 | Fix a G-code highlight that's always off by one. |
 | `--log-dir` | `PCNC_LOG_DIR` | logs/ | `none` logs to the journal only. |

@@ -42,17 +42,23 @@
       </section>
       <section class="set-group card set-card">
         <h3><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h3l2-3h6l2 3h3a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1z"/><circle cx="12" cy="13.5" r="3.5"/></svg>Camera</h3>
-        <label class="set-check"><input type="checkbox" id="camViewOn"> Show the camera on the dashboard</label>
-        <p class="set-help">The camera panel at the top left, shown or hidden for everyone who opens the
-          dashboard. When it is shown but no picture comes, it says why. Hiding it doesn't turn the camera
-          off: Telegram photos, the timelapse and the camera page still use it. To turn the camera off,
-          choose Off as the device.</p>
-        <div class="set-row">
-          <label for="camSelect">Device</label>
-          <select id="camSelect"></select>
+        <p class="set-help">Each camera has its own name, device, size and frame rate, and is shown on the dashboard
+          or not (for everyone who opens it). With several, the camera panel has a button for each. A camera not
+          shown on the dashboard still works for Telegram photos, the timelapse and the camera page. To turn a
+          camera off, choose Off as its device.</p>
+        <ul class="cam-set" id="camSet"></ul>
+        <div class="set-btns">
+          <button class="vbtn tonal" id="camAddBtn" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>Add a camera</button>
           <button class="vbtn" id="camRescanBtn" type="button" title="Look for cameras again (after plugging one in)">Rescan</button>
         </div>
+        <div class="set-row" id="camPhotosRow" hidden>
+          <label for="camPhotos">Telegram photos and timelapse from</label>
+          <select id="camPhotos"></select>
+        </div>
         <p class="set-hint" id="camHint"></p>
+        <p class="set-help" id="camUsbHelp" hidden>Two USB cameras on a Raspberry Pi can share too little USB
+          bandwidth: if one shows no picture while the other runs, give them a smaller size or a lower frame rate
+          (or plug them into different USB ports).</p>
         <p class="set-help" id="camUrls" hidden></p>
       </section>
       <section class="set-group card set-card">

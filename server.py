@@ -12,7 +12,7 @@ This file only starts the server: main() reads the options and creates the parts
     bridge.py      what the bridge reads from TNG; the hub: machine state, program, commands, console
     handler.py     the web server: pages, the dashboard's API, live streams, files, settings, logs
     settings.py    the dashboard's settings (settings.json) and the Files folder
-    camera.py      the USB camera through ffmpeg, and still pictures from it
+    camera.py      the USB cameras through ffmpeg (one or more), and still pictures from them
     logs.py        logging, live connection counts, the status line in the log
     pi.py          the Raspberry Pi's health and network
     system.py      the System page: OS packages, reboot / shut down, start-up notices
@@ -38,7 +38,8 @@ Camera: a USB webcam is streamed to the dashboard through ffmpeg
 (`sudo apt install ffmpeg`). By default /dev/video0 is used if it exists;
 ffmpeg only runs while someone is watching. The picture is also reachable on
 its own, without the dashboard: /camera (a full-window page), /api/camera.mjpg
-(the MJPEG stream) and /api/camera.jpg (one still picture).
+(the MJPEG stream) and /api/camera.jpg (one still picture). More cameras are added in Settings → Camera;
+?cam=2 picks camera 2 on those three addresses (without it: camera 1).
 
     python server.py --camera /dev/video1 --camera-size 1280x720 --camera-fps 15
     python server.py --camera none        # disable the camera panel
@@ -57,10 +58,10 @@ from observatory import app, gcode_meta, history, maintenance, system
 from observatory.air import AirQuality
 from observatory.app import APP_DIR, CONFIG, DATA_DIR, DEV_MODE
 from observatory.bridge import Hub, watch_bridge
-from observatory.camera import Camera, list_cameras
+from observatory.camera import setup_cameras
 from observatory.demo import demo_commands, run_demo
 from observatory.handler import Handler, Server
-from observatory.logs import LOG, LOGS, heartbeat, log_camera, log_files, log_update
+from observatory.logs import LOG, LOGS, heartbeat, log_files, log_update
 from observatory.mqtt import HomeAssistant
 from observatory.pi import DemoStats, SystemStats
 from observatory.settings import SETTINGS, apply_files_dir, load_settings
@@ -91,6 +92,8 @@ def main():
     ap.add_argument("--camera-fps", type=int, default=15, help="requested frame rate")
     ap.add_argument("--camera-cmd", default=os.environ.get("PCNC_CAMERA_CMD", ""),
                     help="custom command that writes MJPEG to stdout (overrides --camera)")
+    ap.add_argument("--more-camera-cmd", action="append", metavar="CMD",
+                    help="custom command of another camera (camera 2, then 3...; may be given several times)")
     ap.add_argument("--line-offset", type=int, default=0,
                     help="add to TNG's line number if the highlighted G-code line is off by one")
     ap.add_argument("--files-dir", default=os.environ.get("PCNC_FILES_DIR", "auto"),
@@ -151,18 +154,9 @@ def main():
         log_update.warning(app.UPDATES_OFF_REASON)
     if OsPackages.available() and not args.demo:
         app.OS_PACKAGES = OsPackages()
-    if args.camera_cmd:
-        app.CAMERA = Camera(command=args.camera_cmd)
-        CONFIG.camera_note = "set by --camera-cmd on the server"
-        log_camera.info("custom command: %s", args.camera_cmd)
-    elif shutil.which("ffmpeg"):
-        choice = SETTINGS["camera"] or args.camera
-        app.CAMERA = Camera(choice, args.camera_size, args.camera_fps)
-        log_camera.info("%s (%s @ %d fps); found: %s", choice, args.camera_size, args.camera_fps,
-                        ", ".join(c["label"] for c in list_cameras()) or "no camera")
-    else:
-        CONFIG.camera_note = "ffmpeg is not installed (sudo apt install ffmpeg)"
-        log_camera.warning("ffmpeg not found, camera disabled (sudo apt install ffmpeg)")
+    # The cameras of Settings (camera 1 is --camera unless Settings chose one); a custom command makes
+    # camera 1, and each --more-camera-cmd the next camera
+    setup_cameras(args.camera, args.camera_size, args.camera_fps, [args.camera_cmd] + (args.more_camera_cmd or []))
 
     app.TIMELAPSE = Timelapse()
     app.NOTIFY = Notifier()

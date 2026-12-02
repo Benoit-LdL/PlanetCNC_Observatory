@@ -33,7 +33,7 @@
   <div class="dro-panel">
     <section class="card cam-panel" id="camPanel" hidden data-state="off">
       <div class="cam-head">
-        <h2>Camera</h2>
+        <h2 id="camTitle">Camera</h2>
         <i class="cam-dot" title="Camera signal"></i>
         <button class="vbtn text" id="camFullBtn" title="Full screen">Full</button>
         <button class="vbtn text" id="camToggleBtn" title="Show / hide camera">Hide</button>
@@ -46,6 +46,7 @@
         </div>
         <img id="camImg" alt="Machine camera" hidden>
         <span class="cam-fps" id="camFps" title="Camera frames reaching this browser each second" hidden></span>
+        <div class="cam-pick" id="camPick" role="group" aria-label="Which camera" hidden></div>
       </div>
     </section>
 

@@ -35,7 +35,10 @@ stay on this computer).
     more must then refuse to continue.
 - **Camera:** when ffmpeg is installed, its test picture stands in for a
   webcam: the camera panel, the Telegram photos and the job timelapse all work.
-  Without ffmpeg (or with `--no-camera`) there is no camera.
+  Without ffmpeg (or with `--no-camera`) there is no camera. With
+  `--two-cameras` a second test picture (another pattern) is camera 2, to try
+  the camera switch on the dashboard and `/camera`, `/photo` with two photos,
+  and the camera for photos in Settings.
 - **Home Assistant:** `dev/fake_ha.py` with a SEN55 sensor (PM1, PM2.5, PM4,
   PM10, VOC, NOx, temperature, humidity) and devices: an air filter (a fan, with
   a speed), a dust extractor plug, the ceiling light, a compressor that is
@@ -74,6 +77,7 @@ stay on this computer).
 | `--port 8190` | Another port for the dashboard; the fakes take the next two (8191, 8192). |
 | `--data DIR` | Keep what it saves in DIR instead of `dev/data`: a second dev mode next to the first, or tests. |
 | `--no-camera` | No test-picture camera. |
+| `--two-cameras` | A second test-picture camera (camera 2). |
 
 Dev mode won't start twice on the same data folder, and `--reset` won't delete
 it while dev mode runs on it: stop that one first (Ctrl+C in its window).
@@ -95,6 +99,7 @@ timelapse photo every 2 s. What you then change in Settings is kept until
 | `PCNC_DEMO_IDLE=1` | with `--idle` | The demo machine starts waiting. |
 
 and `--log-dir dev/data/logs --files-dir dev/data/files`, plus
-`--camera-cmd "ffmpeg … testsrc2 …"` for the camera. Each fake also runs on
+`--camera-cmd "ffmpeg … testsrc2 …"` for the camera (and with `--two-cameras`
+`--more-camera-cmd "ffmpeg … testsrc …"` for camera 2). Each fake also runs on
 its own (`python dev/fake_ha.py 8091`), for example next to a server started
 by hand.

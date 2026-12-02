@@ -1,17 +1,24 @@
-"""The USB camera: ffmpeg -> MJPEG frames -> multipart HTTP stream, and single pictures from it (for
-Telegram, and /api/camera.jpg)."""
+"""The USB cameras: ffmpeg -> MJPEG frames -> multipart HTTP stream, and single pictures from them (for
+Telegram, the timelapse and /api/camera.jpg).
+
+There can be several cameras: app.CAMERAS, camera 1 first; app.CAMERA is camera 1. Settings keeps them as
+"cameras": [{"name", "device", "size", "fps", "view"}]; a settings.json from before that has only "camera"
+(the device) and "camera_view", which are camera 1. Each camera runs its own ffmpeg, only while someone
+watches it."""
 
 import base64
 import os
 import shlex
+import shutil
 import subprocess
 import threading
 import time
 from collections import deque
 
-from observatory import app
+from observatory import app, routes
 from observatory.app import CONFIG
 from observatory.logs import log_camera
+from observatory.settings import SETTINGS
 from observatory.util import read_text
 
 
@@ -28,6 +35,17 @@ SYS_V4L = "/sys/class/video4linux"
 V4L_BY_ID = "/dev/v4l/by-id"
 # Video devices of the Pi itself (hardware codecs, image processor), not cameras
 NOT_CAMERAS = ("bcm2835-codec", "bcm2835-isp", "rpivid", "rpi-hevc", "pispbe", "hevc")
+
+MAX_CAMERAS = 4
+MAX_CAMERA_NAME = 24
+CAMERA_SIZES = ("640x480", "800x600", "1024x576", "1280x720", "1920x1080")   # offered in Settings
+CAMERA_FPS = (5, 10, 15, 20, 25, 30)
+# What server.py was started with (setup_cameras): camera 1's device (--camera), the size and frame rate of a
+# camera that has none of its own (--camera-size, --camera-fps), and whether ffmpeg is installed
+DEFAULTS = {"device": "auto", "size": "1280x720", "fps": 15, "ffmpeg": False}
+# Custom commands (--camera-cmd, --more-camera-cmd) of cameras 1, 2...; "" = that camera uses ffmpeg.
+# They are only set on the server: anyone on the LAN can change Settings, so Settings never sets a command.
+COMMANDS = []
 
 
 def list_cameras():
@@ -58,16 +76,123 @@ def list_cameras():
     return cams
 
 
+# ---------- the cameras Settings keeps, and the running Camera objects ----------
+
+def clean_entry(c, i):
+    """Camera i+1 of Settings with only known keys and sane values. None: the server's default."""
+    name = " ".join(str(c.get("name") or "").split())[:MAX_CAMERA_NAME] or "Camera %d" % (i + 1)
+    device = c.get("device")
+    return {"name": name, "device": str(device) if device else None,
+            "size": c.get("size") if c.get("size") in CAMERA_SIZES else None,
+            "fps": c.get("fps") if c.get("fps") in CAMERA_FPS else None,
+            "view": c.get("view", True) is not False}
+
+
+def camera_entries():
+    """The cameras as Settings keeps them, camera 1 first: [{"name", "device", "size", "fps", "view"}].
+    An old settings.json has only "camera" and "camera_view": they are camera 1. A camera with a custom
+    command on the server always has an entry."""
+    saved = SETTINGS.get("cameras")
+    if not isinstance(saved, list) or not saved:
+        saved = [{"device": SETTINGS.get("camera"), "view": SETTINGS.get("camera_view", True)}]
+    entries = [clean_entry(c, i) for i, c in enumerate(c for c in saved if isinstance(c, dict))][:MAX_CAMERAS]
+    while len(entries) < max(1, len(COMMANDS)):
+        entries.append(clean_entry({}, len(entries)))
+    return entries
+
+
+def sync_cameras():
+    """Make app.CAMERAS match Settings: start the cameras added, change the changed ones, stop the
+    removed ones. Called at start-up and after Settings change."""
+    if not DEFAULTS["ffmpeg"] and not any(COMMANDS):
+        app.CAMERAS, app.CAMERA = [], None   # nothing can run (as before there were several cameras)
+        return
+    entries = camera_entries()
+    cams = list(app.CAMERAS)
+    for i, e in enumerate(entries):
+        device = e["device"] or (DEFAULTS["device"] if i == 0 else "auto")
+        size, fps = e["size"] or DEFAULTS["size"], e["fps"] or DEFAULTS["fps"]
+        if i < len(cams):
+            cams[i].configure(device, size, fps)
+        else:
+            cams.append(Camera(device, size, fps, command=COMMANDS[i] if i < len(COMMANDS) else "", number=i + 1))
+        cams[i].name, cams[i].view = e["name"], e["view"]
+    for gone in cams[len(entries):]:
+        gone.close()
+    app.CAMERAS = cams[:len(entries)]
+    app.CAMERA = app.CAMERAS[0]
+
+
+def setup_cameras(device, size, fps, commands):
+    """Create the cameras at start-up (server.py): --camera, --camera-size, --camera-fps, and the custom
+    commands of cameras 1, 2... ("" for a camera without one)."""
+    DEFAULTS.update(device=device, size=size, fps=fps, ffmpeg=bool(shutil.which("ffmpeg")))
+    COMMANDS[:] = list(commands)
+    while COMMANDS and not COMMANDS[-1]:
+        COMMANDS.pop()
+    if not DEFAULTS["ffmpeg"]:
+        CONFIG.camera_note = "ffmpeg is not installed (sudo apt install ffmpeg)"
+    sync_cameras()
+    for cam in app.CAMERAS:
+        if cam.command:
+            log_camera.info("camera %d (%s): custom command: %s", cam.number, cam.name, cam.command)
+        elif DEFAULTS["ffmpeg"]:
+            log_camera.info("camera %d (%s): %s (%s @ %d fps)", cam.number, cam.name, cam.choice, cam.size, cam.fps)
+    if DEFAULTS["ffmpeg"]:
+        log_camera.info("found: %s", ", ".join(c["label"] for c in list_cameras()) or "no camera")
+    else:
+        log_camera.warning("ffmpeg not found, %s (sudo apt install ffmpeg)",
+                           "only the cameras with a custom command run" if app.CAMERAS else "camera disabled")
+    routes.STATE["cameras"] = cameras_state
+
+
+def camera_by_number(n):
+    """Camera n (1, 2...; also as text, from ?cam=), or None. Empty: camera 1."""
+    if n in (None, ""):
+        return app.CAMERA
+    try:
+        n = int(n)
+    except (TypeError, ValueError):
+        return None
+    return app.CAMERAS[n - 1] if 1 <= n <= len(app.CAMERAS) else None
+
+
+def photo_camera():
+    """The camera chosen in Settings for the Telegram photos and the timelapse (camera 1 by default)."""
+    return camera_by_number(SETTINGS.get("camera_photos") or 1) or app.CAMERA
+
+
+def camera_problem(cam):
+    """Why `cam` shows no picture, or "" when it can stream."""
+    if cam is None:
+        return "The camera can't run: %s." % (CONFIG.camera_note or "it is turned off on the server")
+    if cam.enabled():
+        return ""
+    if not cam.command and not DEFAULTS["ffmpeg"]:
+        return "The camera can't run: ffmpeg is not installed (sudo apt install ffmpeg)."
+    if cam.choice == "none":
+        return "The camera is set to Off in Settings → Camera."
+    if cam.choice == "auto" and cam.number > 1:
+        return "No other camera found on the Pi. Check its USB cable, then press Rescan in Settings → Camera."
+    return "No camera found on the Pi. Check its USB cable, then press Rescan in Settings → Camera."
+
+
 def camera_state():
-    """(camera, problem) for the dashboard: {"live"} when there is a camera to stream, else
+    """(camera, problem) of camera 1 for the dashboard: {"live"} when there is a camera to stream, else
     None and why not, so the camera panel can say why it shows no picture."""
-    if not app.CAMERA:
-        return None, "The camera can't run: %s." % (CONFIG.camera_note or "it is turned off on the server")
-    if app.CAMERA.enabled():
+    if app.CAMERA and app.CAMERA.enabled():
         return {"live": app.CAMERA.live()}, ""
-    if app.CAMERA.choice == "none":
-        return None, "The camera is set to Off in Settings → Camera."
-    return None, "No camera found on the Pi. Check its USB cable, then press Rescan in Settings → Camera."
+    return None, camera_problem(app.CAMERA)
+
+
+def cameras_state():
+    """state.cameras, every camera for the pages: [{"n", "name", "view", "on", "live", "problem"}]."""
+    out = []
+    for cam in app.CAMERAS:
+        on = cam.enabled()
+        out.append({"n": cam.number, "name": cam.name, "view": cam.view, "on": on, "live": on and cam.live(),
+                    "problem": "" if on else camera_problem(cam)})
+    return out
 
 
 class Camera:
@@ -77,11 +202,16 @@ class Camera:
     untouched (almost no CPU on a Raspberry Pi). If the camera can't do MJPEG it
     falls back to raw capture + JPEG encoding in ffmpeg.
 
-    `choice` is "auto" (the first camera found), "none", or a device path.
+    `choice` is "auto" (the first camera found that no other camera uses), "none", or a device path.
     """
 
-    def __init__(self, choice="auto", size="", fps=0, command=""):
+    def __init__(self, choice="auto", size="", fps=0, command="", number=1):
         self.choice, self.size, self.fps, self.command = choice, size, fps, command
+        self.number = number         # 1, 2...: ?cam= and Settings
+        self.name = "Camera %d" % number
+        self.view = True             # shown on the dashboard
+        self.closed = False          # removed in Settings: its thread ends, its viewers are let go
+        self.hold = SnapshotHold(self)
         self.cond = threading.Condition()
         self.frame = None
         self.frame_seq = 0
@@ -98,25 +228,40 @@ class Camera:
 
     def device(self):
         """The device to open now, or None. Looked up at most every few seconds."""
-        if self.choice == "none":
+        if self.choice == "none" or not DEFAULTS["ffmpeg"]:
             return None
         if self.choice != "auto":
             return self.choice
         t, dev = self._resolved
         if time.time() - t > 3.0:
-            cams = list_cameras()
-            dev = cams[0]["path"] if cams else None
+            dev = self._auto_device()
             self._resolved = (time.time(), dev)
         return dev
+
+    def _auto_device(self):
+        """'auto': the cameras found that no other camera has chosen, the first for the first 'auto' camera,
+        the second for the next one... so two cameras on 'auto' don't both open the same one."""
+        others = [c for c in app.CAMERAS if c is not self and not c.command]
+        taken = {os.path.realpath(c.choice) for c in others if c.choice not in ("auto", "none")}
+        free = [c["path"] for c in list_cameras() if os.path.realpath(c["path"]) not in taken]
+        autos = [c for c in app.CAMERAS if c.choice == "auto" and not c.command]
+        k = autos.index(self) if self in autos else 0
+        return free[k] if k < len(free) else None
 
     def enabled(self):
         """Whether there is a camera to stream. A chosen camera that is unplugged counts
         (it shows as 'no signal'); 'auto' without any camera doesn't."""
-        return bool(self.command) or self.device() is not None
+        return not self.closed and (bool(self.command) or self.device() is not None)
 
     def set_choice(self, choice):
+        self.configure(choice, self.size, self.fps)
+
+    def configure(self, choice, size, fps):
+        """Another device, size or frame rate: ffmpeg starts over with them (if it runs)."""
+        if (choice, size, fps) == (self.choice, self.size, self.fps):
+            return
         with self.cond:
-            self.choice = choice
+            self.choice, self.size, self.fps = choice, size, fps
             self._resolved = (0.0, None)
             self.transcode = self.mode_confirmed = False
             self.generation += 1
@@ -125,7 +270,18 @@ class Camera:
                 self.stop_reason = "camera changed"
                 self.proc.kill()  # _run starts over with the new device
             self.cond.notify_all()
-        log_camera.info("camera set to %s", choice)
+        log_camera.info("camera %d set to %s (%s @ %s fps)", self.number, choice, size, fps)
+
+    def close(self):
+        """Removed in Settings: stop ffmpeg and the thread; open streams of it end."""
+        with self.cond:
+            self.closed = True
+            self.generation += 1
+            if self.proc:
+                self.stop_reason = "camera removed"
+                self.proc.kill()
+            self.cond.notify_all()
+        log_camera.info("camera %d (%s) removed", self.number, self.name)
 
     def live(self):
         return time.time() - self.frame_time < 3.0
@@ -134,12 +290,12 @@ class Camera:
         with self.cond:
             self.clients += 1
             self.cond.notify_all()
-            log_camera.debug("viewer added (%d watching)", self.clients)
+            log_camera.debug("camera %d: viewer added (%d watching)", self.number, self.clients)
 
     def remove_client(self):
         with self.cond:
             self.clients -= 1
-            log_camera.debug("viewer left (%d watching)", self.clients)
+            log_camera.debug("camera %d: viewer left (%d watching)", self.number, self.clients)
 
     def wait_frame(self, last_seq, timeout):
         """Return (jpeg, seq): a newer frame, or after `timeout` a keepalive frame."""
@@ -166,7 +322,9 @@ class Camera:
     def _run(self):
         while True:
             with self.cond:
-                self.cond.wait_for(lambda: self.clients > 0)
+                self.cond.wait_for(lambda: self.clients > 0 or self.closed)
+                if self.closed:
+                    return
             device = None if self.command else self.device()
             if not self.command and not device:
                 with self.cond:
@@ -193,7 +351,7 @@ class Camera:
             self._report("cannot start %s: %s" % (cmd[0], e))
             return False
         started = time.time()
-        log_camera.info("starting capture (pid %d): %s", proc.pid, " ".join(cmd))
+        log_camera.info("camera %d: starting capture (pid %d): %s", self.number, proc.pid, " ".join(cmd))
         with self.cond:
             self.proc = proc
             self.stop_reason = ""
@@ -258,7 +416,8 @@ class Camera:
         reason = self.stop_reason or "exited with code %s" % code
         took = time.time() - started
         (log_camera.info if got else log_camera.debug)(
-            "capture stopped after %.0f s, %d frames (%.1f/s): %s", took, frames, frames / max(took, 0.001), reason)
+            "camera %d: capture stopped after %.0f s, %d frames (%.1f/s): %s", self.number, took, frames,
+            frames / max(took, 0.001), reason)
         if errors:
             log_camera.debug("%s said: %s", cmd[0], " | ".join(errors))
         if got:
@@ -275,6 +434,7 @@ class Camera:
             self.cond.notify_all()
 
     def _report(self, msg):
+        msg = "camera %d: %s" % (self.number, msg)
         if msg not in self._reported:  # don't flood the log while a camera is unplugged
             log_camera.warning(msg)
             self._reported.add(msg)
@@ -288,28 +448,32 @@ SNAPSHOT_HOLD = 30.0            # keep the camera running this long after a stil
                                 # polls stills (Home Assistant: every 10 s) would otherwise restart it every time
 
 
-def camera_snapshot(wait=SNAPSHOT_WAIT):
-    """A fresh JPEG from the camera (started for a moment if nobody watches), or None."""
-    if not app.CAMERA or not app.CAMERA.enabled():
+def camera_snapshot(cam=None, wait=SNAPSHOT_WAIT):
+    """A fresh JPEG from `cam` (default: the camera for photos, see photo_camera), started for a moment if
+    nobody watches it, or None."""
+    cam = cam or photo_camera()
+    if not cam or not cam.enabled():
         return None
-    app.CAMERA.add_client()
+    cam.add_client()
     try:
-        with app.CAMERA.cond:
-            seq = app.CAMERA.frame_seq
-            ready = time.time() + (0 if app.CAMERA.live() else SNAPSHOT_WARMUP)
-            app.CAMERA.cond.wait_for(lambda: app.CAMERA.frame_seq != seq and app.CAMERA.frame_time >= ready, timeout=wait)
-            return app.CAMERA.frame if app.CAMERA.live() else None
+        with cam.cond:
+            seq = cam.frame_seq
+            ready = time.time() + (0 if cam.live() else SNAPSHOT_WARMUP)
+            cam.cond.wait_for(lambda: cam.frame_seq != seq and cam.frame_time >= ready, timeout=wait)
+            return cam.frame if cam.live() else None
     finally:
-        app.CAMERA.remove_client()
+        cam.remove_client()
 
 
 class SnapshotHold:
-    """Counts as one camera viewer from a still-picture request until SNAPSHOT_HOLD seconds after the last one.
+    """Counts as one viewer of its camera from a still-picture request until SNAPSHOT_HOLD seconds after the
+    last one (each camera has its own: camera.hold).
 
     Without it the camera stops 10 s after each /api/camera.jpg and starts again (with its
     warm-up) for the next one, so a program polling stills would restart it every time."""
 
-    def __init__(self):
+    def __init__(self, cam):
+        self.cam = cam
         self.lock = threading.Lock()
         self.timer = None
         self.gen = 0
@@ -321,9 +485,9 @@ class SnapshotHold:
         with self.lock:
             self.gen += 1
             if self.timer is None:
-                app.CAMERA.add_client()
-                log_camera.info("still pictures asked for: the camera keeps running until %d s after the last one",
-                                SNAPSHOT_HOLD)
+                self.cam.add_client()
+                log_camera.info("camera %d: still pictures asked for: it keeps running until %d s after the last one",
+                                self.cam.number, SNAPSHOT_HOLD)
             else:
                 self.timer.cancel()
             self.timer = threading.Timer(SNAPSHOT_HOLD, self._expire, (self.gen,))
@@ -335,8 +499,5 @@ class SnapshotHold:
             if gen != self.gen:  # a newer request has restarted the clock
                 return
             self.timer = None
-            app.CAMERA.remove_client()
-            log_camera.info("no still picture asked for %d s", SNAPSHOT_HOLD)
-
-
-SNAPSHOT_HOLD_STATE = SnapshotHold()
+            self.cam.remove_client()
+            log_camera.info("camera %d: no still picture asked for %d s", self.cam.number, SNAPSHOT_HOLD)

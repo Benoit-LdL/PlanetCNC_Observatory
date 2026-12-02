@@ -23,7 +23,9 @@ from observatory import app, demo, routes
 from observatory.app import APP_DIR, CONFIG, DEV_MODE, WEB_DIR
 from observatory.bridge import (BRIDGE_SPEC, ESTOP_PROTOCOL, OPEN_PROTOCOL, TNG_READ_FUNCS, TNG_READ_PREFIXES,
                                 derive_state)
-from observatory.camera import CAMERA_KEEPALIVE, SNAPSHOT_HOLD_STATE, camera_snapshot, list_cameras
+from observatory.camera import (CAMERA_FPS, CAMERA_KEEPALIVE, CAMERA_SIZES, DEFAULTS as CAMERA_DEFAULTS, MAX_CAMERAS,
+                                camera_by_number, camera_entries, camera_snapshot, clean_entry, list_cameras,
+                                photo_camera, sync_cameras)
 from observatory.demo import DEMO, DEMO_OFFSET, DEMO_START, demo_own
 from observatory.ha_api import ha_configured
 from observatory.logs import (LOG, LOGS, LOG_FILE, STREAMS, log_bridge, log_camera, log_client, log_files, log_http,
@@ -724,6 +726,9 @@ class Handler(BaseHTTPRequestHandler):
                 "camera": app.CAMERA.choice if app.CAMERA else "none", "camera_cmd": bool(app.CAMERA and app.CAMERA.command),
                 "camera_view": bool(SETTINGS["camera_view"]),
                 "camera_note": CONFIG.camera_note, "cameras": list_cameras() if app.CAMERA else [],
+                "camera_list": self._camera_list(), "camera_photos": photo_camera().number if app.CAMERA else 1,
+                "camera_sizes": CAMERA_SIZES, "camera_fps": CAMERA_FPS, "camera_max": MAX_CAMERAS,
+                "camera_default": {"size": CAMERA_DEFAULTS["size"], "fps": CAMERA_DEFAULTS["fps"]},
                 "files_dir": CONFIG.files_dir, "files_dir_set": bool(SETTINGS["files_dir"]),
                 "files_default": CONFIG.files_default,
                 "tool_shape": bool(SETTINGS["tool_shape"]), "tool_cam": SETTINGS["tool_cam"],
@@ -750,15 +755,11 @@ class Handler(BaseHTTPRequestHandler):
         if "name" in data:
             name = " ".join(str(data["name"]).split())[:MAX_NAME_LENGTH]
             changes["name"] = name or DEFAULT_NAME
-        if "camera" in data:
-            choice = str(data["camera"])
-            if not app.CAMERA or app.CAMERA.command:
-                self._json(409, {"ok": False, "message": CONFIG.camera_note or "camera disabled"})
-                return
-            if choice not in ("auto", "none") and choice not in [c["path"] for c in list_cameras()]:
-                self._json(400, {"ok": False, "message": "no camera %s" % choice})
-                return
-            changes["camera"] = choice
+        try:
+            changes.update(self._camera_changes(data))
+        except ValueError as e:
+            self._json(409 if app.CAMERA is None else 400, {"ok": False, "message": str(e)})
+            return
         if "files_dir" in data:
             folder = str(data["files_dir"] or "").strip()
             if folder:
@@ -797,7 +798,7 @@ class Handler(BaseHTTPRequestHandler):
                     self._json(400, {"ok": False, "message": "%s must be one of %s" % (key, allowed)})
                     return
                 changes[key] = value
-        for key in ("camera_view", "notify_photos", "notify_replace", "timelapse"):
+        for key in ("notify_photos", "notify_replace", "timelapse"):
             if key in data:
                 changes[key] = bool(data[key])
         if "mqtt_enabled" in data:
@@ -903,11 +904,8 @@ class Handler(BaseHTTPRequestHandler):
             app.AIR.reconfigure()
             app.HUB.log("info", "Air quality: %s" % ("reading %s from %s" % (SETTINGS["air_prefix"], SETTINGS["ha_url"])
                                                  if app.AIR.configured() else "off"))
-        if "camera" in changes and changes["camera"] != app.CAMERA.choice:
-            app.CAMERA.set_choice(changes["camera"])
-            app.HUB.log("info", "Camera: %s" % changes["camera"])
-        if "camera_view" in changes:
-            app.HUB.log("info", "Camera on the dashboard: %s" % ("shown" if changes["camera_view"] else "hidden"))
+        if "cameras" in changes:
+            self._cameras_changed(changes)
         if "name" in changes:
             app.HUB.log("info", "Machine name: %s" % changes["name"])
         if "tool_shape" in changes or "tool_cam" in changes:
@@ -920,6 +918,76 @@ class Handler(BaseHTTPRequestHandler):
             app.HUB.state_seq += 1  # push the change to every open dashboard
             app.HUB.cond.notify_all()
         self._json(200, dict(self._settings_view(), message="Saved"))
+
+    # ---------- cameras (Settings → Camera) ----------
+
+    def _camera_list(self):
+        """The cameras for Settings: what Settings keeps, with the device each one really uses."""
+        if not app.CAMERA:
+            return []
+        out = []
+        for i, e in enumerate(camera_entries()):
+            cam = app.CAMERAS[i] if i < len(app.CAMERAS) else None
+            out.append(dict(e, n=i + 1, device=cam.choice if cam else e["device"] or "auto",
+                            command=bool(cam and cam.command)))
+        return out
+
+    def _camera_changes(self, data):
+        """The camera settings asked for: "camera_list" (every camera, as Settings shows them) and
+        "camera_photos" (1, 2...); from an older page also "camera" (camera 1's device) and "camera_view"
+        (all cameras). Returns the settings to save; raises ValueError with what is wrong."""
+        if not data.keys() & {"camera_list", "camera_photos", "camera", "camera_view"}:
+            return {}
+        if not app.CAMERA:
+            raise ValueError(CONFIG.camera_note or "camera disabled")
+        current = camera_entries()
+        entries = current
+        if "camera_list" in data:
+            asked = data["camera_list"]
+            if not isinstance(asked, list) or not 1 <= len(asked) <= MAX_CAMERAS or \
+                    not all(isinstance(c, dict) for c in asked):
+                raise ValueError("between 1 and %d cameras" % MAX_CAMERAS)
+            if len(asked) < len(current) and any(cam.command for cam in app.CAMERAS[len(asked):]):
+                raise ValueError("a camera with a custom command on the server can't be removed")
+            for c in asked:
+                if c.get("size") not in (None, "") + CAMERA_SIZES or c.get("fps") not in (None, 0, "") + CAMERA_FPS:
+                    raise ValueError("size: one of %s; frame rate: one of %s" % (", ".join(CAMERA_SIZES), CAMERA_FPS))
+            entries = [clean_entry(c, i) for i, c in enumerate(asked)]
+        if "camera" in data:
+            entries[0]["device"] = str(data["camera"])
+        if "camera_view" in data:
+            for e in entries:
+                e["view"] = bool(data["camera_view"])
+        # A device must be one found now, or one already chosen (unplugged for the moment)
+        found = {c["path"] for c in list_cameras()} | {e["device"] for e in current} | {c.choice for c in app.CAMERAS}
+        for e in entries:
+            if e["device"] and e["device"] not in ("auto", "none") and e["device"] not in found:
+                raise ValueError("no camera %s" % e["device"])
+        # Camera 1 keeps following --camera as long as its device isn't changed here
+        if current[0]["device"] is None and entries[0]["device"] == app.CAMERA.choice:
+            entries[0]["device"] = None
+        photos = data.get("camera_photos", SETTINGS["camera_photos"])
+        try:
+            photos = int(photos)
+        except (TypeError, ValueError):
+            photos = 0
+        if "camera_photos" in data and not 1 <= photos <= len(entries):
+            raise ValueError("the camera for photos is 1 to %d" % len(entries))
+        return {"cameras": entries, "camera": entries[0]["device"], "camera_view": any(e["view"] for e in entries),
+                "camera_photos": min(max(photos, 1), len(entries))}
+
+    def _cameras_changed(self, changes):
+        """Apply the saved camera settings: start, change or stop cameras, and say what changed in the console."""
+        def summary():
+            many = len(app.CAMERAS) > 1
+            return "; ".join("%s: %s%s%s" % (c.name, "custom command" if c.command else c.choice,
+                                              "" if c.view else ", not on the dashboard",
+                                              ", photos" if many and c is photo_camera() else "") for c in app.CAMERAS)
+        before = summary()
+        sync_cameras()
+        after = summary()
+        if after != before:
+            app.HUB.log("info", "Camera%s: %s" % ("s" if len(app.CAMERAS) > 1 else "", after))
 
     # ---------- file folder (--files-dir) ----------
 
@@ -1392,9 +1460,17 @@ class Handler(BaseHTTPRequestHandler):
             log_http.info("dashboard disconnected: %s after %s, %d updates sent (%s; %d still open)", who,
                           fmt_duration(time.time() - started), sent, reason, STREAMS.change("dashboard", -1))
 
+    def _camera(self):
+        """The camera asked for with ?cam=N (1, 2...; none: camera 1), or None after answering 404."""
+        cam = camera_by_number(self._query("cam"))
+        if cam is None:
+            self._send(404, "Camera disabled" if app.CAMERA is None else "No camera %s" % self._query("cam"),
+                       "text/plain")
+        return cam
+
     def _camera_stream(self):
-        if app.CAMERA is None:
-            self._send(404, "Camera disabled", "text/plain")
+        cam = self._camera()
+        if cam is None:
             return
         self.send_response(200)
         self.send_header("Content-Type", "multipart/x-mixed-replace; boundary=frame")
@@ -1406,37 +1482,41 @@ class Handler(BaseHTTPRequestHandler):
             return
         self.connection.settimeout(STREAM_WRITE_TIMEOUT)
         who = "%s %s" % (self.client_address[0], short_agent(self.headers.get("User-Agent")))
-        log_camera.info("viewer connected: %s (%d open)", who, STREAMS.change("camera", 1))
+        log_camera.info("camera %d viewer connected: %s (%d open)", cam.number, who, STREAMS.change("camera", 1))
         started, sent, reason = time.time(), 0, "?"
-        app.CAMERA.add_client()
+        cam.add_client()
         try:
             seq = -1
-            while True:
-                jpeg, seq = app.CAMERA.wait_frame(seq, CAMERA_KEEPALIVE)
+            while not cam.closed:
+                jpeg, seq = cam.wait_frame(seq, CAMERA_KEEPALIVE)
                 self.wfile.write(b"--frame\r\nContent-Type: image/jpeg\r\nContent-Length: %d\r\n\r\n"
                                  % len(jpeg) + jpeg + b"\r\n")
                 sent += 1
+            reason = "the camera was removed in Settings"
         except socket.timeout:
             reason = "browser stopped reading for %.0f s" % STREAM_WRITE_TIMEOUT
         except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError, OSError) as e:
             reason = "closed by the browser" if isinstance(e, (BrokenPipeError, ConnectionResetError,
                                                                ConnectionAbortedError)) else str(e)
         finally:
-            app.CAMERA.remove_client()
-            log_camera.info("viewer disconnected: %s after %s, %d frames sent (%s; %d still open)", who,
-                            fmt_duration(time.time() - started), sent, reason, STREAMS.change("camera", -1))
+            cam.remove_client()
+            log_camera.info("camera %d viewer disconnected: %s after %s, %d frames sent (%s; %d still open)",
+                            cam.number, who, fmt_duration(time.time() - started), sent, reason, STREAMS.change("camera", -1))
 
     def _camera_still(self):
         """One JPEG from the camera, for bookmarks, other programs (home automation,
         OBS) and anything that can't show an MJPEG stream."""
-        if app.CAMERA is None or not app.CAMERA.enabled():
+        cam = self._camera()
+        if cam is None:
+            return
+        if not cam.enabled():
             self._send(404, "No camera", "text/plain")
             return
         if self.command == "HEAD":
             self._send(200, b"", "image/jpeg")
             return
-        SNAPSHOT_HOLD_STATE.touch()  # the camera stays on a while, for the next request
-        jpeg = camera_snapshot()     # starts the camera when nobody is watching
+        cam.hold.touch()             # the camera stays on a while, for the next request
+        jpeg = camera_snapshot(cam)  # starts the camera when nobody is watching
         if jpeg is None:
             self._send(503, "No camera signal", "text/plain", {"Retry-After": "5"})
             return

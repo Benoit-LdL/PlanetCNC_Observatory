@@ -336,8 +336,13 @@ let camOpened = 0;        // when the current stream was opened
 let camRetry = null;
 let camStream = null;     // stops the stream that is playing
 let liveDownSince = null; // the live updates stopped; the camera waits so its connection is free
+// With several cameras on the dashboard, the panel shows one at a time, picked with the buttons in
+// its header; this browser remembers which (camPick: its number, 1, 2...).
+let camPick = 1;
+let camPickKey = '';      // the cameras the buttons were made for (numbers and names)
 
 try { camWanted = localStorage.getItem('cncCamHidden') !== '1'; } catch { /* storage unavailable */ }
+try { camPick = +localStorage.getItem('cncCamPick') || 1; } catch { /* storage unavailable */ }
 
 const camFps = $('camFps');
 
@@ -359,7 +364,8 @@ function camStart() {
   camOpened = Date.now();
   camImg.hidden = false;
   camFps.hidden = true;
-  camStream = playMjpeg(camImg, '/api/camera.mjpg?t=' + camOpened, { onFps: camShowFps, onFail: camFailed });
+  camStream = playMjpeg(camImg, `/api/camera.mjpg?cam=${camPick}&t=${camOpened}`,
+    { onFps: camShowFps, onFail: camFailed });
 }
 
 function camStop() {
@@ -405,9 +411,43 @@ function camMessage(state, title, detail = '') {
   $('camMsgDetail').textContent = detail;
 }
 
+/** The cameras from a state update: state.cameras, or camera 1 alone from an older server. */
+function camList(s) {
+  if (Array.isArray(s.cameras)) return s.cameras;
+  return [{ n: 1, name: 'Camera', view: s.camera_view !== false, on: !!s.camera, live: !!s.camera?.live,
+    problem: s.camera_problem }];
+}
+
+/** The panel's title and, with two or more cameras on the dashboard, a button for each on the picture. */
+function camHeader(all, shown) {
+  const key = shown.map((c) => `${c.n}:${c.name}`).join('|');
+  if (key !== camPickKey) {
+    camPickKey = key;
+    const pick = $('camPick');
+    pick.replaceChildren(...(shown.length > 1 ? shown : []).map((c) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.dataset.cam = c.n;
+      b.textContent = c.name;
+      b.title = `Show ${c.name}`;
+      return b;
+    }));
+    pick.hidden = shown.length < 2;
+  }
+  for (const b of $('camPick').children) b.classList.toggle('active', +b.dataset.cam === camPick);
+  // One camera of several on the dashboard: its name says which
+  const one = all.length > 1 && shown.length === 1 ? shown[0].name : '';
+  $('camTitle').textContent = one || 'Camera';
+}
+
 function camUpdate(s) {
-  const view = s.camera_view !== false;
-  const enabled = !!s.camera;
+  const all = camList(s);
+  const shown = all.filter((c) => c.view !== false);
+  if (!shown.some((c) => c.n === camPick) && shown.length) camChoose(shown[0].n, false);
+  const cam = shown.find((c) => c.n === camPick);
+  camHeader(all, shown);
+  const view = shown.length > 0;
+  const enabled = !!cam?.on;
   if (view !== camViewOn || enabled !== camEnabled) {
     camViewOn = view;
     camEnabled = enabled;
@@ -416,14 +456,34 @@ function camUpdate(s) {
   if (!view || !camWanted) { camPanel.dataset.state = 'off'; return; }
   // The server streams a placeholder frame while there's no picture; it reports
   // whether the camera really delivers images in every state update.
-  if (!enabled) camMessage('nosignal', CAM_BROKEN, s.camera_problem || 'The server has no camera.');
+  if (!enabled) camMessage('nosignal', CAM_BROKEN, cam?.problem || 'The server has no camera.');
   else if (camImg.hidden) camMessage('nosignal', CAM_BROKEN, 'The picture broke off. Trying again…');
-  else if (s.camera.live) camPanel.dataset.state = 'live';
+  else if (cam.live) camPanel.dataset.state = 'live';
   else if (Date.now() - camOpened > 4000) {
     camMessage('nosignal', CAM_BROKEN, 'No picture from the camera. Check its cable; the dashboard keeps trying.');
   } else camMessage('connecting', 'Connecting to the camera…');
 }
 
+/** Show camera n in the panel (remembered in this browser when the user picked it). */
+function camChoose(n, remember = true) {
+  if (n === camPick) return;
+  camPick = n;
+  if (remember) try { localStorage.setItem('cncCamPick', String(n)); } catch { /* ignore */ }
+  for (const b of $('camPick').children) b.classList.toggle('active', +b.dataset.cam === camPick);
+  if (camStream || camRetry) {
+    camStop();
+    camMessage('connecting', 'Connecting to the camera…');
+    camSync();
+  }
+}
+
+$('camPick').addEventListener('click', (e) => {
+  const b = e.target.closest('button[data-cam]');
+  if (!b) return;
+  camChoose(+b.dataset.cam);
+  if (state.cameras) camUpdate(state);   // its status and problem right away, not at the next update
+});
+$('camPick').addEventListener('dblclick', (e) => e.stopPropagation());   // not full screen: quick switching
 camToggle.addEventListener('click', () => {
   camWanted = !camWanted;
   try { localStorage.setItem('cncCamHidden', camWanted ? '0' : '1'); } catch { /* ignore */ }

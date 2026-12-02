@@ -15,7 +15,7 @@ import time
 
 from observatory import app
 from observatory.app import DATA_DIR
-from observatory.camera import SNAPSHOT_WARMUP
+from observatory.camera import SNAPSHOT_WARMUP, photo_camera
 from observatory.logs import log_notify
 from observatory.settings import SETTINGS
 
@@ -91,7 +91,8 @@ class Timelapse:
             log_notify.warning("timelapse folder %s: %s", TIMELAPSE_DIR, e)
 
     def start(self, job_file):
-        if not (SETTINGS["timelapse"] and app.CAMERA and app.CAMERA.enabled()):
+        cam = photo_camera()   # the camera chosen for photos in Settings
+        if not (SETTINGS["timelapse"] and cam and cam.enabled()):
             return
         with self.lock:
             if self.rec:
@@ -104,11 +105,12 @@ class Timelapse:
                 return
             self.rec = {"dir": folder, "file": job_file, "started": time.time(), "stop": threading.Event(),
                         "frames": [], "interval": float(SETTINGS["timelapse_interval"]), "lifted": 0,
-                        "clear_z": None}
+                        "clear_z": None, "cam": cam}
             rec = self.rec
         rec["thread"] = threading.Thread(target=self._record, args=(rec,), name="timelapse", daemon=True)
         rec["thread"].start()
-        log_notify.info("timelapse started: a photo every %d s", rec["interval"])
+        log_notify.info("timelapse started: a photo every %d s from camera %d (%s)", rec["interval"], cam.number,
+                        cam.name)
 
     def _tool_up(self, rec):
         with app.HUB.cond:
@@ -133,7 +135,8 @@ class Timelapse:
                 return True
 
     def _record(self, rec):
-        app.CAMERA.add_client()
+        cam = rec["cam"]
+        cam.add_client()
         n = 0
         try:
             with app.HUB.cond:
@@ -152,8 +155,8 @@ class Timelapse:
                 # A photo is due: take it once the tool is lifted, or after one more interval anyway
                 if not stopped and rec["clear_z"] is not None:
                     stopped = self._wait_tool_up(rec, next_shot + rec["interval"])
-                with app.CAMERA.cond:
-                    jpeg = app.CAMERA.frame if app.CAMERA.live() else None
+                with cam.cond:
+                    jpeg = cam.frame if cam.live() else None
                 if jpeg:
                     path = os.path.join(rec["dir"], "%06d.jpg" % n)
                     n += 1
@@ -178,7 +181,7 @@ class Timelapse:
                 # Not two photos of the same moment when the last one waited for the tool
                 next_shot = max(next_shot + rec["interval"], time.time() + rec["interval"] / 2)
         finally:
-            app.CAMERA.remove_client()
+            cam.remove_client()
 
     def stop(self):
         """End the recording and make the video. Returns its path, or None (no camera, too short)."""

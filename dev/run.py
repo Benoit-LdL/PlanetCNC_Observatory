@@ -5,6 +5,7 @@
     python dev/run.py --port 8190  another port (the fakes take the next two)
     python dev/run.py --idle       the machine waits instead of cutting its demo part
     python dev/run.py --data DIR   keep what it saves in DIR instead of dev/data (a second dev mode, tests)
+    python dev/run.py --two-cameras   a second test-picture camera, to try switching between cameras
 
 What runs:
   - server.py --demo: a simulated machine running a job in a loop (the E-stop works too), on port 8090,
@@ -15,7 +16,7 @@ What runs:
   - a fake Telegram (dev/fake_telegram.py, port 8092): the bot's messages in a chat page, where you can type
     /status, /devices... and press its buttons;
   - a test-picture camera when ffmpeg is installed (ffmpeg's own test pattern), for the camera panel, the
-    Telegram photos and the timelapse.
+    Telegram photos and the timelapse; with --two-cameras a second one with another pattern.
 
 Everything it saves (settings, presets, the feeds log, timelapses, logs, the Files folder) goes in dev/data,
 never in the real files next to server.py. The dashboard can't update the app folder (it is your working copy)
@@ -102,6 +103,7 @@ def main():
     ap.add_argument("--port", type=int, default=8090, help="the dashboard's port (the fakes use the next two)")
     ap.add_argument("--reset", action="store_true", help="delete dev/data first: fresh dev settings")
     ap.add_argument("--no-camera", action="store_true", help="no test-picture camera")
+    ap.add_argument("--two-cameras", action="store_true", help="a second test-picture camera (another pattern)")
     ap.add_argument("--idle", action="store_true", help="the machine waits instead of cutting its demo part")
     ap.add_argument("--data", default=DATA, help="folder for what dev mode saves (default: dev/data)")
     args = ap.parse_args()
@@ -144,6 +146,10 @@ def main():
         cmd += ["--camera-cmd", "ffmpeg -hide_banner -loglevel error -re -f lavfi -i testsrc2=size=1280x720:rate=10 "
                                 "-f mjpeg -q:v 7 -"]
         camera = "ffmpeg test picture"
+        if args.two_cameras:   # camera 2: the older test pattern, smaller, as a second USB camera might be
+            cmd += ["--more-camera-cmd", "ffmpeg -hide_banner -loglevel error -re -f lavfi "
+                                         "-i testsrc=size=800x600:rate=10 -f mjpeg -q:v 7 -"]
+            camera = "two ffmpeg test pictures"
     elif not args.no_camera:
         cmd += ["--camera", "none"]
         camera = "none (ffmpeg not installed)"

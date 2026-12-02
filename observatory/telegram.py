@@ -37,7 +37,7 @@ class Notifier:
     the shop devices' buttons.
     """
 
-    COMMANDS = [("status", "What the machine is doing, with a photo"), ("photo", "A camera photo"),
+    COMMANDS = [("status", "What the machine is doing, with a photo"), ("photo", "A photo from each camera"),
                 ("devices", "Switch the shop devices on and off"), ("help", "What this bot does")]
 
     def __init__(self):
@@ -227,14 +227,15 @@ class Notifier:
             raise RuntimeError(reply.get("description") or "Telegram refused the request")
         return reply.get("result")
 
-    def send(self, text, photo=False, quiet=False, chat=None, timeout=30):
-        """A message, with a camera photo when asked and available. Returns an error text or ""."""
-        return self._send(text, photo, quiet, chat, timeout)[0]
+    def send(self, text, photo=False, quiet=False, chat=None, timeout=30, cam=None):
+        """A message, with a camera photo when asked and available (from `cam`, by default the camera
+        chosen for photos in Settings). Returns an error text or ""."""
+        return self._send(text, photo, quiet, chat, timeout, cam)[0]
 
-    def _send(self, text, photo=False, quiet=False, chat=None, timeout=30):
+    def _send(self, text, photo=False, quiet=False, chat=None, timeout=30, cam=None):
         """As send(), returning (error text or "", the message's id or None)."""
         chat = chat or SETTINGS["telegram_chat"]
-        jpeg = camera_snapshot() if photo else None
+        jpeg = camera_snapshot(cam) if photo else None
         try:
             if jpeg:
                 sent = self.api("sendPhoto", {"chat_id": chat, "caption": text[:1024], "parse_mode": "HTML",
@@ -477,9 +478,13 @@ class Notifier:
         if cmd == "status":
             self.send(status_text(), photo=True)
         elif cmd == "photo":
-            if app.CAMERA and app.CAMERA.enabled():
-                self.send("\U0001f4f7 %s" % html_escape(SETTINGS["name"]), photo=True)
-            else:
+            # A photo from each camera, one after the other (named when there are several)
+            cams = [c for c in app.CAMERAS if c.enabled()]
+            for cam in cams:
+                self.send("\U0001f4f7 %s%s" % (html_escape(SETTINGS["name"]),
+                                                " · " + html_escape(cam.name) if len(app.CAMERAS) > 1 else ""),
+                          photo=True, cam=cam)
+            if not cams:
                 self.send("There is no camera on this machine.")
         elif cmd == "devices":
             self._send_devices()

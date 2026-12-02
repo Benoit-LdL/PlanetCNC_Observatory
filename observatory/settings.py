@@ -17,8 +17,12 @@ AIR_DEFAULT_PREFIX = "sensor.smart_sen55"   # the air sensors' entity ids start 
 # Which CAM program wrote the G-code, for reading the tool sizes from its comments (see gcode.js).
 TOOL_CAMS = {"fusion": "Fusion 360"}
 
-# camera / files_dir None: what --camera / --files-dir say
-SETTINGS = {"name": DEFAULT_NAME, "camera": None, "camera_view": True, "log_debug": False, "files_dir": None,
+# camera / files_dir None: what --camera / --files-dir say.
+# cameras: [{"name", "device", "size", "fps", "view"}], camera 1 first (None: only "camera" and "camera_view",
+# from before several cameras: camera 1; see camera.py). "camera" and "camera_view" are still written: camera 1's
+# device, and whether any camera is on the dashboard. camera_photos: the camera (1, 2...) for Telegram and timelapse.
+SETTINGS = {"name": DEFAULT_NAME, "camera": None, "camera_view": True, "cameras": None, "camera_photos": 1,
+            "log_debug": False, "files_dir": None,
             "tool_shape": True, "tool_cam": "fusion",
             # Telegram notifications and the job timelapse (see Notifier, Timelapse)
             "telegram_token": "", "telegram_chat": "", "notify_progress": 10, "notify_minutes": 0,

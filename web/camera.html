@@ -7,10 +7,11 @@
 <link rel="icon" type="image/png" sizes="192x192" href="icon-192.png">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
 <title>Camera</title>
-<!-- The machine camera on its own, without the dashboard: /camera.
-     Nothing is loaded from the internet, so it also works on a device without internet access. -->
+<!-- The machine camera on its own, without the dashboard: /camera, /camera?cam=2 for camera 2.
+     With several cameras the top bar has a button for each. Nothing is loaded from the internet, so it
+     also works on a device without internet access. -->
 <style>
-  :root { --text: #eee7d1; --muted: #a39d8a; --ok: #46c46b; --err: #ef4b4b; color-scheme: dark; }
+  :root { --bg: #060b19; --text: #eee7d1; --muted: #a39d8a; --ok: #46c46b; --err: #ef4b4b; color-scheme: dark; }
   * { box-sizing: border-box; }
   html, body { margin: 0; height: 100%; background: #060b19; color: var(--text);
                font: 14px/1.4 "Segoe UI", system-ui, sans-serif; overflow: hidden; }
@@ -33,6 +34,15 @@
   body[data-state="live"] #dot { background: var(--ok); }
   body[data-state="nosignal"] #dot { background: var(--err); }
   #hint { color: var(--muted); }
+  /* One button per camera when there are several */
+  #pick { display: inline-flex; border: 1px solid var(--muted); border-radius: 14px; overflow: hidden;
+          background: rgba(6, 11, 25, .6); }
+  #pick[hidden] { display: none; }
+  #pick button { height: 26px; max-width: 10em; padding: 0 12px; border: 0; background: transparent; color: var(--text);
+                 font: inherit; cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #pick button + button { border-left: 1px solid var(--muted); }
+  #pick button.on { background: var(--text); color: var(--bg); }
+  @media (max-width: 520px) { #pick:not([hidden]) ~ #hint { display: none; } }
   /* Frames reaching this browser each second: always shown, so a frozen picture is spotted */
   #fps { position: absolute; right: 12px; bottom: 12px; padding: 2px 6px; border-radius: 6px; pointer-events: none;
          background: rgba(6, 11, 25, .6); font: 12px/16px ui-monospace, monospace; }
@@ -47,6 +57,7 @@
   <span id="fps" title="Camera frames reaching this browser each second" hidden></span>
   <div id="bar">
     <span><i id="dot"></i><span id="name">Camera</span></span>
+    <span id="pick" role="group" aria-label="Which camera" hidden></span>
     <span id="hint">Double-click for full screen</span>
     <a href="/" title="Open the dashboard">Dashboard</a>
   </div>
@@ -62,6 +73,8 @@ import { viewerQuery } from './nav.js';
   let retry = null;
   let stream = null;   // stops the stream that is playing
   let enabled = true;  // the server has a camera (known after the first status poll)
+  let camN = +new URLSearchParams(location.search).get('cam') || 1;   // which camera: 1, 2...
+  let pickKey = '';    // the cameras the buttons were made for
 
   // ---- the stream (the server's ffmpeg only runs while a stream is open, so it is
   //      closed when the tab is hidden, like the dashboard does)
@@ -81,7 +94,7 @@ import { viewerQuery } from './nav.js';
     opened = Date.now();
     cam.hidden = false;
     fpsEl.hidden = true;
-    stream = playMjpeg(cam, '/api/camera.mjpg?t=' + opened, { onFps: showFps, onFail: failed });
+    stream = playMjpeg(cam, `/api/camera.mjpg?cam=${camN}&t=${opened}`, { onFps: showFps, onFail: failed });
   }
   function stop() {
     clearTimeout(retry);
@@ -116,13 +129,19 @@ import { viewerQuery } from './nav.js';
   async function poll() {
     try {
       const s = await (await fetch('/api/state?' + viewerQuery('camera'), { cache: 'no-store' })).json();
-      const name = s.machine_name || 'Camera';
+      // Every camera (state.cameras), or camera 1 alone from an older server
+      const list = Array.isArray(s.cameras) ? s.cameras
+        : [{ n: 1, name: 'Camera', on: !!s.camera, live: !!s.camera?.live }];
+      const now = list.find((c) => c.n === camN);
+      const name = (s.machine_name || 'Camera') + (list.length > 1 && now ? ' · ' + now.name : '');
       document.title = name + ' – camera';
       $('name').textContent = name;
-      enabled = !!s.camera;
+      showPick(list);
+      enabled = !!now?.on;
       sync();
-      if (!enabled) setState('nosignal', 'No camera on this machine');
-      else if (s.camera.live) setState('live');
+      if (!now) setState('nosignal', list.length ? `No camera ${camN}: choose one above` : 'No camera on this machine');
+      else if (!enabled) setState('nosignal', now.problem || 'No camera on this machine');
+      else if (now.live) setState('live');
       else if (Date.now() - opened > 4000) setState('nosignal', 'No camera signal');
       else setState('connecting', 'Connecting…');
     } catch {
@@ -130,6 +149,36 @@ import { viewerQuery } from './nav.js';
     }
     setTimeout(poll, document.visibilityState === 'visible' ? 2000 : 10000);
   }
+
+  // ---- the camera buttons (two or more cameras): switching keeps the page, its address says which
+  function showPick(list) {
+    const key = list.map((c) => c.n + ':' + c.name).join('|');
+    if (key !== pickKey) {
+      pickKey = key;
+      $('pick').replaceChildren(...(list.length > 1 ? list : []).map((c) => {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.dataset.cam = c.n;
+        b.textContent = c.name;
+        b.title = 'Show ' + c.name;
+        return b;
+      }));
+      $('pick').hidden = list.length < 2;
+    }
+    for (const b of $('pick').children) b.classList.toggle('on', +b.dataset.cam === camN);
+  }
+  $('pick').addEventListener('click', (e) => {
+    const b = e.target.closest('button[data-cam]');
+    if (!b || +b.dataset.cam === camN) return;
+    camN = +b.dataset.cam;
+    history.replaceState(null, '', location.pathname + '?cam=' + camN);
+    for (const x of $('pick').children) x.classList.toggle('on', +x.dataset.cam === camN);
+    stop();
+    setState('connecting', 'Connecting…');
+    enabled = true;
+    sync();
+  });
+  $('pick').addEventListener('dblclick', (e) => e.stopPropagation());   // quick switching isn't full screen
 
   // ---- fullscreen on a double-click (or double-tap), and a bar that hides itself
   $('view').addEventListener('dblclick', () => {
