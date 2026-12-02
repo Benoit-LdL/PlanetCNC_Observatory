@@ -12,6 +12,8 @@ What it does:
 - Live position, feed, spindle, tool, job progress and time left.
 - 3D view of the machine travel, toolpath, real tool shape and the tool's trace.
 - G-code with the current line, a console of events, and a file manager for a folder on the Pi.
+- G-code details in the file manager: a thumbnail of the toolpath, size, tools, dimensions, depth,
+  an estimated time, and whether it fits the machine's travel.
 - Live USB camera, also as its own page and as MJPEG/JPEG URLs.
 - Telegram bot: job messages with photos, a timelapse per job, `/status`, `/photo`, `/devices`.
 - Home Assistant: machine and Pi sensors over MQTT, SEN55 air quality and shop switches over the REST API.

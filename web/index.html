@@ -182,6 +182,17 @@
   </footer>
 </dialog>
 
+<!-- Files tab: a program's details (app.js fills it from /api/gcode/meta) -->
+<dialog class="m3-dlg gdet-dlg" id="gdetDlg" aria-labelledby="gdetTitle">
+  <header class="dlg-head">
+    <span class="dlg-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M9 13h6M9 17h4"/></svg></span>
+    <h2 id="gdetTitle"></h2>
+    <button type="button" class="icon-btn dlg-x" aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
+  </header>
+  <div class="gdet-body" id="gdetBody"></div>
+  <div class="m3-dlg-foot gdet-foot" id="gdetFoot"></div>
+</dialog>
+
 <script type="module" src="app.js"></script>
 </body>
 </html>

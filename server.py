@@ -23,6 +23,8 @@ This file only starts the server: main() reads the options and creates the parts
     mqtt.py        Home Assistant over MQTT
     tuning.py      the feeds log of the Feeds & steps window
     surfacing.py   what the Surfacing page keeps: presets, bits, defaults, last program
+    routes.py      what the features below add to the server: API paths, state fields, state hooks
+    gcode_meta.py  G-code files' size, tools, extents and thumbnail, for the Files tab
     demo.py        the simulated machine of --demo and dev mode
     util.py        small shared helpers
 
@@ -49,7 +51,7 @@ import subprocess
 import sys
 import threading
 
-from observatory import app, system
+from observatory import app, gcode_meta, system
 from observatory.air import AirQuality
 from observatory.app import APP_DIR, CONFIG, DATA_DIR, DEV_MODE
 from observatory.bridge import Hub, watch_bridge
@@ -166,6 +168,8 @@ def main():
     app.HA = HomeAssistant(args.port)
     app.AIR = AirQuality()
     app.SHOP = ShopDevices()
+    # Features that add their own API paths and state fields (observatory/routes.py)
+    gcode_meta.setup()
 
     if args.demo:
         if not app.SYSTEM:

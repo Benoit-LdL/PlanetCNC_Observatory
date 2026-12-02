@@ -1415,3 +1415,63 @@ table.mt.narrow .acts { width: auto; }   /* a 1% cell would stretch the table to
 @media (max-width: 380px) {
   .estop-btn .estop-label { letter-spacing: 0; }
 }
+
+/* ======== Files tab: G-code details and thumbnails (app.js) ======== */
+/* A program's row: its thumbnail, the name and the actions, and a line of facts under both (click: the details) */
+.frow.gfile, .frow.gfile[draggable="true"] { display: grid; grid-template-columns: 40px minmax(0, 1fr) auto; column-gap: 10px;
+                                             padding: 4px 4px 4px 6px; cursor: pointer; }
+.frow.gfile .gthumb { grid-row: 1 / 3; }
+.frow.gfile .fname { grid-column: 2; align-self: end; }
+.frow.gfile .facts { grid-column: 3; grid-row: 1; }
+.frow.gfile .gline { grid-column: 2 / 4; grid-row: 2; margin-top: -6px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+                     color: var(--md-on-surface-variant); font-size: 12px; line-height: 16px; }
+.gthumb { flex: none; display: grid; place-items: center; width: 40px; height: 40px; border-radius: 8px; overflow: hidden;
+          background: var(--md-surface-container-lowest); box-shadow: inset 0 0 0 1px var(--md-outline-variant); }
+.gthumb img { width: 100%; height: 100%; padding: 3px; box-sizing: border-box; object-fit: contain; }
+/* Being read on the server: a slow shimmer */
+.gthumb.pending { background: linear-gradient(90deg, var(--md-surface-container-lowest), var(--md-surface-container-highest),
+                  var(--md-surface-container-lowest)) 0 0 / 200% 100%; animation: gthumb-wait 1.6s linear infinite; }
+@keyframes gthumb-wait { to { background-position: -200% 0; } }
+.gthumb.none::before { content: ""; width: 14px; height: 2px; border-radius: 1px; background: var(--md-outline); }
+@media (prefers-reduced-motion: reduce) { .gthumb.pending { animation: none; } }
+/* On a phone the preview and Feeds & steps stay in the details: the name keeps its room */
+@media (max-width: 480px) { .frow.gfile .ficon:is([data-preview], [data-tune]) { display: none; } }
+
+/* The details dialog */
+.gdet-dlg { width: min(720px, calc(100vw - 32px)); max-height: min(860px, calc(100dvh - 32px)); }
+.gdet-body { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 12px;
+             padding: 16px 24px 0; font-size: 14px; scrollbar-width: thin; }
+.gdet-top { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px; align-items: start; }
+.gdet-pic { display: flex; flex-direction: column; gap: 6px; }
+.gdet-pic img, .gdet-nopic { width: 100%; aspect-ratio: 4 / 3; padding: 8px; box-sizing: border-box; object-fit: contain; border-radius: 12px;
+                             background: var(--md-surface-container-lowest); box-shadow: inset 0 0 0 1px var(--md-outline-variant); }
+.gdet-nopic { display: grid; place-items: center; color: var(--md-on-surface-variant); }
+.gdet-legend { display: flex; align-items: center; gap: 8px; color: var(--md-on-surface-variant); font: 11px var(--mono); }
+.gdet-legend i { flex: 1; height: 6px; border-radius: 3px; }
+.gdet-facts .kv { padding: 6px 0; }
+.gdet-fit { display: flex; flex-direction: column; gap: 2px; padding: 10px 14px; border-radius: 12px;
+            background: var(--md-surface-container-highest); }
+.gdet-fit b { font-weight: 500; }
+.gdet-fit span { color: var(--md-on-surface-variant); font-size: 12px; }
+.gdet-fit.ok { background: var(--md-success-container); color: var(--md-on-success-container); }
+.gdet-fit.bad { background: var(--md-error-container); color: var(--md-on-error-container); }
+.gdet-fit:is(.ok, .bad) span { color: inherit; opacity: .8; }
+.gdet-body h3 { margin: 6px 0 -4px; color: var(--md-primary); font-size: 14px; font-weight: 500; }
+.gdet-body h3 small { color: var(--md-on-surface-variant); font-weight: 400; }
+.gdet-table { width: 100%; }
+.gdet-table :is(th, td) { white-space: normal; }
+.gdet-table tbody th { min-width: 0; }
+.gdet-ops { margin: 0; padding-left: 22px; columns: 2; column-gap: 24px; }
+.gdet-comments summary { color: var(--md-on-surface-variant); cursor: pointer; }
+.gdet-comments pre { margin: 6px 0 0; color: var(--md-on-surface-variant); font: 12px/16px var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
+.gdet-note, .gdet-wait { margin: 0; color: var(--md-on-surface-variant); font-size: 12px; }
+.gdet-wait { font-size: 14px; }
+.gdet-note.warn { color: var(--md-warning); }
+.gdet-foot { flex-wrap: wrap; }
+@media (max-width: 600px) {
+  .gdet-top { grid-template-columns: minmax(0, 1fr); }
+  .gdet-body { padding: 12px 16px 0; }
+  .gdet-ops { columns: 1; }
+  .gdet-foot { padding-left: 16px; padding-right: 16px; }
+}
+/* ======== end Files details ======== */

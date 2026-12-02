@@ -19,7 +19,7 @@ import zipfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, quote, urlparse
 
-from observatory import app, demo
+from observatory import app, demo, routes
 from observatory.app import APP_DIR, CONFIG, DEV_MODE, WEB_DIR
 from observatory.bridge import (BRIDGE_SPEC, ESTOP_PROTOCOL, OPEN_PROTOCOL, TNG_READ_FUNCS, TNG_READ_PREFIXES,
                                 derive_state)
@@ -183,11 +183,17 @@ class Handler(BaseHTTPRequestHandler):
             self._logs_tail()
         elif path == "/api/logs/download":
             self._logs_download()
+        elif path in routes.GET:   # what the features add (observatory/routes.py)
+            routes.GET[path](self)
         else:
             self._static(path)
 
     def do_POST(self):
         path = urlparse(self.path).path
+        if path in routes.POST:   # what the features add (observatory/routes.py)
+            if self._require_writer():
+                routes.POST[path](self)
+            return
         if path in ("/api/update/check", "/api/update/apply", "/api/update/rollback"):
             self._update({"check": "check", "apply": "update", "rollback": "rollback"}[path.rsplit("/", 1)[1]])
             return

@@ -267,3 +267,6 @@ CAD/
 
 # Dev mode's own settings, logs, files and timelapses (dev/run.py), never the real ones
 dev/data/
+
+# G-code details and thumbnails of the Files folder, made again when a file changes (observatory/gcode_meta.py)
+gcode_cache/
