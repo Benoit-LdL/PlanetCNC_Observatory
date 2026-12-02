@@ -228,7 +228,7 @@
       airBtn.className = 'air-btn';
       airBtn.setAttribute('aria-expanded', 'false');
       airBtn.innerHTML = AIR_ICON;
-      bar.insertBefore(airBtn, bar.querySelector('.status-stack'));
+      bar.insertBefore(airBtn, bar.querySelector('.viewers') || bar.querySelector('.status'));
       airPanel = document.createElement('div');
       airPanel.className = 'air-panel';
       airPanel.hidden = true;
@@ -300,13 +300,13 @@
     shopBar.className = 'shop-bar';
     shopBar.setAttribute('role', 'group');
     shopBar.setAttribute('aria-label', 'Shop devices');
-    bar.insertBefore(shopBar, bar.querySelector('.topbar-gap') || bar.querySelector('.status-stack'));
+    bar.insertBefore(shopBar, bar.querySelector('.topbar-gap') || bar.querySelector('.viewers') || bar.querySelector('.status'));
     shopBtn = document.createElement('button');
     shopBtn.type = 'button';
     shopBtn.className = 'shop-btn';
     shopBtn.setAttribute('aria-expanded', 'false');
     shopBtn.innerHTML = shopIcon('plug');
-    bar.insertBefore(shopBtn, bar.querySelector('.air-btn') || bar.querySelector('.status-stack'));
+    bar.insertBefore(shopBtn, bar.querySelector('.air-btn') || bar.querySelector('.viewers') || bar.querySelector('.status'));
     shopPanel = document.createElement('div');
     shopPanel.className = 'shop-panel';
     shopPanel.hidden = true;
@@ -652,8 +652,8 @@
     });
   }
 
-  // ---- Viewers: under the status, how many browsers have the app open (observatory/viewers.py); a click
-  // lists them. The pages' HTML only has the status: the stack around both is made here, before the page shows.
+  // ---- Viewers: left of the status, how many browsers have the app open (observatory/viewers.py); a click
+  // lists them. The pages' HTML only has the status: the button is added here, before the page shows.
   var PEOPLE_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0"/>'
     + '<path d="M15.5 4.7a3.5 3.5 0 0 1 0 6.6M18 14.2a6.5 6.5 0 0 1 3.5 5.8"/></svg>';
   var VIEW_PAGES = { dashboard: 'Dashboard', surfacing: 'Surfacing', materials: 'Stock & Bit', settings: 'Settings',
@@ -661,17 +661,13 @@
   var viewBtn = null, viewPanel = null, viewLast = null;
   var statusEl = document.getElementById('status');
   if (statusEl && statusEl.parentNode.classList.contains('topbar')) {
-    var stack = document.createElement('div');
-    stack.className = 'status-stack';
-    statusEl.parentNode.insertBefore(stack, statusEl);
-    stack.appendChild(statusEl);
     viewBtn = document.createElement('button');
     viewBtn.type = 'button';
     viewBtn.className = 'viewers';
     viewBtn.hidden = true;
     viewBtn.setAttribute('aria-expanded', 'false');
     viewBtn.innerHTML = PEOPLE_ICON + '<span></span>';
-    stack.appendChild(viewBtn);
+    statusEl.parentNode.insertBefore(viewBtn, statusEl);
     viewPanel = document.createElement('div');
     viewPanel.className = 'shop-panel viewers-panel';
     viewPanel.hidden = true;

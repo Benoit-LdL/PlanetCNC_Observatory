@@ -171,7 +171,7 @@ export function navOnState(s) {
   }
   if (s && 'system' in s) renderPi(piHealth(s.system));
   if (s && 'air' in s) renderAir(airHealth(s.air));
-  if (s?.viewers) {   // under the status in the top bar (topbar-boot.js)
+  if (s?.viewers) {   // left of the status in the top bar (topbar-boot.js)
     const viewers = { list: s.viewers, now: s.server_time };
     window.showViewers?.(viewers);
     saveTopbar({ viewers });

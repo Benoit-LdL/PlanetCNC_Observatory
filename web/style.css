@@ -206,15 +206,12 @@ code { font-family: var(--mono); }
 .status[data-state="offline"] { background: transparent; box-shadow: inset 0 0 0 1px var(--md-outline-variant); color: var(--md-on-surface-variant); }
 @keyframes blink { 50% { opacity: .3; } }
 /* The status with, under it, how many browsers have the app open (topbar-boot.js) */
-.status-stack { display: flex; flex-direction: column; align-items: stretch; gap: 3px; flex: none; }
-.status-stack .status { height: 24px; padding: 0 10px 0 8px; gap: 6px; font-size: 13px; border-radius: 6px; }
-.status-stack .status::before { width: 8px; height: 8px; }
-.viewers { display: inline-flex; align-items: center; justify-content: center; gap: 5px; height: 20px; padding: 0 8px;
-           border: 0; border-radius: 6px; background: none; color: var(--md-on-surface-variant); cursor: pointer;
-           font: inherit; font-size: 12px; font-weight: 500; }
+.viewers { display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 32px; padding: 0 10px;
+           flex: none; border: 0; border-radius: 8px; background: none; color: var(--md-on-surface-variant); cursor: pointer;
+           font: inherit; font-size: 14px; font-weight: 500; }
 .viewers:hover, .viewers[aria-expanded="true"] { background: var(--md-surface-container-highest); color: var(--md-on-surface); }
 .viewers[hidden] { display: none; }
-.viewers svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.viewers svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 .viewers-panel { width: 300px; }
 .viewer-row { display: flex; flex-direction: column; gap: 2px; padding: 8px; border-radius: 10px; }
 .viewer-row b { font-weight: 500; }
@@ -1363,9 +1360,8 @@ table.mt.narrow .acts { width: auto; }   /* a 1% cell would stretch the table to
   .brand-text b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .topbar .status { height: 28px; padding: 0 8px; gap: 6px; font-size: 12px; }
   .topbar .status::before { width: 8px; height: 8px; }
-  .topbar .status-stack { gap: 2px; }
-  .topbar .status-stack .status { height: 22px; padding: 0 8px 0 6px; font-size: 12px; }
-  .viewers { height: 18px; font-size: 11px; }
+  .viewers { height: 28px; padding: 0 6px; gap: 4px; font-size: 12px; }
+  .viewers svg { width: 16px; height: 16px; }
   .estop-btn { height: 44px; padding: 0 14px 0 10px; font-size: 14px; gap: 8px; border-radius: 14px; }
   .estop-btn svg { width: 20px; height: 20px; }
   .shell { display: block; }

@@ -19,7 +19,7 @@ What it does:
 - Surfacing: generate, simulate and load a program to flatten rough stock.
 - System page: one-click app updates with rollback, OS package upgrades, reboot.
 - Software E-stop.
-- Viewer count under the status, with the list of browsers on the System page.
+- Viewer count next to the status, with the list of browsers on the System page.
 
 Deliberately left out:
 
