@@ -50,7 +50,7 @@ def first_settings(ha_port, tg_port):
                          {"entity": "light.shop_ceiling", "name": "Shop ceiling", "icon": "light"},
                          {"entity": "switch.compressor", "name": "Compressor", "icon": "plug"}],
         "telegram_token": "123456:dev-fake-telegram-bot", "telegram_chat": str(CHAT_ID),
-        "timelapse_interval": 5,
+        "timelapse_interval": 2,
     }
 
 SAMPLE = """(A sample program in dev/data/files: a square pocket, 2 passes)

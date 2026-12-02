@@ -80,7 +80,7 @@ it while dev mode runs on it: stop that one first (Ctrl+C in its window).
 
 The first start writes the dev settings: the machine named "Dev machine",
 Home Assistant and Telegram pointed at the fakes, four shop devices, a
-timelapse photo every 5 s. What you then change in Settings is kept until
+timelapse photo every 2 s. What you then change in Settings is kept until
 `--reset`.
 
 ## How it works

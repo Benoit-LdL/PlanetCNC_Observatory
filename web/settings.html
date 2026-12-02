@@ -159,6 +159,8 @@
           <div class="set-row">
             <label for="tlInterval">Photo</label>
             <select id="tlInterval">
+              <option value="1">Every second</option>
+              <option value="2">Every 2 s</option>
               <option value="5">Every 5 s</option>
               <option value="10">Every 10 s</option>
               <option value="20">Every 20 s</option>
@@ -167,8 +169,9 @@
             </select>
           </div>
           <p class="set-help" data-help-for="tlOn">The camera keeps running during the job. At the end the photos become
-            a short video (about 20 s), sent with the "Job finished" message. Long jobs take photos less often as they
-            go. Only made when the bot and the chat are set up.</p>
+            a short video (about 20 s), sent with the "Job finished" message. Each photo is taken when the tool is
+            lifted above the work if it can be, and the video blends neighbouring photos so the moving tool fades.
+            Long jobs take photos less often as they go. Only made when the bot and the chat are set up.</p>
         </div>
       </section>
     </div>

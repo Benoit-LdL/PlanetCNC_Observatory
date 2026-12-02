@@ -24,7 +24,7 @@ SETTINGS = {"name": DEFAULT_NAME, "camera": None, "camera_view": True, "log_debu
             "telegram_token": "", "telegram_chat": "", "notify_progress": 10, "notify_minutes": 0,
             "notify_photos": True, "notify_replace": True,
             "notify_events": {},   # per message kind: {"send": bool, "silent": bool}, where it differs from NOTIFY_EVENTS
-            "timelapse": True, "timelapse_interval": 10,
+            "timelapse": True, "timelapse_interval": 2,
             # Home Assistant over MQTT (see HomeAssistant); mqtt_base "" = planetcnc_observatory/<host name>
             "mqtt_enabled": False, "mqtt_host": "", "mqtt_port": 1883, "mqtt_user": "", "mqtt_password": "",
             "mqtt_prefix": "homeassistant", "mqtt_base": "", "mqtt_machine_every": 5, "mqtt_system_every": 30,
@@ -32,7 +32,7 @@ SETTINGS = {"name": DEFAULT_NAME, "camera": None, "camera_view": True, "log_debu
             "ha_url": "", "ha_token": "", "air_prefix": AIR_DEFAULT_PREFIX, "shop_devices": []}
 NOTIFY_PROGRESS_STEPS = (0, 5, 10, 20, 25, 50)
 NOTIFY_MINUTES = (0, 5, 10, 15, 30, 60)   # progress message at least this often (0 = only by percentage)
-TIMELAPSE_INTERVALS = (5, 10, 20, 30, 60)
+TIMELAPSE_INTERVALS = (1, 2, 5, 10, 20, 30, 60)
 SETTINGS_LOCK = threading.Lock()
 # The Telegram messages, in the order Settings shows them: (kind, label, silent by default).
 # All are sent by default. A silent message arrives without sound or vibration.

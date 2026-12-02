@@ -198,6 +198,14 @@ and/or time, replacing the previous one), pause, resume, E-stop, end, TNG lost,
 Pi warnings, air quality high, Pi start/update/shutdown. A timelapse (~20 s
 MP4) comes with the end message; the last 20 are kept in `timelapses/`.
 
+Timelapse photos are due every 2 s by default (1 s to 1 min, under **Settings →
+Telegram → Timelapse**). A due photo waits for the tool to be lifted above the
+work (Z at the program's retract height, the lowest Z of its sideways G0
+rapids), or is taken anyway after one more interval. Programs without G0
+rapids or with G91 moves get photos on time only. The video averages each
+photo with its neighbours, so the moving tool fades and the cut stays sharp.
+Long jobs drop every other photo at 600, so disk use stays bounded.
+
 The bot can't control the machine. `/devices` can switch the shop devices.
 The Pi only makes outgoing connections; no port forwarding needed.
 

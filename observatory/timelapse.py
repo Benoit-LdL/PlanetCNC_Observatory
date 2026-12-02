@@ -1,5 +1,9 @@
 """The job timelapse: camera pictures taken during a job, made into a short video when it ends (sent
-on Telegram, and kept in the data folder's timelapses/)."""
+on Telegram, and kept in the data folder's timelapses/).
+
+A CNC can't park its tool for each picture as a 3D printer does, so each picture is taken, when it
+can be, while the tool is lifted above the work (Z at the program's retract height), and the video
+blends neighbouring pictures so the moving tool fades and the part being cut stays sharp."""
 
 import math
 import os
@@ -21,6 +25,51 @@ TIMELAPSE_KEEP = 20             # finished timelapses kept on the Pi
 TIMELAPSE_MAX_FRAMES = 300      # frames kept per job: more are thinned out while recording
 TIMELAPSE_SECONDS = 20          # aimed length of the finished video
 TIMELAPSE_WIDTH = 960
+TOOL_UP_SETTLE = 0.3            # the tool must have been lifted this long (s), so the camera's picture shows it
+TOOL_UP_POLL = 0.1
+# Averages each picture with its neighbours (ffmpeg >= 4.2): the moving tool becomes a faint blur
+TIMELAPSE_BLEND = "tmix=frames=3:weights='1 2 1',"
+
+_COMMENT = re.compile(r"\(.*?\)|;.*")
+_WORD = re.compile(r"([A-Z])\s*([-+]?(?:\d+\.?\d*|\.\d+))")
+
+
+def retract_height(text):
+    """The lowest Z at which the program makes sideways rapid (G0) moves: its retract height. A program
+    never rapids sideways through the work, so at or above it the tool is clear of the part.
+    None when it can't tell: no such rapids (a post that writes them as G1), or incremental moves (G91)."""
+    motion, z, low, incremental = None, None, None, False
+    for raw in text.splitlines():
+        words = _WORD.findall(_COMMENT.sub(" ", raw.upper()))
+        if not words:
+            continue
+        gs = [float(v) for k, v in words if k == "G"]
+        if any(g in (28, 30, 53) for g in gs):   # machine coordinates: Z in work coordinates unknown after
+            z = None                             # (Fusion starts with G28 G91 Z0, then G90)
+            continue
+        if 91 in gs:
+            incremental = True
+        if 90 in gs:
+            incremental = False
+        if incremental and any(k in "XYZ" for k, _ in words):
+            return None
+        for g in gs:
+            if g in (0, 1, 2, 3):
+                motion = int(g)
+            elif g == 80:
+                motion = None
+            elif 73 <= g <= 89:
+                motion = "cycle"                 # a drilling cycle
+        moves = any(k in "XYZ" for k, _ in words)
+        if motion == "cycle" and moves:
+            z = None                             # where a drilling cycle leaves Z depends on G98/G99
+            continue
+        new_z = next((float(v) for k, v in words if k == "Z"), z)
+        if motion == 0 and any(k in "XY" for k, _ in words) and z is not None and new_z is not None:
+            lowest = min(z, new_z)
+            low = lowest if low is None else min(low, lowest)
+        z = new_z
+    return low
 
 
 class Timelapse:
@@ -54,19 +103,55 @@ class Timelapse:
                 log_notify.error("timelapse: cannot create %s: %s", folder, e)
                 return
             self.rec = {"dir": folder, "file": job_file, "started": time.time(), "stop": threading.Event(),
-                        "frames": [], "interval": float(SETTINGS["timelapse_interval"])}
+                        "frames": [], "interval": float(SETTINGS["timelapse_interval"]), "lifted": 0,
+                        "clear_z": None}
             rec = self.rec
         rec["thread"] = threading.Thread(target=self._record, args=(rec,), name="timelapse", daemon=True)
         rec["thread"].start()
         log_notify.info("timelapse started: a photo every %d s", rec["interval"])
 
+    def _tool_up(self, rec):
+        with app.HUB.cond:
+            work = app.HUB.state.get("work") or []
+        return len(work) > 2 and work[2] >= rec["clear_z"] - 0.05
+
+    def _wait_tool_up(self, rec, deadline):
+        """Wait (until deadline at most) for the tool to be lifted clear of the work. True if the job ended."""
+        up_since = None
+        while True:
+            now = time.time()
+            if self._tool_up(rec):
+                up_since = up_since or now
+                if now - up_since >= TOOL_UP_SETTLE:
+                    rec["lifted"] += 1
+                    return False
+            else:
+                up_since = None
+            if now >= deadline:
+                return False
+            if rec["stop"].wait(TOOL_UP_POLL):
+                return True
+
     def _record(self, rec):
         app.CAMERA.add_client()
         n = 0
         try:
+            with app.HUB.cond:
+                text = app.HUB.program["text"]
+            try:
+                rec["clear_z"] = retract_height(text)
+            except Exception:
+                log_notify.exception("timelapse: reading the program's retract height failed")
+            if rec["clear_z"] is None:
+                log_notify.info("timelapse: no retract height found in the program, photos on time only")
+            else:
+                log_notify.info("timelapse: photos preferably with the tool above Z %.3f", rec["clear_z"])
             next_shot = time.time() + SNAPSHOT_WARMUP
             while True:
                 stopped = rec["stop"].wait(max(0.0, next_shot - time.time()))
+                # A photo is due: take it once the tool is lifted, or after one more interval anyway
+                if not stopped and rec["clear_z"] is not None:
+                    stopped = self._wait_tool_up(rec, next_shot + rec["interval"])
                 with app.CAMERA.cond:
                     jpeg = app.CAMERA.frame if app.CAMERA.live() else None
                 if jpeg:
@@ -90,7 +175,8 @@ class Timelapse:
                     rec["frames"] = rec["frames"][::2]
                     rec["interval"] *= 2
                     log_notify.info("timelapse: long job, now a photo every %d s", rec["interval"])
-                next_shot += rec["interval"]
+                # Not two photos of the same moment when the last one waited for the tool
+                next_shot = max(next_shot + rec["interval"], time.time() + rec["interval"] / 2)
         finally:
             app.CAMERA.remove_client()
 
@@ -122,11 +208,13 @@ class Timelapse:
         nice = ["nice", "-n", "10"] if shutil.which("nice") else []
         source = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-framerate", str(fps),
                   "-i", os.path.join(rec["dir"], "f%06d.jpg")]
+        mp4 = ["-c:v", "libx264", "-pix_fmt", "yuv420p", "-color_range", "tv", "-preset", "veryfast",
+               "-crf", "28", "-movflags", "+faststart", "-an"]
+        scale = "scale='min(%d,iw)':-2:out_range=tv,format=yuv420p" % TIMELAPSE_WIDTH
         attempts = [
             # Standard (limited) range yuv420p: webcams give full-range JPEGs, which phones may not play.
-            (base + ".mp4", ["-vf", "scale='min(%d,iw)':-2:out_range=tv,format=yuv420p" % TIMELAPSE_WIDTH,
-                             "-c:v", "libx264", "-pix_fmt", "yuv420p", "-color_range", "tv", "-preset", "veryfast",
-                             "-crf", "28", "-movflags", "+faststart", "-an"]),
+            (base + ".mp4", ["-vf", TIMELAPSE_BLEND + scale] + mp4),
+            (base + ".mp4", ["-vf", scale] + mp4),       # an ffmpeg too old to blend
             # ffmpeg without H.264: a GIF (bigger, but Telegram shows it the same way)
             (base + ".gif", ["-vf", "scale='min(480,iw)':-2:flags=lanczos,split[a][b];[a]palettegen[p];[b][p]paletteuse"]),
         ]
@@ -139,8 +227,9 @@ class Timelapse:
                 log_notify.error("timelapse: ffmpeg failed: %s", e)
                 return None
             if r.returncode == 0 and os.path.isfile(out):
-                log_notify.info("timelapse: %s (%d photos, %d fps, %.0f KB) made in %.0f s", os.path.basename(out),
-                                len(frames), fps, os.path.getsize(out) / 1024, time.time() - t0)
+                log_notify.info("timelapse: %s (%d photos, %d with the tool lifted, %d fps, %.0f KB) made in %.0f s",
+                                os.path.basename(out), len(frames), rec["lifted"], fps,
+                                os.path.getsize(out) / 1024, time.time() - t0)
                 return out
             log_notify.warning("timelapse: ffmpeg could not make %s: %s", os.path.basename(out),
                                (r.stderr or "").strip().replace("\n", " | ")[-300:])
