@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" type="image/png" sizes="32x32" href="icon-32.png">
+<link rel="icon" type="image/png" sizes="192x192" href="icon-192.png">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<title>History – Observatory</title>
+<script src="theme-boot.js"></script>
+<link rel="stylesheet" href="style.css">
+<!-- The History page: the jobs so far and their statistics (history.js, observatory/history.py). See history-page.js. -->
+</head>
+<body>
+<header class="topbar">
+  <button class="logo-btn" id="themeBtn" type="button"><img class="logo-night" src="logo-moon.png" alt="" width="40" height="40"><img class="logo-day" src="logo-space.png" alt="" width="40" height="40"></button>
+  <a class="brand" href="/" title="Observatory: the dashboard"><span class="brand-text"><b>Observatory</b><span id="machineName">PlanetCNC</span></span></a>
+  <span class="topbar-gap"></span>
+  <div class="status" id="status" data-state="offline">Offline</div>
+  <button class="estop-btn" data-estop disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8.2 2h7.6L22 8.2v7.6L15.8 22H8.2L2 15.8V8.2z"/><path d="M12 7.5v5.5M12 16.5v.01"/></svg><span class="estop-label">E-STOP</span></button>
+</header>
+<div class="shell">
+<nav class="rail" id="pagenav" data-page="history" aria-label="Pages"></nav>
+<script src="topbar-boot.js"></script>
+<main class="page">
+  <div class="hist-page" id="histBody">
+    <!-- Filled by history.js: the totals, the charts (spindle RPM and load, feed), the list of jobs -->
+    <div id="histRoot"></div>
+  </div>
+</main>
+<script type="module" src="history-page.js"></script>
+</div>
+</body>
+</html>

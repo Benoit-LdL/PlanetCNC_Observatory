@@ -22,6 +22,8 @@ What it does:
 - System page: one-click app updates with rollback, OS package upgrades, reboot.
 - Software E-stop.
 - Viewer count next to the status, with the list of browsers on the System page.
+- History page: every job with how it ended, its spindle RPM, spindle load and feed charts, the
+  timelapse and a note; statistics per week and month.
 
 Deliberately left out:
 

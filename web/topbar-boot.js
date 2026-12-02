@@ -15,6 +15,8 @@
     materials: '<g class="a-stock"><path d="M2 12l6-3 6 3-6 3z"/><path d="M2 12v6.5l6 3 6-3V12M8 15v6.5"/></g>'
       + '<g class="a-mill"><rect x="16.5" y="2" width="5" height="6" rx="0.5"/><path d="M17.5 8V20.5H20.5V8"/>'
       + '<path d="M17.5 11.5l3-1.5M17.5 14.5l3-1.5M17.5 17.5l3-1.5"/></g>',
+    // a clock with an arrow going back round it: the jobs so far
+    history: '<path d="M3 12a9 9 0 1 0 2.64-6.36L3 8.3"/><path d="M3 3v5.3h5.3"/><path d="M12 7v5l3.5 2"/>',
     settings: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>',
     // mdiServerOutline (Material Design Icons, Apache 2.0): a filled shape, see .pagelink svg.fill
     system: '<path d="M2 4.6V9.4C2 10.3 2.5 11 3.2 11H20.9C21.5 11 22.1 10.3 22.1 9.4V4.6C22 3.7 21.5 3 20.8 3H3.2C2.5 3 2 3.7 2 4.6M20 9H4V5H20V9M2 14.6V19.4C2 20.3 2.5 21 3.2 21H20.9C21.5 21 22.1 20.3 22.1 19.4V14.6C22.1 13.7 21.6 13 20.9 13H3.2C2.5 13 2 13.7 2 14.6M20 19H4V15H20V19Z"/><path class="a-led" d="M10 8V6H9V8H10ZM5 8H7V6H5V8ZM10 18V16H9V18H10ZM5 18H7V16H5V18Z"/>',
@@ -23,6 +25,7 @@
     ['dashboard', '/', 'Dashboard', 'The machine, live'],
     ['surfacing', '/surfacing', 'Surfacing', 'Make a program that surfaces rough stock flat'],
     ['materials', '/materials', 'Stock &amp; Bit', 'The stocks and surfacing bits used by Surfacing'],
+    ['history', '/history', 'History', 'Jobs, statistics and maintenance'],
     ['settings', '/settings', 'Settings', 'Machine name, camera, Files folder, tool in the 3D view, Telegram and timelapse, MQTT, air quality, logs'],
     ['system', '/system', 'System', 'Versions, updates, the Raspberry Pi'],
   ];
@@ -34,7 +37,7 @@
       return '<a class="pagelink' + (on ? ' active' : '') + '" href="' + p[1] + '" data-nav="' + p[0] + '" title="' + p[3] + '"'
         + (on ? ' aria-current="page"' : '') + '><span class="ind"><svg viewBox="0 0 24 24" aria-hidden="true"'
         + (FILLED[p[0]] ? ' class="fill"' : '') + '>' + ICON[p[0]] + '</svg>'
-        + (p[0] === 'system' ? '<i class="nav-dot" hidden></i>' : '') + '</span><span>' + p[2] + '</span></a>';
+        + (p[0] === 'system' || p[0] === 'history' ? '<i class="nav-dot" hidden></i>' : '') + '</span><span>' + p[2] + '</span></a>';
     }).join('')
       // The air quality (when set up) and the Raspberry Pi's health at the bottom of the menu, on every
       // page (filled by nav.js)
@@ -656,7 +659,7 @@
   // lists them. The pages' HTML only has the status: the button is added here, before the page shows.
   var PEOPLE_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0"/>'
     + '<path d="M15.5 4.7a3.5 3.5 0 0 1 0 6.6M18 14.2a6.5 6.5 0 0 1 3.5 5.8"/></svg>';
-  var VIEW_PAGES = { dashboard: 'Dashboard', surfacing: 'Surfacing', materials: 'Stock & Bit', settings: 'Settings',
+  var VIEW_PAGES = { dashboard: 'Dashboard', surfacing: 'Surfacing', materials: 'Stock & Bit', history: 'History', settings: 'Settings',
                      system: 'System', camera: 'Camera' };
   var viewBtn = null, viewPanel = null, viewLast = null;
   var statusEl = document.getElementById('status');
@@ -723,8 +726,10 @@
   if (name && c.name) { name.textContent = c.name; }
   var st = document.getElementById('status');
   if (st && c.status) { st.setAttribute('data-state', c.status[0]); st.textContent = c.status[1]; }
-  var dot = nav && nav.querySelector('.nav-dot');
+  var dot = nav && nav.querySelector('[data-nav=system] .nav-dot');
   if (dot) dot.hidden = !c.dot;
+  var mdot = nav && nav.querySelector('[data-nav=history] .nav-dot');
+  if (mdot) mdot.hidden = !c.maint;
   if (c.pi) window.piGauges(c.pi);
   if (c.air) window.airGauges(c.air);
   if (c.shop) window.shopDevices(c.shop);

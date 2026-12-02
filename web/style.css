@@ -1416,6 +1416,111 @@ table.mt.narrow .acts { width: auto; }   /* a 1% cell would stretch the table to
   .estop-btn .estop-label { letter-spacing: 0; }
 }
 
+/* ======== History page: jobs and statistics (history.js) ======== */
+.hist-page { display: flex; flex-direction: column; gap: 16px; padding: 16px; max-width: 1200px; margin: 0 auto; width: 100%; }
+#histRoot { display: flex; flex-direction: column; gap: 16px; }
+#histRoot > .card { min-width: 0; overflow: hidden; }
+#histRoot > .card[hidden] { display: none; }
+.hist-h3 { margin: 8px 0 4px; font-size: 14px; line-height: 20px; font-weight: 500; color: var(--md-primary); }
+.hist-empty { margin: 0; padding: 8px 0; font-size: 13px; color: var(--md-on-surface-variant); }
+.hist-empty a { color: var(--md-primary); }
+/* The running job */
+.hist-run { box-shadow: inset 0 0 0 1px var(--md-primary); }
+.hist-run-body { display: flex; flex-direction: column; gap: 8px; align-items: flex-start; padding: 0 20px 16px; }
+.hist-run-name { font-size: 16px; font-weight: 500; overflow-wrap: anywhere; }
+.hist-run-meta { font-size: 13px; color: var(--md-on-surface-variant); }
+#histRunDetail { align-self: stretch; }
+.hist-bar { align-self: stretch; height: 6px; border-radius: 3px; overflow: hidden; background: var(--md-surface-container-highest); }
+.hist-bar span { display: block; height: 100%; border-radius: 3px; background: var(--md-primary); transition: width .4s; }
+/* Totals */
+.hist-tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 8px; padding: 0 16px 8px; }
+.hist-tile { display: flex; flex-direction: column; gap: 2px; padding: 12px 14px; border-radius: 12px; background: var(--md-surface-container); min-width: 0; }
+.hist-tile.wide { grid-column: span 2; }
+.hist-tile > span { font-size: 12px; color: var(--md-on-surface-variant); }
+.hist-tile b { font-size: 24px; line-height: 32px; font-weight: 400; }
+.hist-tile b small, .hist-tile > small { font-size: 12px; color: var(--md-on-surface-variant); }
+.hist-outbar { display: flex; gap: 2px; height: 10px; margin: 8px 0 6px; border-radius: 5px; overflow: hidden; background: var(--md-surface-container-highest); }
+.hist-outleg { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 12px; color: var(--md-on-surface-variant); }
+.hist-outleg i { display: inline-block; width: 10px; height: 10px; margin-right: 5px; border-radius: 2px; vertical-align: -1px; }
+:is(.hist-outbar span, .hist-outleg i)[data-o="finished"] { background: var(--md-success); }
+:is(.hist-outbar span, .hist-outleg i)[data-o="stopped"] { background: var(--md-warning); }
+:is(.hist-outbar span, .hist-outleg i)[data-o="estop"] { background: var(--md-error); }
+:is(.hist-outbar span, .hist-outleg i)[data-o="interrupted"] { background: var(--md-outline); }
+/* Charts (inline SVG): theme colours only, so they follow day and night */
+.hist-chart-head { display: flex; flex-wrap: wrap; gap: 8px; padding: 8px 16px 0; }
+.hist-chart { position: relative; padding: 4px 12px 4px 8px; }
+.card svg.hist-svg { display: block; width: 100%; height: auto; overflow: visible; stroke: none; font: 11px var(--font); }
+.hist-grid { stroke: var(--md-outline-variant); stroke-width: 1; stroke-dasharray: 2 3; }
+.hist-base { stroke: var(--md-outline); stroke-width: 1; }
+.hist-axis { fill: var(--md-on-surface-variant); font-size: 11px; }
+.hist-hit { fill: transparent; cursor: crosshair; }
+.hist-bar-fill { fill: var(--md-primary); }
+.hist-barg.on .hist-bar-fill { fill: var(--md-tertiary); }
+.hist-barg.on .hist-hit { fill: color-mix(in srgb, var(--md-on-surface) 6%, transparent); }
+.hist-tip { position: absolute; top: 0; z-index: 2; width: 180px; display: flex; flex-direction: column; gap: 2px; padding: 6px 10px;
+            border-radius: 8px; background: var(--md-surface-container-highest); color: var(--md-on-surface);
+            box-shadow: 0 2px 8px rgba(0, 0, 0, .25); font-size: 12px; pointer-events: none; }
+.hist-tip[hidden] { display: none; }
+.hist-tip span { color: var(--md-on-surface-variant); }
+.hist-files { padding: 0 20px 16px; }
+.hist-files .kv { padding: 6px 0; font-size: 13px; }
+.hist-files .kv span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.hist-svg.c-primary { --c: var(--md-primary); }
+.hist-svg.c-tertiary { --c: var(--md-tertiary); }
+.hist-svg.c-neutral { --c: var(--md-on-surface-variant); }
+.hist-line { fill: none; stroke: var(--c); stroke-width: 2; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
+.hist-area { fill: var(--c); opacity: .12; }
+.hist-cross { stroke: var(--md-on-surface-variant); stroke-width: 1; }
+.hist-dot { fill: var(--c); stroke: var(--md-surface-container); stroke-width: 2; }
+.hist-charts { display: flex; flex-direction: column; gap: 12px; }
+.hist-series-h { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; font-size: 13px; }
+.hist-series-h b { font-weight: 500; }
+.hist-series-h small { margin-left: auto; color: var(--md-on-surface-variant); }
+.hist-read { font: 12px var(--mono); color: var(--md-on-surface-variant); }
+/* The list of jobs */
+.hist-list { display: flex; flex-direction: column; gap: 4px; padding: 0 8px 8px; }
+.hist-job { border-radius: 12px; background: var(--md-surface-container); }
+.hist-job.open { background: var(--md-surface-container-high); }
+.hist-row { display: grid; grid-template-columns: 64px minmax(0, 1fr) auto auto; align-items: center; gap: 12px; width: 100%;
+            min-height: 56px; padding: 8px 12px; border: 0; border-radius: 12px; background: none; text-align: left; cursor: pointer; }
+.hist-row:hover { background: color-mix(in srgb, var(--md-on-surface) 5%, transparent); }
+.hist-row:focus-visible { outline: 2px solid var(--md-primary); outline-offset: -2px; }
+.hist-when, .hist-what { display: flex; flex-direction: column; min-width: 0; }
+.hist-when b { font-weight: 500; font-size: 13px; }
+.hist-what b { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+:is(.hist-when, .hist-what) small { font-size: 12px; color: var(--md-on-surface-variant); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hist-dur { font: 13px var(--mono); color: var(--md-on-surface-variant); }
+.hist-badge { display: inline-flex; align-items: center; height: 24px; padding: 0 10px; border-radius: 12px; font-size: 12px; font-weight: 500;
+              white-space: nowrap; background: var(--md-surface-container-highest); color: var(--md-on-surface-variant); }
+.hist-badge[data-o="finished"] { background: var(--md-success-container); color: var(--md-on-success-container); }
+.hist-badge[data-o="stopped"] { background: var(--md-warning-container); color: var(--md-on-warning-container); }
+.hist-badge[data-o="estop"] { background: var(--md-error-container); color: var(--md-on-error-container); }
+.hist-detail { display: flex; flex-direction: column; gap: 12px; padding: 4px 16px 16px; }
+.hist-detail[hidden] { display: none; }
+.hist-kvs .kv { padding: 6px 0; font-size: 13px; }
+.hist-tl { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; }
+.hist-tl video { width: 100%; max-width: 640px; border-radius: 8px; background: var(--md-surface-container-lowest); }
+.hist-note textarea { flex: 1; min-height: 64px; padding: 12px 14px; border: 1px solid var(--md-outline); border-radius: 4px;
+                      background: transparent; color: var(--md-on-surface); font-size: 14px; resize: vertical; }
+.hist-note textarea:focus { outline: none; border-color: var(--md-primary); box-shadow: inset 0 0 0 1px var(--md-primary); }
+.hist-note label { background: var(--md-surface-container-high); }
+.hist-acts { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.hist-acts .sep { flex: 1; }
+.hist-more { display: flex; justify-content: center; padding: 0 0 8px; }
+.hist-more:has(> [hidden]) { display: none; }
+/* Spindle load source */
+.hist-load { padding: 4px 20px 20px; max-width: 520px; }
+.hist-load [hidden] { display: none; }
+@media (max-width: 700px) {
+  .hist-page { padding: 0; }
+  .hist-tile.wide { grid-column: 1 / -1; }
+  .hist-row { grid-template-columns: 52px minmax(0, 1fr) auto; gap: 4px 10px; }
+  .hist-row .hist-dur { grid-column: 2; grid-row: 2; }
+  .hist-row .hist-badge { grid-column: 3; grid-row: 1 / span 2; }
+  .hist-detail { padding: 4px 10px 12px; }
+}
+/* ======== end History ======== */
+
 /* ======== Files tab: G-code details and thumbnails (app.js) ======== */
 /* A program's row: its thumbnail, the name and the actions, and a line of facts under both (click: the details) */
 .frow.gfile, .frow.gfile[draggable="true"] { display: grid; grid-template-columns: 40px minmax(0, 1fr) auto; column-gap: 10px;

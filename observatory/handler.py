@@ -1324,6 +1324,8 @@ class Handler(BaseHTTPRequestHandler):
             path = "/materials.html"  # the surfacing page's materials: see, change, add, import, export
         elif path == "/system":
             path = "/system.html"  # versions, updates, reboot / shut down
+        elif path == "/history":
+            path = "/history.html"  # jobs, statistics, maintenance
         elif path == "/settings":
             path = "/settings.html"  # name, camera, Files folder, Telegram, timelapse, logs
         full = os.path.normpath(os.path.join(WEB_DIR, path.lstrip("/")))

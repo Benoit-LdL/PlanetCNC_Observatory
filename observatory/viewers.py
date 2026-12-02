@@ -10,7 +10,7 @@ import time
 from observatory.logs import log_http, short_agent
 
 VIEWER_TTL = 15   # s; the other pages poll every second (every 5 s in a background tab)
-PAGES = {"dashboard", "surfacing", "materials", "settings", "system", "camera"}
+PAGES = {"dashboard", "surfacing", "materials", "history", "settings", "system", "camera"}
 _ID = re.compile(r"^[A-Za-z0-9_-]{8,40}$")
 
 
