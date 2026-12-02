@@ -2,7 +2,7 @@
 
 # PlanetCNC Observatory
 
-A fully vibe-coded web dashboard for a CNC machine running PlanetCNC TNG on a Raspberry Pi.
+A fully <b>vibe-coded</b> web dashboard for a CNC machine running PlanetCNC TNG on a Raspberry Pi.
 Open it from any device on the home network to watch the machine and the job.
 
 ![The dashboard during a job](media/webapp.gif)
