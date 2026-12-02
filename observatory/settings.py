@@ -50,6 +50,7 @@ NOTIFY_EVENTS = (
     ("bridge_lost", "TNG not reachable during a job", False),
     ("pi", "Raspberry Pi warnings (under-voltage, heat)", False),
     ("air", "Air quality high (dust, VOC, NOx)", False),
+    ("disk", "Disk space low on the Pi", False),
     ("maintenance", "Maintenance due", False),
     ("system", "Updates, start-up and shut-down of the Pi", False),
 )

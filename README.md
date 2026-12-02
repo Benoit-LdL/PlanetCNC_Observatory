@@ -26,6 +26,7 @@ What it does:
   timelapse and a note; statistics per week and month.
 - Maintenance reminders on the History page (lubrication, dust collector, spindle, hours per bit),
   also sent to Telegram.
+- A warning when the Pi's disk fills up, in the console and on Telegram.
 
 Deliberately left out:
 

@@ -167,6 +167,8 @@ class Notifier:
         elif kind == "bridge_lost":
             text, photo = "⚠️ <b>TNG not reachable</b> during the job (no update for %d s). Check the machine." % (
                 BRIDGE_TIMEOUT), False
+        elif kind == "disk":
+            text, photo = "\U0001f4be <b>Disk space low</b> on %s: %s" % (html_escape(SETTINGS["name"]), html_escape(d.get("text"))), False
         elif kind == "maintenance":
             text, photo = "\U0001f527 <b>Maintenance due</b> on %s: %s" % (html_escape(SETTINGS["name"]), html_escape(d.get("text"))), False
         elif kind == "pi":

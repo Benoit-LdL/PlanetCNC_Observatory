@@ -22,6 +22,9 @@ THERMAL_ZONE = "/sys/class/thermal/thermal_zone0/temp"
 PROC_NET_ROUTE = "/proc/net/route"
 PROC_NET_WIRELESS = "/proc/net/wireless"
 SYS_NET = "/sys/class/net"
+# Disk warnings (the root file system: logs, timelapses, uploads): low, then full, by share used or GB left
+DISK_LOW, DISK_LOW_GB = 0.90, 2.0
+DISK_FULL, DISK_FULL_GB = 0.95, 0.5
 
 
 class SystemStats:
@@ -57,6 +60,12 @@ class SystemStats:
             log_system.log(logging.WARNING if level else logging.INFO, text)
             if app.NOTIFY and key in ("power", "temp"):
                 app.NOTIFY.event("pi", text=text)
+            # Disk: told when it gets worse (fine -> low -> full), not when space is being freed (full -> low)
+            if key == "disk" and level and not (level == "low" and self._levels.get(key) == "full"):
+                if app.NOTIFY:
+                    app.NOTIFY.event("disk", text=text)
+                if app.HUB:
+                    app.HUB.log("err" if level == "full" else "warn", text)
         self._levels[key] = level
 
     def _warn(self, s):
@@ -77,7 +86,12 @@ class SystemStats:
             self._level("mem", "high" if used >= 0.9 else None, "Pi memory %.0f %% used" % (used * 100))
         if s.get("disk_total"):
             used = s["disk_used"] / s["disk_total"]
-            self._level("disk", "high" if used >= 0.9 else None, "Pi disk %.0f %% full" % (used * 100))
+            free = (s["disk_total"] - s["disk_used"]) / 1024 ** 3
+            level = ("full" if used >= DISK_FULL or free < DISK_FULL_GB else
+                     "low" if used >= DISK_LOW or free < DISK_LOW_GB else None)
+            self._level("disk", level, "Pi disk %.0f %% full, %.1f GB free%s" % (used * 100, free, {
+                "full": " - timelapses and uploads may fail: delete old timelapses or files",
+                "low": " - time to clear out old timelapses or files"}.get(level, "")))
 
     def _cpu_percent(self):
         with open(PROC_STAT) as f:
