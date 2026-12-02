@@ -20,55 +20,55 @@
 /* Night: deep space, a dark navy */
 :root, :root[data-theme="dark"] {
   color-scheme: dark;
-  --md-primary: #4fd8eb; --md-on-primary: #00363d;
+  --md-primary: #4fd8eb; --md-on-primary: #060b19;
   --md-primary-container: #0b4a60; --md-on-primary-container: #b4f1ff;
-  --md-secondary-container: #26375a; --md-on-secondary-container: #d8e3ff;
+  --md-secondary-container: #26375a; --md-on-secondary-container: #eee7d1;
   --md-tertiary: #bac6ea; --md-tertiary-container: #3b4664; --md-on-tertiary-container: #dae2ff;
-  --md-error: #ffb4ab; --md-on-error: #690005; --md-error-container: #93000a; --md-on-error-container: #ffdad6;
+  --md-error: #ffb4ab; --md-on-error: #060b19; --md-error-container: #93000a; --md-on-error-container: #ffdad6;
   /* Contrast pushed above Material's defaults: brighter text, cards and lines that stand out */
   --md-surface: #060b19;
   --chrome: #0b1426; --chrome-line: #18223a;   /* top bar and page menu: a shade apart from the page */
   --md-surface-container-lowest: #03060f; --md-surface-container-low: #101a30; --md-surface-container: #16223b;
   --md-surface-container-high: #1e2b47; --md-surface-container-highest: #293754;
-  --md-on-surface: #eef2fb; --md-on-surface-variant: #c4cce0;
+  --md-on-surface: #eee7d1; --md-on-surface-variant: #c6bfa8;   /* moonlight text (the day background) */
   --md-outline: #8c97b3; --md-outline-variant: #364262;
   --md-success: #7ddc8e; --md-success-container: #0b4d2a; --md-on-success-container: #9df5a8;
   --md-warning: #f6be48; --md-warning-container: #5b4300; --md-on-warning-container: #ffdf9e;
   --gauge-track: #293754;   /* the ring behind a gauge's value (air, Pi): clearly apart from the menu */
   --md-scrim: rgba(0, 2, 10, .65);
-  --estop: #d32f2f; --on-estop: #ffffff;
-  --sky-opacity: .045; --sky-filter: none;
+  --estop: #d32f2f; --on-estop: #eee7d1;
+  --sky-opacity: .07;
   /* 3D views (viewer.js, surfacing.js read these) */
-  --view-bg: #040815; --view-grid: #1c2846; --view-travel: #43547a; --view-job: #33426a;
+  --view-bg: #060b19; --view-grid: #1c2846; --view-travel: #43547a; --view-job: #33426a;
   --path-top: #b5f0ff; --path-deep: #3a6cf0; --rapid: #c0606f; --trace: #f5e663;
   /* G-code colours */
-  --tk-g: #8fd18f; --tk-m: #e58fe5; --tk-xyz: #eef2fb; --tk-f: #f2b33d; --tk-s: #ef7f7f; --tk-t: #f5e663;
+  --tk-g: #8fd18f; --tk-m: #e58fe5; --tk-xyz: #eee7d1; --tk-f: #f2b33d; --tk-s: #ef7f7f; --tk-t: #f5e663;
   --tk-n: #6b7896; --tk-c: #7fa77f;
 }
 /* Day: moonlight, a warm white-yellow */
 :root[data-theme="light"] {
   color-scheme: light;
-  --md-primary: #006874; --md-on-primary: #ffffff;
+  --md-primary: #006874; --md-on-primary: #eee7d1;
   --md-primary-container: #a6eef6; --md-on-primary-container: #001f24;
-  --md-secondary-container: #eadfb8; --md-on-secondary-container: #221b05;
+  --md-secondary-container: #eadfb8; --md-on-secondary-container: #060b19;
   --md-tertiary: #5b3cc4; --md-tertiary-container: #dae2ff; --md-on-tertiary-container: #0e1b37;
-  --md-error: #c41c1c; --md-on-error: #ffffff; --md-error-container: #ffdad6; --md-on-error-container: #410002;
+  --md-error: #c41c1c; --md-on-error: #eee7d1; --md-error-container: #ffdad6; --md-on-error-container: #410002;
   --md-surface: #eee7d1;
   --chrome: #e4dbc0; --chrome-line: #d6cbab;
   --md-surface-container-lowest: #fffdf6; --md-surface-container-low: #fffcf1; --md-surface-container: #f7f0dc;
   --md-surface-container-high: #efe7cf; --md-surface-container-highest: #e5dcc1;
-  --md-on-surface: #15130c; --md-on-surface-variant: #3a3628;
+  --md-on-surface: #060b19; --md-on-surface-variant: #34405c;   /* deep-space text (the night background) */
   --md-outline: #736d5a; --md-outline-variant: #d0c7ab;
   --md-success: #0a7d2c; --md-success-container: #b4efb8; --md-on-success-container: #00210a;
   --md-warning: #b35900; --md-warning-container: #ffdf9e; --md-on-warning-container: #261a00;
   --gauge-track: #c4b68f;   /* on the beige menu the surface colour vanished: as far apart as at night */
   --gauge-warn: #f08c00; --gauge-err: #e53935;   /* the rings' arcs: vivid, to stand out from the track */
   --md-scrim: rgba(28, 26, 18, .35);
-  --estop: #c62828; --on-estop: #ffffff;
-  --sky-opacity: .07; --sky-filter: invert(1) sepia(.6);
-  --view-bg: #f1ebd8; --view-grid: #d6cdb2; --view-travel: #9a917a; --view-job: #b5ad95;
+  --estop: #c62828; --on-estop: #eee7d1;
+  --sky-opacity: .07;
+  --view-bg: #eee7d1; --view-grid: #d6cdb2; --view-travel: #9a917a; --view-job: #b5ad95;
   --path-top: #1fb2c9; --path-deep: #0b3d91; --rapid: #d23c55; --trace: #e08600;
-  --tk-g: #0a8a2e; --tk-m: #b0179f; --tk-xyz: #15130c; --tk-f: #c25e00; --tk-s: #d1261c; --tk-t: #8f6a00;
+  --tk-g: #0a8a2e; --tk-m: #b0179f; --tk-xyz: #060b19; --tk-f: #c25e00; --tk-s: #d1261c; --tk-t: #8f6a00;
   --tk-n: #8a8472; --tk-c: #5e7f5e;
 }
 :root {
@@ -100,9 +100,10 @@ body {
 /* The sky behind the cards: stars and planets, barely visible */
 body::before {
   content: ""; position: fixed; inset: 0; z-index: -1; pointer-events: none;
-  background: url(sky.svg) 0 var(--sky-shift, 0px) / 720px repeat; opacity: var(--sky-opacity); filter: var(--sky-filter);
+  background: var(--md-on-surface); opacity: var(--sky-opacity);
+  -webkit-mask: url(sky.svg) 0 var(--sky-shift, 0px) / 720px repeat; mask: url(sky.svg) 0 var(--sky-shift, 0px) / 720px repeat;
 }
-@media (prefers-reduced-motion: reduce) { body::before { background-position: 0 0; } }
+@media (prefers-reduced-motion: reduce) { body::before { -webkit-mask-position: 0 0; mask-position: 0 0; } }
 button, input, select, textarea { font: inherit; color: inherit; }
 a { color: var(--md-primary); }
 code { font-family: var(--mono); }
@@ -371,23 +372,23 @@ input.bad { border-color: var(--md-error) !important; box-shadow: inset 0 0 0 1p
 .cam-panel[data-state="nosignal"] .cam-dot { background: var(--md-error-container); color: var(--md-on-error-container); box-shadow: none; }
 .cam-panel[data-state="nosignal"] .cam-dot::before { background: var(--md-error); }
 .cam-panel[data-state="nosignal"] .cam-dot::after { content: "No picture"; }
-.cam-view { position: relative; aspect-ratio: 16 / 9; margin: 0 8px 8px; border-radius: 12px; overflow: hidden; background: #0a1122; }
+.cam-view { position: relative; aspect-ratio: 16 / 9; margin: 0 8px 8px; border-radius: 12px; overflow: hidden; background: #060b19; }
 .cam-view img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
 .cam-view img:not([src]) { visibility: hidden; }   /* until the first frame */
 .cam-msg { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center;
-           gap: 4px; padding: 12px; text-align: center; color: #bfc8ca; font-size: 12px; line-height: 16px; z-index: 1; pointer-events: none; }
-.cam-msg b { color: #eef2f3; font-size: 14px; font-weight: 500; }
+           gap: 4px; padding: 12px; text-align: center; color: #c6bfa8; font-size: 12px; line-height: 16px; z-index: 1; pointer-events: none; }
+.cam-msg b { color: #eee7d1; font-size: 14px; font-weight: 500; }
 .cam-msg span { max-width: 32em; }
 .cam-msg span:empty { display: none; }
 .cam-off { display: none; width: 34px; height: 34px; margin-bottom: 2px; fill: none; stroke: #ff8a80;
            stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
 .cam-panel[data-state="nosignal"] .cam-off { display: block; }
 .cam-panel[data-state="live"] .cam-msg { display: none; }
-.cam-panel[data-state="nosignal"] .cam-msg { background: rgba(10, 17, 34, .75); }
+.cam-panel[data-state="nosignal"] .cam-msg { background: rgba(6, 11, 25, .75); }
 .cam-panel.collapsed .cam-view { display: none; }
 .cam-fps { position: absolute; top: 8px; right: 8px; padding: 2px 6px; border-radius: 6px; pointer-events: none;
-           background: rgba(0, 0, 0, .55); color: #eef2f3; font: 11px/16px var(--mono); }
-.cam-fps.bad { background: var(--md-error); color: var(--md-on-error, #fff); }
+           background: rgba(6, 11, 25, .6); color: #eee7d1; font: 11px/16px var(--mono); }
+.cam-fps.bad { background: var(--md-error); color: var(--md-on-error); }
 .cam-fps[hidden] { display: none; }
 .cam-panel:fullscreen { border-radius: 0; display: flex; flex-direction: column; }
 .cam-panel:fullscreen .cam-view { flex: 1; aspect-ratio: auto; margin: 0; border-radius: 0; }
@@ -556,7 +557,7 @@ input.bad { border-color: var(--md-error) !important; box-shadow: inset 0 0 0 1p
    down (stripes 24/2√2 px wide), so sliding it 24 px loops without a seam. --drop is the box's own shadow,
    none in the phone's air panel. */
 :root { --alert-orange: #fb8c00; }
-.air-alert { --tape: repeating-linear-gradient(-45deg, #e53935 0 8.4853px, #ffffff 8.4853px 16.9706px);
+.air-alert { --tape: repeating-linear-gradient(-45deg, #e53935 0 8.4853px, #eee7d1 8.4853px 16.9706px);
              --drop: 0 4px 16px rgba(0, 0, 0, .3);
              position: fixed; z-index: 900; padding: 3px; border-radius: 11px; background: var(--alert-orange);
              box-shadow: var(--drop); animation: alert-glow 1.6s ease-in-out infinite;
@@ -589,7 +590,7 @@ input.bad { border-color: var(--md-error) !important; box-shadow: inset 0 0 0 1p
   /* High: the same tape, in a 14 px tile, scrolling in the ring around the button */
   .air-btn.alert.high { border-color: transparent;
                         background: linear-gradient(var(--md-surface-container-high), var(--md-surface-container-high)) padding-box,
-                                    repeating-linear-gradient(-45deg, #e53935 0 4.9497px, #ffffff 4.9497px 9.8995px) border-box;
+                                    repeating-linear-gradient(-45deg, #e53935 0 4.9497px, #eee7d1 4.9497px 9.8995px) border-box;
                         background-size: 100% 100%, 14px 14px;
                         animation: tape-scroll-btn 1s linear infinite, tape-blink-btn 1s steps(1) infinite; }
   .air-btn[aria-expanded="true"] { box-shadow: 0 0 0 2px var(--md-primary); }
@@ -699,7 +700,7 @@ input.bad { border-color: var(--md-error) !important; box-shadow: inset 0 0 0 1p
 .viewport { flex: 1; min-height: 0; position: relative; margin: 0 8px; border-radius: 12px; overflow: hidden; background: var(--view-bg); }
 /* On a touch screen, one finger dragging sideways over the 3D view: two fingers move it (viewer.js) */
 .view-hint { position: absolute; left: 50%; top: 50%; z-index: 2; transform: translate(-50%, -50%); padding: 8px 16px;
-             border-radius: 20px; background: rgba(0, 0, 0, .7); color: #fff; font-size: 14px; white-space: nowrap;
+             border-radius: 20px; background: rgba(6, 11, 25, .75); color: #eee7d1; font-size: 14px; white-space: nowrap;
              pointer-events: none; opacity: 0; transition: opacity .2s; }
 .view-hint.show { opacity: 1; }
 .viewport canvas { display: block; width: 100%; height: 100%; }
@@ -1061,7 +1062,7 @@ span.ptab::after { display: none; }
 .ask-field label { background: var(--md-surface-container-high); }
 /* The E-stop popup (system-ui.js): a red and white hazard-stripe bezel around the usual dialog */
 .estop-dlg { width: min(480px, calc(100vw - 32px)); padding: 14px; border-radius: 32px;
-             background: repeating-linear-gradient(-45deg, #d32f2f 0 16px, #ffffff 16px 32px);
+             background: repeating-linear-gradient(-45deg, #d32f2f 0 16px, #eee7d1 16px 32px);
              box-shadow: 0 8px 32px rgba(0, 0, 0, .45); }
 .estop-dlg::backdrop { background: color-mix(in srgb, #d32f2f 22%, var(--md-scrim)); }
 .estop-dlg-in { display: flex; flex-direction: column; align-items: center; text-align: center; gap: 12px;
