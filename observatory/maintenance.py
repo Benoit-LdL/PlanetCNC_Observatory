@@ -1,8 +1,8 @@
 """Maintenance reminders (the History page): what the machine has done, and what needs doing.
 
 Counters follow the machine state from the bridge: hours running, hours in a job, spindle hours
-(the spindle on while running), the number of jobs, and cutting hours per tool number (to follow a
-bit's wear). Each task counts one of them, or days, from when it was last done; it is "soon" when
+(the spindle turning, in a program or switched on by hand in TNG), the number of jobs, and spindle
+hours per tool number (to follow a bit's wear). Each task counts one of them, or days, from when it was last done; it is "soon" when
 little is left (its warn share of the interval) and "due" once the interval is reached. A task that
 becomes due goes to Telegram and the dashboard's console once, then again at most once a day while
 still due, never during a job (after it instead).
@@ -137,10 +137,14 @@ class Maintenance:
         dt = now - last if last is not None else 0.0
         with self.lock:
             # The time since the previous update was spent in the previous state
-            if old and 0 < dt <= MAX_GAP and old.get("running") and not old.get("paused"):
+            counting = old and 0 < dt <= MAX_GAP
+            if counting and old.get("running") and not old.get("paused"):
                 self.counters["running_s"] += dt
                 if old.get("job"):
                     self.counters["job_s"] += dt
+                self.dirty = True
+            # The spindle counts whenever it turns: in a program, or switched on by hand in TNG while idle
+            if counting and not old.get("estop"):
                 if (_num(old.get("spindle"), 0) or 0) > 0:
                     self.counters["spindle_s"] += dt
                     tool = int(_num(old.get("tool"), 0) or 0)
@@ -150,7 +154,7 @@ class Maintenance:
                         t["t"] = time.time()
                         if old.get("tool_name"):
                             t["name"] = str(old["tool_name"])[:60]
-                self.dirty = True
+                    self.dirty = True
             if old and new.get("job") and not old.get("job"):
                 self.counters["jobs"] += 1
                 self.dirty = True

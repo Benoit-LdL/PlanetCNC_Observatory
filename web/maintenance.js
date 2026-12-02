@@ -294,8 +294,8 @@ export function initMaintenance(el) {
     </header>
     <div class="mt-body" id="maintBody"><p class="set-hint">Loading…</p></div>
     <p class="set-help" data-help-for="maintTitle">Reminders for the machine's care. The app counts what the machine
-      does: running hours, hours in a job, spindle hours (the spindle on while a program runs), jobs, and the
-      cutting hours of each tool number. Each task counts one of them (or days) from when it was last marked done.</p>
+      does: running hours, hours in a job, spindle hours (whenever the spindle turns, also when switched on by hand in TNG), jobs, and the
+      spindle hours of each tool number. Each task counts one of them (or days) from when it was last marked done.</p>
     <p class="set-help" data-help-for="maintTitle">The bar turns amber when the task is soon due and red when it is due.
       A task that becomes due is sent to Telegram (Settings &gt; Telegram: Maintenance due) and written to the
       Console; again once a day while it is due, but never during a job: after it.</p>
