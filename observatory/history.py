@@ -2,14 +2,13 @@
 
 Every job (Hub._mark_job: the loaded program running, not homing or a jog) is recorded: its file, start
 and end, paused time, how it ended, the tools used, the G-code's details (gcode_meta.py) and, about once a
-second, the spindle speed, feed, spindle load and Z, averaged down so a long job stays small.
+second, the feed and Z, averaged down so a long job stays small.
 
 Kept in the data folder's history/:
     jobs.json         {"version": 1, "jobs": [job, ...]}, oldest first (see _summary for a job's fields)
-    job-<id>.json     a job's samples: {"id", "fields": ["t", "rpm", "feed", "load", "z"], "rows": [[...], ...]}
-                      t = seconds since the job started; load None when there was no reading
+    job-<id>.json     a job's samples: {"id", "fields": ["t", "feed", "z"], "rows": [[...], ...]}
+                      t = seconds since the job started
     current.json      the running job, saved every minute: recorded as "interrupted" if the server stops
-    settings.json     where the spindle load comes from: {"load_source": "tng" | "ha" | "none", "ha_entity"}
 
 The state hook only looks and keeps a few numbers in memory: every file is read and written by the
 worker thread or by the API's requests.
@@ -24,11 +23,9 @@ import re
 import threading
 import time
 from datetime import date, datetime, timedelta
-from urllib.parse import quote
 
 from observatory import app, gcode_meta, routes
 from observatory.app import DATA_DIR
-from observatory.ha_api import ha_configured, ha_request
 from observatory.logs import LOG
 from observatory.settings import files_rel
 from observatory.util import job_name
@@ -37,22 +34,17 @@ from observatory.util import job_name
 HISTORY_DIR = os.path.join(DATA_DIR, "history")
 INDEX_FILE = os.path.join(HISTORY_DIR, "jobs.json")
 CURRENT_FILE = os.path.join(HISTORY_DIR, "current.json")
-SETTINGS_FILE = os.path.join(HISTORY_DIR, "settings.json")
 
 SAMPLE_EVERY = 1.0        # seconds between samples at the start of a job
 MAX_SAMPLES = 2000        # more: neighbours are averaged in pairs and the interval doubled
-SAMPLE_FIELDS = ["t", "rpm", "feed", "load", "z"]
+SAMPLE_FIELDS = ["t", "feed", "z"]
 KEEP_JOBS = 10000         # jobs kept in the list
 KEEP_SAMPLES = 500        # the newest jobs keep their samples (about 60 KB each at most)
 CHECKPOINT_EVERY = 60.0   # the running job is saved this often, in case the server stops
 MAX_GAP = 2.0             # longer between two state updates (bridge lost): not counted as spindle or paused time
 META_RETRY = 5.0          # gcode_meta still parsing the file: ask again after this many seconds...
 META_TRIES = 12           # ... this many times
-HA_POLL = 2.0             # Home Assistant load sensor: read this often while a job runs
-HA_FRESH = 10.0           # a reading older than this is not used
 TIMELAPSE_WAIT = 3600     # a job's timelapse is looked for until this long after its end (ffmpeg takes a while)
-LOAD_SOURCES = ("tng", "ha", "none")
-ENTITY_RE = re.compile(r"^[a-z_]+\.[a-z0-9_]+$")
 META_KEYS = ("size", "mtime", "lines", "units", "tools", "extents", "est_seconds")
 
 
@@ -99,14 +91,11 @@ def _meta(path):
 
 class History:
     def __init__(self):
-        self.lock = threading.Lock()   # self.cur, self.jobs, self.settings
+        self.lock = threading.Lock()   # self.cur, self.jobs
         self.q = queue.Queue()         # work for the worker: ("start", path), ("end", job)
         self.cur = None                # the running job (see _begin)
         self.jobs = []                 # the summaries, oldest first
         self.seq = 0                   # +1 on every change of the list, so open pages reload it
-        self.settings = {"load_source": "tng", "ha_entity": ""}
-        self.ha = {"v": None, "unit": "", "t": 0.0, "error": ""}   # last load read from Home Assistant
-        self.ha_wake = threading.Event()
         self.meta_wait = []            # [(job id, path, tries)] waiting for gcode_meta
         try:
             os.makedirs(HISTORY_DIR, exist_ok=True)
@@ -114,12 +103,8 @@ class History:
             LOG.warning("history: cannot create %s: %s", HISTORY_DIR, e)
         data = _read_json(INDEX_FILE, {})
         self.jobs = [j for j in (data.get("jobs") or []) if isinstance(j, dict) and j.get("id")] if isinstance(data, dict) else []
-        saved = _read_json(SETTINGS_FILE, {})
-        if isinstance(saved, dict):
-            self.settings.update({k: saved[k] for k in self.settings if isinstance(saved.get(k), str)})
         self._recover()
         threading.Thread(target=self._work, name="history", daemon=True).start()
-        threading.Thread(target=self._poll_ha, name="history-load", daemon=True).start()
 
     # ----- the state hook: with the hub's lock held, so only memory -----
 
@@ -150,11 +135,9 @@ class History:
             "start": start, "late": bool(s.get("job_late")), "paused": 0.0, "spindle_s": 0.0,
             "line": int(s.get("line") or 0), "line_count": int(s.get("line_count") or 0),
             "tools": [], "coordsys": s.get("coordsys") or "", "units": s.get("units") or "",
-            "load_source": self.settings["load_source"], "load_unit": "%" if self.settings["load_source"] == "tng" else "",
             "rows": [], "interval": SAMPLE_EVERY, "next": now + SAMPLE_EVERY, "acc": None, "last": now,
         }
         self.q.put(("start", self.cur["file"]))   # gcode_meta starts parsing it, if it hasn't already
-        self.ha_wake.set()
 
     def _follow(self, cur, s, now):
         dt = now - cur["last"]
@@ -172,15 +155,10 @@ class History:
         cur["coordsys"] = s.get("coordsys") or cur["coordsys"]
         cur["units"] = s.get("units") or cur["units"]
         # Average everything seen during the sample's interval (Z: the deepest)
-        acc = cur["acc"] or {"n": 0, "rpm": 0.0, "feed": 0.0, "load": 0.0, "ln": 0, "z": None}
+        acc = cur["acc"] or {"n": 0, "feed": 0.0, "z": None}
         cur["acc"] = acc
         acc["n"] += 1
-        acc["rpm"] += _num(s.get("spindle")) or 0.0
         acc["feed"] += _num(s.get("feed")) or 0.0
-        load = self._load(s, cur)
-        if load is not None:
-            acc["load"] += load
-            acc["ln"] += 1
         work = s.get("work") or []
         z = _num(work[2]) if len(work) > 2 else None
         if z is not None:
@@ -188,20 +166,10 @@ class History:
         if now >= cur["next"]:
             self._sample(cur, now)
 
-    def _load(self, s, cur):
-        src = cur["load_source"]
-        if src == "tng":
-            return _num(s.get("spindle_load"))
-        if src == "ha" and self.ha["v"] is not None and time.time() - self.ha["t"] < HA_FRESH:
-            cur["load_unit"] = self.ha["unit"]
-            return self.ha["v"]
-        return None
-
     def _sample(self, cur, now):
         acc, cur["acc"] = cur["acc"], None
         n = acc["n"] or 1
-        cur["rows"].append([round(now - cur["start"], 1), round(acc["rpm"] / n), round(acc["feed"] / n, 1),
-                            round(acc["load"] / acc["ln"], 1) if acc["ln"] else None,
+        cur["rows"].append([round(now - cur["start"], 1), round(acc["feed"] / n, 1),
                             round(acc["z"], 3) if acc["z"] is not None else None])
         cur["next"] = now + cur["interval"]
         if len(cur["rows"]) >= MAX_SAMPLES:
@@ -317,35 +285,6 @@ class History:
         except OSError as e:
             LOG.error("history: cannot save %s: %s", INDEX_FILE, e)
 
-    # ----- spindle load from Home Assistant -----
-
-    def _poll_ha(self):
-        """Read the load sensor every HA_POLL seconds, only while a job runs and it is the chosen source."""
-        while True:
-            with self.lock:
-                entity = self.settings["ha_entity"] if self.cur and self.settings["load_source"] == "ha" else ""
-            if not entity or not ha_configured():
-                self.ha_wake.wait(30)
-                self.ha_wake.clear()
-                continue
-            self.read_ha(entity)
-            time.sleep(HA_POLL)
-
-    def read_ha(self, entity):
-        """Read the sensor once; returns self.ha's new value."""
-        try:
-            st = ha_request("/api/states/" + quote(entity))
-            v = _num((st or {}).get("state"))
-            unit = ((st or {}).get("attributes") or {}).get("unit_of_measurement") or ""
-            self.ha = {"v": v, "unit": unit, "t": time.time(),
-                       "error": "" if v is not None else "the sensor reads %s" % (st or {}).get("state")}
-        except RuntimeError as e:
-            err = "Home Assistant has no %s" % entity if "HTTP 404" in str(e) else str(e)
-            if err != self.ha.get("error"):
-                LOG.warning("history: load sensor: %s", err)
-            self.ha = {"v": None, "unit": "", "t": time.time(), "error": err}
-        return self.ha
-
     # ----- what the API shows -----
 
     def running(self):
@@ -415,13 +354,6 @@ class History:
             self._save_index()
         return found
 
-    def save_settings(self, changes):
-        with self.lock:
-            self.settings.update(changes)
-            data = dict(self.settings)
-        _write_json(SETTINGS_FILE, data)
-        self.ha_wake.set()
-
     def stats(self):
         with self.lock:
             jobs = list(self.jobs)
@@ -445,8 +377,8 @@ def _halve(rows):
         def mean(i, nd):
             vals = [x for x in (a[i], b[i]) if x is not None]
             return round(sum(vals) / len(vals), nd) if vals else None
-        zs = [x for x in (a[4], b[4]) if x is not None]
-        out.append([a[0], round(mean(1, 0) or 0), mean(2, 1), mean(3, 1), min(zs) if zs else None])
+        zs = [x for x in (a[2], b[2]) if x is not None]
+        out.append([a[0], mean(1, 1), min(zs) if zs else None])
     return out
 
 
@@ -456,7 +388,6 @@ def _summary(cur, meta):
     duration = max(0.0, end - start)
     paused = min(duration, cur.get("paused") or 0)
     rows = cur.get("rows") or []
-    loads = [r[3] for r in rows if r[3] is not None]
     return {
         "id": cur["id"], "file": cur.get("file") or "", "name": cur.get("name") or job_name(cur.get("file")),
         "rel": cur.get("rel") or "", "start": round(start, 1), "end": round(end, 1), "duration": round(duration),
@@ -464,8 +395,7 @@ def _summary(cur, meta):
         "outcome": cur.get("outcome") or "stopped", "late": bool(cur.get("late")),
         "line": cur.get("line") or 0, "line_count": cur.get("line_count") or 0,
         "tools": cur.get("tools") or [], "coordsys": cur.get("coordsys") or "", "units": cur.get("units") or "",
-        "load_unit": (cur.get("load_unit") or "") if loads else "", "has_load": any(x > 0 for x in loads),
-        "max_rpm": max((r[1] or 0 for r in rows), default=0), "samples": len(rows), "meta": meta, "note": cur.get("note") or "",
+        "samples": len(rows), "meta": meta, "note": cur.get("note") or "",
     }
 
 
@@ -578,7 +508,7 @@ def api_job(h):
         h._json(404, {"ok": False, "message": "no such job"})
         return
     data = _read_json(os.path.join(HISTORY_DIR, "job-%s.json" % jid), {}) if job.get("samples") else {}
-    job["fields"], job["rows"] = SAMPLE_FIELDS, (data or {}).get("rows") or []
+    job["fields"], job["rows"] = (data or {}).get("fields") or SAMPLE_FIELDS, (data or {}).get("rows") or []
     tl = job.get("timelapse")
     job["timelapse_ok"] = bool(tl) and app.TIMELAPSE is not None and os.path.isfile(_timelapse_path(tl))
     h._json(200, {"ok": True, "job": job})
@@ -646,53 +576,6 @@ def api_delete(h):
     h._json(200, {"ok": True, "message": "job deleted"})
 
 
-def _settings_view(hist, reading=None):
-    with app.HUB.cond:
-        tng = _num(app.HUB.state.get("spindle_load"))
-    ha = reading or hist.ha
-    return {"ok": True, "load_source": hist.settings["load_source"], "ha_entity": hist.settings["ha_entity"],
-            "ha_configured": ha_configured(), "tng_value": tng,
-            "ha_value": ha.get("v"), "ha_unit": ha.get("unit"), "ha_error": ha.get("error"),
-            "ha_read": ha.get("t") or None}
-
-
-def api_settings(h):
-    h._json(200, _settings_view(app.HISTORY))
-
-
-def api_settings_change(h):
-    data = _body(h)
-    if data is None:
-        return
-    hist = app.HISTORY
-    source = str(data.get("load_source", hist.settings["load_source"]))
-    entity = str(data.get("ha_entity", hist.settings["ha_entity"])).strip().lower()
-    if source not in LOAD_SOURCES:
-        h._json(400, {"ok": False, "message": "the source must be one of %s" % ", ".join(LOAD_SOURCES)})
-        return
-    if entity and not ENTITY_RE.match(entity):
-        h._json(400, {"ok": False, "message": "an entity id looks like sensor.spindle_power"})
-        return
-    if source == "ha" and not entity:
-        h._json(400, {"ok": False, "message": "enter the Home Assistant sensor's entity id"})
-        return
-    try:
-        hist.save_settings({"load_source": source, "ha_entity": entity})
-    except OSError as e:
-        h._json(500, {"ok": False, "message": "cannot save: %s" % e})
-        return
-    # Read the sensor once now, so the page can say whether it works
-    reading = hist.read_ha(entity) if source == "ha" and ha_configured() else None
-    msg = "saved"
-    if source == "ha" and not ha_configured():
-        msg = "saved, but Home Assistant is not set up: add its address and token in Settings"
-    elif reading and reading.get("error"):
-        msg = "saved, but %s" % reading["error"]
-    elif reading:
-        msg = "saved: it reads %g %s" % (reading["v"], reading["unit"])
-    h._json(200, dict(_settings_view(hist, reading), message=msg.strip()))
-
-
 def setup():
     """Create this feature's objects and register its routes (observatory/routes.py). Called by server.py."""
     app.HISTORY = History()
@@ -701,8 +584,6 @@ def setup():
     routes.GET["/api/history"] = api_list
     routes.GET["/api/history/job"] = api_job
     routes.GET["/api/history/stats"] = api_stats
-    routes.GET["/api/history/settings"] = api_settings
     routes.GET["/api/history/timelapse"] = api_timelapse
     routes.POST["/api/history/note"] = api_note
     routes.POST["/api/history/delete"] = api_delete
-    routes.POST["/api/history/settings"] = api_settings_change

@@ -29,9 +29,6 @@ JOB_CONFIRM_LINES = 2    # a run is a job (not homing or a jog) once the program
 BRIDGE_GAP_WARN = 1.5          # bridge updates normally come every 0.2 s
 
 TNG_TOOL_DIAMETER_PARAMS = ("_current_tooldiameter", "_current_tool_diameter", "_current_tooldia", "_tool_diameter")
-# Spindle load for the History page's charts (history.py). TNG has no documented one: the first is a
-# parameter your own TNG expression can set (e.g. from the VFD over Modbus), the others are guesses.
-TNG_SPINDLE_LOAD_PARAMS = ("_observatory_spindle_load", "_hw_spindle_load", "_spindle_load")
 
 # Each item: [key, kind, name] - kind p = TNG parameter, f = planetcnc function
 # without arguments, c = command id (to know whether TNG has that command).
@@ -47,8 +44,6 @@ _ITEMS = [
     # Diameter of the loaded tool from TNG's tool table. The parameter name isn't documented
     # anywhere we could check, so a few likely spellings are tried; unknown ones read as nothing.
     ["tool_dia_%d" % i, "p", name] for i, name in enumerate(TNG_TOOL_DIAMETER_PARAMS)
-] + [
-    ["spindle_load_%d" % i, "p", name] for i, name in enumerate(TNG_SPINDLE_LOAD_PARAMS)
 ] + [
     ["coordsys", "p", "_coordsys_name"], ["units", "p", "_units"],
     # Fallbacks: with tool changes that TNG doesn't track (e.g. done by hand) _current_tool stays 0
@@ -79,14 +74,6 @@ def coordsys_name(n):
     return ""
 
 
-def spindle_load(v):
-    """The first load parameter that isn't 0 (an unknown one may read as 0 or nothing); 0 when they all
-    read 0, None when none reads as a number."""
-    vals = [to_float(v.get("spindle_load_%d" % i), None) for i in range(len(TNG_SPINDLE_LOAD_PARAMS))]
-    vals = [x for x in vals if x is not None]
-    return next((x for x in vals if x), 0.0 if vals else None)
-
-
 def derive_state(v):
     """Raw values from the bridge -> the state the dashboard shows."""
     def axes(fn_key, param_keys):
@@ -112,7 +99,6 @@ def derive_state(v):
         # First likely tool-table parameter that gives a real diameter; 0 = TNG didn't tell us.
         "tool_diameter": next((d for d in (to_float(v.get("tool_dia_%d" % i)) for i in range(len(TNG_TOOL_DIAMETER_PARAMS)))
                                if 0 < d < 1000), 0.0),
-        "spindle_load": spindle_load(v),
         "coordsys": str(v.get("coordsys") or "") or coordsys_name(to_float(v.get("coordsys_num"))),
         "units": "in" if to_float(v.get("units")) == 20 else "mm",
         "running": bool(to_float(v.get("run"))),        # _hw_run: executing the NC program

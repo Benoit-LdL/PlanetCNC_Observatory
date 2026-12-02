@@ -2,7 +2,6 @@
 loaded from the dashboard, answering the commands the bridge would."""
 
 import math
-import random
 import threading
 import time
 
@@ -137,14 +136,6 @@ DEMO_OFFSET = [120.0, 80.0, -40.0]   # machine - work; dev mode can move the Z z
 DEMO_RUNNING = False
 
 
-def demo_load(rapid, z):
-    """A plausible spindle load in % (as TNG's _observatory_spindle_load would give, history.py): a few % running
-    free above the work, more the deeper it cuts, with some noise."""
-    if rapid or z >= 0:
-        return round(6.0 + random.uniform(0, 3), 1)
-    return round(min(95.0, 22.0 + 9.0 * -z + 6.0 * math.sin(time.time() / 3.0) + random.uniform(-4, 4)), 1)
-
-
 def demo_machine(pos):
     return [pos[k] + DEMO_OFFSET[k] for k in range(3)] + [0.0] * 6
 
@@ -210,7 +201,7 @@ def run_demo(idle=False):
                     "work": p + [0.0] * 6,
                     "machine": demo_machine(p),
                     "line": line_no, "line_count": line_count,
-                    "feed": feed, "spindle": 12000.0, "spindle_load": demo_load(rapid, p[2]), "tool": 1, "units": "mm",
+                    "feed": feed, "spindle": 12000.0, "tool": 1, "units": "mm",
                     "coordsys": "G54", "running": True, "paused": False, "limits": DEMO_LIMITS,
                     "estop": False, "idle": False, "file": DEMO["path"],
                     "elapsed": time.time() - start, "time_to_end": None, "bridge_protocol": OPEN_PROTOCOL,

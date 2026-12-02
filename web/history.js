@@ -1,6 +1,6 @@
 // The jobs so far and their statistics, on the History page (observatory/history.py):
 // the running job, the totals and the charts per week or month, the list of jobs (each opens to its
-// details, its spindle charts, its timelapse and a note), and where the spindle load comes from.
+// details, its feed chart, its timelapse and a note).
 // Charts are inline SVG drawn here, coloured by the theme's CSS variables, so they follow day and night.
 import { ask } from './dialog.js';
 import { initHelp } from './help.js';
@@ -80,7 +80,6 @@ const ICON = {
   run: '<path d="M8 5v14l11-7z"/>',
   stats: '<path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/>',
   list: '<path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/>',
-  load: '<path d="M12 14l4-4"/><path d="M3.3 19a10 10 0 1 1 17.4 0z"/>',
 };
 const icon = (k) => `<svg viewBox="0 0 24 24" aria-hidden="true">${ICON[k]}</svg>`;
 
@@ -92,7 +91,7 @@ function frame() {
       <div class="hist-run-name" id="histRunName"></div>
       <div class="hist-bar"><span id="histRunBar"></span></div>
       <div class="hist-run-meta" id="histRunMeta"></div>
-      <button class="vbtn tonal" type="button" id="histRunOpen">Spindle charts so far</button>
+      <button class="vbtn tonal" type="button" id="histRunOpen">Feed chart so far</button>
       <div id="histRunDetail"></div>
     </div>
   </section>
@@ -119,25 +118,6 @@ function frame() {
     <header class="card-h">${icon('list')}<h2>Jobs</h2><span class="card-sub" id="histCount"></span></header>
     <div class="hist-list" id="histList"></div>
     <div class="hist-more"><button class="vbtn text" type="button" id="histMore" hidden>Show older jobs</button></div>
-  </section>
-
-  <section class="card" aria-label="Spindle load source">
-    <header class="card-h">${icon('load')}<h2 id="histLoadTitle">Spindle load</h2><span class="card-sub" id="histLoadSub"></span></header>
-    <p class="set-help" data-help-for="histLoadTitle">TNG doesn't measure the spindle's load, so it comes from elsewhere and is recorded with each job, about once a second.</p>
-    <p class="set-help" data-help-for="histLoadTitle"><b>TNG parameter</b>: set the parameter <code>_observatory_spindle_load</code> (in %) from your own TNG expression, for example from the VFD over Modbus.</p>
-    <p class="set-help" data-help-for="histLoadTitle"><b>Home Assistant sensor</b>: a smart plug's power (W) on the spindle's supply, or a VFD's load sensor. Home Assistant's address and token are set in Settings.</p>
-    <div class="hist-load set-form">
-      <div class="set-row"><label for="histLoadSrc">Source</label>
-        <select id="histLoadSrc">
-          <option value="tng">TNG parameter</option>
-          <option value="ha">Home Assistant sensor</option>
-          <option value="none">None</option>
-        </select></div>
-      <div class="set-row" id="histEntityRow"><label for="histEntity">Sensor entity id</label>
-        <input id="histEntity" placeholder="sensor.spindle_power" spellcheck="false" autocomplete="off"></div>
-      <div class="set-btns"><button class="vbtn primary" type="button" id="histLoadSave">Save</button></div>
-      <p class="set-msg" id="histLoadMsg"></p>
-    </div>
   </section>`;
   for (const n of root.querySelectorAll('[id]')) el[n.id] = n;
 }
@@ -349,9 +329,10 @@ async function deleteJob(j) {
   await Promise.all([loadJobs(), loadStats()]);
 }
 
-// ---------- a job's charts: spindle speed, load, feed over time ----------
+// ---------- a job's chart: the feed over time ----------
 
-/** One chart per measure (never two scales on one chart), sharing the time axis and one pointer. */
+/** One chart per measure (never two scales on one chart), sharing the time axis and one pointer.
+ *  Jobs recorded before the spindle charts were removed still have their rpm and load: not shown. */
 function drawJobCharts(box, j) {
   for (const b of shown.keys()) if (!b.isConnected) shown.delete(b);
   shown.set(box, j);
@@ -360,11 +341,9 @@ function drawJobCharts(box, j) {
     box.innerHTML = '<p class="hist-empty">No samples for this job.</p>';
     return;
   }
-  const ix = Object.fromEntries((j.fields || ['t', 'rpm', 'feed', 'load', 'z']).map((f, i) => [f, i]));
+  const ix = Object.fromEntries((j.fields || ['t', 'feed', 'z']).map((f, i) => [f, i]));
   const series = [
-    { key: 'rpm', title: 'Spindle', unit: 'rpm', cls: 'c-primary' },
-    { key: 'load', title: 'Spindle load', unit: j.load_unit || '%', cls: 'c-tertiary' },
-    { key: 'feed', title: 'Feed', unit: j.units === 'in' ? 'in/min' : 'mm/min', cls: 'c-neutral' },
+    { key: 'feed', title: 'Feed', unit: j.units === 'in' ? 'in/min' : 'mm/min', cls: 'c-primary' },
   ];
   const t = rows.map((r) => r[ix.t]);
   const charts = [];
@@ -373,11 +352,6 @@ function drawJobCharts(box, j) {
     const vals = rows.map((r) => r[ix[se.key]]);
     const wrap = box.appendChild(document.createElement('div'));
     wrap.className = 'hist-series';
-    if (se.key === 'load' && !vals.some((v) => v > 0)) {
-      wrap.innerHTML = `<div class="hist-series-h"><b>${se.title}</b></div><p class="hist-empty">No load recorded for this job.
-        Choose where it comes from under <a href="#histLoadTitle">Spindle load</a> below: a TNG parameter, or a Home Assistant sensor (a smart plug's power, a VFD's load).</p>`;
-      continue;
-    }
     charts.push(lineChart(wrap, se, t, vals));
   }
   // One pointer for all: the time under it, read on every chart
@@ -468,7 +442,7 @@ function drawRunning(s) {
   el.histRunMeta.textContent = [`${fmtDur(elapsed)} so far`, s.paused ? 'paused' : '',
     running.line_count ? `line ${s.line ?? running.line} of ${running.line_count} (${Math.round(pct)} %)` : '',
     tools(running.tools)].filter(Boolean).join(' · ');
-  el.histRunOpen.textContent = openId === 'current' ? 'Hide the charts' : 'Spindle charts so far';
+  el.histRunOpen.textContent = openId === 'current' ? 'Hide the chart' : 'Feed chart so far';
 }
 
 async function loadCurrent() {
@@ -496,34 +470,7 @@ function toggleCurrent() {
     clearInterval(liveTimer);
     liveTimer = setInterval(loadCurrent, 5000);
   }
-  el.histRunOpen.textContent = openId === 'current' ? 'Hide the charts' : 'Spindle charts so far';
-}
-
-// ---------- spindle load source ----------
-
-async function loadSettings() {
-  const r = await fetchJson('/api/history/settings', { cache: 'no-store' });
-  if (r.ok) showSettings(r);
-}
-
-function showSettings(r) {
-  el.histLoadSrc.value = r.load_source;
-  el.histEntity.value = r.ha_entity || '';
-  el.histEntityRow.hidden = r.load_source !== 'ha';
-  let sub = 'Not recorded';
-  if (r.load_source === 'tng') sub = r.tng_value != null ? `TNG reads ${fmtTick(r.tng_value)} %` : 'TNG gives no value';
-  if (r.load_source === 'ha') sub = !r.ha_configured ? 'Home Assistant not set up'
-    : r.ha_value != null ? `${fmtTick(r.ha_value)} ${r.ha_unit || ''}`.trim() : (r.ha_error ? 'Not readable' : r.ha_entity);
-  el.histLoadSub.textContent = sub;
-}
-
-async function saveSettings() {
-  el.histLoadSave.disabled = true;
-  const r = await post('/api/history/settings', { load_source: el.histLoadSrc.value, ha_entity: el.histEntity.value.trim() });
-  el.histLoadSave.disabled = false;
-  el.histLoadMsg.className = 'set-msg ' + (r.ok && !/but/.test(r.message) ? 'ok' : 'err');
-  el.histLoadMsg.textContent = sentence(r.message);
-  if (r.ok) showSettings(r);
+  el.histRunOpen.textContent = openId === 'current' ? 'Hide the chart' : 'Feed chart so far';
 }
 
 // ---------- what history-page.js calls ----------
@@ -543,9 +490,6 @@ export function initHistory(el0) {
   });
   el.histMore.addEventListener('click', () => loadJobs(true));
   el.histRunOpen.addEventListener('click', toggleCurrent);
-  el.histLoadSrc.addEventListener('change', () => { el.histEntityRow.hidden = el.histLoadSrc.value !== 'ha'; });
-  el.histLoadSave.addEventListener('click', saveSettings);
-  el.histEntity.addEventListener('keydown', (e) => { if (e.key === 'Enter') saveSettings(); });
   let resizeTimer = 0;
   window.addEventListener('resize', () => {
     clearTimeout(resizeTimer);
@@ -560,7 +504,6 @@ export function initHistory(el0) {
   if (linked) openId = linked[1];
   loadJobs();
   loadStats();
-  loadSettings();
 }
 
 export function historyOnState(s) {

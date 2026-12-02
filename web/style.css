@@ -1514,8 +1514,6 @@ table.mt.narrow .acts { width: auto; }   /* a 1% cell would stretch the table to
 .hist-more { display: flex; justify-content: center; padding: 0 0 8px; }
 .hist-more:has(> [hidden]) { display: none; }
 /* Spindle load source */
-.hist-load { padding: 4px 20px 20px; max-width: 520px; }
-.hist-load [hidden] { display: none; }
 @media (max-width: 700px) {
   .hist-page { padding: 0; }
   .hist-tile.wide { grid-column: 1 / -1; }
