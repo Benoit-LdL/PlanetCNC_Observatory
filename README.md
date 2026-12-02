@@ -1,4 +1,4 @@
-<p align="center"><img src="media/icon.webp" alt="Observatory logo" width="160"></p>
+<p align="center"><img src="media/icon_moon.png" alt="Observatory logo" width="160"></p>
 
 # PlanetCNC Observatory
 
