@@ -10,7 +10,7 @@ import { buildToolpath } from './gcode.js';
 import { planSurfacing, DEFAULTS, fmt } from './surfacing-gcode.js';
 import { log } from './log.js';
 import { initHelp } from './help.js';
-import { navOnState } from './nav.js';
+import { navOnState, viewerQuery } from './nav.js';
 import { initSystem, systemOnState } from './system-ui.js';
 import { sentence, fetchJson, UNREACHABLE } from './msg.js';
 
@@ -463,7 +463,7 @@ function bedNotes(info) {
 
 async function pollState() {
   try {
-    const s = await (await fetch('/api/state', { cache: 'no-store' })).json();
+    const s = await (await fetch('/api/state?' + viewerQuery(), { cache: 'no-store' })).json();
     const name = s.machine_name || 'PlanetCNC';
     $('machineName').textContent = name;
     document.title = 'Surfacing – ' + name;

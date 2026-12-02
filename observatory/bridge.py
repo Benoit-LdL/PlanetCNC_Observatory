@@ -16,6 +16,7 @@ from observatory.camera import camera_state
 from observatory.logs import LOGS, log_bridge, log_machine
 from observatory.settings import SETTINGS, files_rel
 from observatory.util import to_float
+from observatory.viewers import VIEWERS
 
 
 BRIDGE_TIMEOUT = 3.0  # seconds without an update before the bridge is reported offline
@@ -328,6 +329,7 @@ class Hub:
         s["tuning_seq"] = app.TUNING.seq if app.TUNING else 0
         s["file_rel"] = files_rel(s.get("file"))
         s["update"] = app.UPDATER.summary() if app.UPDATER else None
+        s["viewers"] = VIEWERS.view()
         s["os_updates"] = app.OS_PACKAGES.count() if app.OS_PACKAGES else None
         return seq, s
 

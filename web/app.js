@@ -4,7 +4,7 @@ import { buildToolpath, parseTools } from './gcode.js';
 import { log } from './log.js';
 import { initTune, openTune, tuneLogLoad } from './tune-ui.js';
 import { initSystem, systemOnState } from './system-ui.js';
-import { navOnState } from './nav.js';
+import { navOnState, viewerQuery } from './nav.js';
 import { sentence, UNREACHABLE } from './msg.js';
 import { playMjpeg } from './mjpeg.js';
 
@@ -1029,7 +1029,7 @@ function connectionLost(why) {
 function connect() {
   es?.close();
   lastMessage = Date.now();  // give the new connection time before the watchdog judges it
-  es = new EventSource('/api/events');
+  es = new EventSource('/api/events?' + viewerQuery('dashboard'));
   const me = es;
   es.onmessage = (e) => {
     lastMessage = Date.now();

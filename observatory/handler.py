@@ -37,6 +37,7 @@ from observatory.surfacing import MAX_SEND_BYTES, SENT_DIR, SURF_LAST_FILE, work
 from observatory.system import power_action, system_view
 from observatory.tuning import TuningLog
 from observatory.util import fmt_duration, to_float
+from observatory.viewers import VIEWERS
 
 
 GCODE_EXTS = (".nc", ".ngc", ".gcode", ".gc", ".tap", ".cnc", ".txt")  # as the Files tab and the bridge
@@ -115,6 +116,7 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         path = urlparse(self.path).path
         if path == "/api/state":
+            self._viewer()
             self._json(200, app.HUB.snapshot()[1])
         elif path == "/api/program":
             with app.HUB.cond:
@@ -1342,6 +1344,11 @@ class Handler(BaseHTTPRequestHandler):
         with open(full, "rb") as f:
             self._send(200, f.read(), ctype, cache)
 
+    def _viewer(self, page=None):
+        """Count this browser as active (see viewers.py): ?v=<its id>&p=<page>."""
+        VIEWERS.touch(self._query("v"), self.client_address[0], self.headers.get("User-Agent", ""),
+                      page or self._query("p"))
+
     def _sse(self):
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream")
@@ -1362,6 +1369,7 @@ class Handler(BaseHTTPRequestHandler):
                 with app.HUB.cond:
                     # Wake on change, or every second so 'bridge offline' gets noticed.
                     app.HUB.cond.wait_for(lambda: app.HUB.state_seq != last_seq, timeout=1.0)
+                self._viewer("dashboard")
                 seq, snap = app.HUB.snapshot()
                 last_seq = seq
                 self.wfile.write(("data: " + json.dumps(snap) + "\n\n").encode("utf-8"))

@@ -14,6 +14,20 @@ export function saveTopbar(patch) {
   } catch { /* no storage: the next page just starts plain */ }
 }
 
+/** For counting the browsers that have the app open (observatory/viewers.py): this browser's id (kept in
+ *  localStorage, so its tabs count once) and the page, as a query string for /api/state and /api/events. */
+let viewerId = null;
+export function viewerQuery(page = nav?.dataset.page || '') {
+  if (!viewerId) {
+    try { viewerId = localStorage.getItem('viewerId'); } catch { /* no storage: one id for this page */ }
+    if (!viewerId) {
+      viewerId = Math.random().toString(36).slice(2, 12) + Date.now().toString(36);
+      try { localStorage.setItem('viewerId', viewerId); } catch { /* not remembered */ }
+    }
+  }
+  return `v=${encodeURIComponent(viewerId)}&p=${encodeURIComponent(page)}`;
+}
+
 /** The Pi's health (state.system) as rings: CPU, memory, temperature, disk, each with the level
  *  it warns at (amber) and at which it is bad (red), and the power flags from the Pi's firmware. */
 export function piHealth(sys) {
@@ -157,6 +171,11 @@ export function navOnState(s) {
   }
   if (s && 'system' in s) renderPi(piHealth(s.system));
   if (s && 'air' in s) renderAir(airHealth(s.air));
+  if (s?.viewers) {   // under the status in the top bar (topbar-boot.js)
+    const viewers = { list: s.viewers, now: s.server_time };
+    window.showViewers?.(viewers);
+    saveTopbar({ viewers });
+  }
   if (s && 'shop' in s) {   // the shop devices in the top bar (topbar-boot.js)
     window.shopDevices?.(s.shop);
     saveTopbar({ shop: s.shop });
@@ -179,7 +198,7 @@ export function followState(onState, page) {
   const tick = async () => {
     let s = {};
     try {
-      s = await (await fetch('/api/state', { cache: 'no-store' })).json();
+      s = await (await fetch('/api/state?' + viewerQuery(), { cache: 'no-store' })).json();
       navOnState(s);
       if (s.machine_name) document.title = (page ? page + ' – ' : '') + s.machine_name;
     } catch { /* offline */ }

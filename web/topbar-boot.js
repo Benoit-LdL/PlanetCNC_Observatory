@@ -228,7 +228,7 @@
       airBtn.className = 'air-btn';
       airBtn.setAttribute('aria-expanded', 'false');
       airBtn.innerHTML = AIR_ICON;
-      bar.insertBefore(airBtn, bar.querySelector('.status'));
+      bar.insertBefore(airBtn, bar.querySelector('.status-stack'));
       airPanel = document.createElement('div');
       airPanel.className = 'air-panel';
       airPanel.hidden = true;
@@ -300,13 +300,13 @@
     shopBar.className = 'shop-bar';
     shopBar.setAttribute('role', 'group');
     shopBar.setAttribute('aria-label', 'Shop devices');
-    bar.insertBefore(shopBar, bar.querySelector('.topbar-gap') || bar.querySelector('.status'));
+    bar.insertBefore(shopBar, bar.querySelector('.topbar-gap') || bar.querySelector('.status-stack'));
     shopBtn = document.createElement('button');
     shopBtn.type = 'button';
     shopBtn.className = 'shop-btn';
     shopBtn.setAttribute('aria-expanded', 'false');
     shopBtn.innerHTML = shopIcon('plug');
-    bar.insertBefore(shopBtn, bar.querySelector('.air-btn') || bar.querySelector('.status'));
+    bar.insertBefore(shopBtn, bar.querySelector('.air-btn') || bar.querySelector('.status-stack'));
     shopPanel = document.createElement('div');
     shopPanel.className = 'shop-panel';
     shopPanel.hidden = true;
@@ -652,6 +652,74 @@
     });
   }
 
+  // ---- Viewers: under the status, how many browsers have the app open (observatory/viewers.py); a click
+  // lists them. The pages' HTML only has the status: the stack around both is made here, before the page shows.
+  var PEOPLE_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0"/>'
+    + '<path d="M15.5 4.7a3.5 3.5 0 0 1 0 6.6M18 14.2a6.5 6.5 0 0 1 3.5 5.8"/></svg>';
+  var VIEW_PAGES = { dashboard: 'Dashboard', surfacing: 'Surfacing', materials: 'Stock & Bit', settings: 'Settings',
+                     system: 'System', camera: 'Camera' };
+  var viewBtn = null, viewPanel = null, viewLast = null;
+  var statusEl = document.getElementById('status');
+  if (statusEl && statusEl.parentNode.classList.contains('topbar')) {
+    var stack = document.createElement('div');
+    stack.className = 'status-stack';
+    statusEl.parentNode.insertBefore(stack, statusEl);
+    stack.appendChild(statusEl);
+    viewBtn = document.createElement('button');
+    viewBtn.type = 'button';
+    viewBtn.className = 'viewers';
+    viewBtn.hidden = true;
+    viewBtn.setAttribute('aria-expanded', 'false');
+    viewBtn.innerHTML = PEOPLE_ICON + '<span></span>';
+    stack.appendChild(viewBtn);
+    viewPanel = document.createElement('div');
+    viewPanel.className = 'shop-panel viewers-panel';
+    viewPanel.hidden = true;
+    viewPanel.setAttribute('role', 'dialog');
+    viewPanel.setAttribute('aria-label', 'Viewers');
+    viewPanel.innerHTML = '<div class="sys-head"><h2>Viewers</h2></div><div class="viewer-list"></div>';
+    document.body.appendChild(viewPanel);
+    viewBtn.addEventListener('click', function () { openViewers(viewPanel.hidden); });
+    document.addEventListener('click', function (e) {
+      if (!viewPanel.hidden && !viewPanel.contains(e.target) && !viewBtn.contains(e.target)) openViewers(false);
+    });
+  }
+  function myViewerId() { try { return localStorage.getItem('viewerId'); } catch (e) { return null; } }
+  function ago(sec) {
+    sec = Math.max(0, sec);
+    return sec < 60 ? 'just now' : sec < 3600 ? Math.round(sec / 60) + ' min' : sec < 86400
+      ? Math.floor(sec / 3600) + ' h ' + Math.round(sec % 3600 / 60) + ' min' : Math.floor(sec / 86400) + ' d';
+  }
+  /** The viewers as rows: the browser, then the page, the address and for how long. Also used by the System page. */
+  window.viewerRows = function (v) {
+    var me = myViewerId();
+    return v.list.map(function (x) {
+      return '<div class="viewer-row' + (x.id === me ? ' me' : '') + '"><b>' + esc(x.agent || 'Unknown browser') + '</b>'
+        + '<small>' + esc([VIEW_PAGES[x.page] || '', x.ip, ago(v.now - x.since)].filter(Boolean).join(' · ')) + '</small></div>';
+    }).join('') || '<p class="viewer-none">Nobody</p>';
+  };
+  function openViewers(open) {
+    viewPanel.hidden = !open;
+    viewBtn.setAttribute('aria-expanded', String(!!open));
+    if (!open) return;
+    viewPanel.querySelector('.viewer-list').innerHTML = window.viewerRows(viewLast);
+    var bar = document.querySelector('.topbar').getBoundingClientRect(), r = viewBtn.getBoundingClientRect();
+    viewPanel.style.top = Math.round(bar.bottom + 8) + 'px';
+    viewPanel.style.left = innerWidth <= 700 ? ''
+      : Math.round(Math.max(8, Math.min(r.right - viewPanel.offsetWidth, innerWidth - viewPanel.offsetWidth - 8))) + 'px';
+  }
+  /** v = {list: state.viewers, now: state.server_time}, from nav.js. */
+  window.showViewers = function (v) {
+    if (!viewBtn || !v || !v.list) return;
+    viewLast = v;
+    var n = v.list.length;
+    viewBtn.hidden = false;
+    viewBtn.querySelector('span').textContent = n;
+    viewBtn.title = n + (n === 1 ? ' browser has' : ' browsers have') + ' the app open – click for the list';
+    viewBtn.setAttribute('aria-label', viewBtn.title);
+    if (!viewPanel.hidden) viewPanel.querySelector('.viewer-list').innerHTML = window.viewerRows(v);
+  };
+
   var c = null;
   try { c = JSON.parse(sessionStorage.getItem('topbar') || 'null'); } catch (e) { /* no storage */ }
   if (!c) return;
@@ -664,6 +732,7 @@
   if (c.pi) window.piGauges(c.pi);
   if (c.air) window.airGauges(c.air);
   if (c.shop) window.shopDevices(c.shop);
+  if (c.viewers) window.showViewers(c.viewers);
   if (c.estop) {
     // As last shown. Pressing it before this page's first update just asks the server, which
     // refuses when TNG isn't connected - the E-stop only ever switches TNG's E-stop on.
