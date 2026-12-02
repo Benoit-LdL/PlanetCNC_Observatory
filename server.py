@@ -25,6 +25,7 @@ This file only starts the server: main() reads the options and creates the parts
     surfacing.py   what the Surfacing page keeps: presets, bits, defaults, last program
     routes.py      what the features below add to the server: API paths, state fields, state hooks
     history.py     the job history and statistics (the History page)
+    maintenance.py maintenance reminders: spindle hours, bits, lubrication, filters
     gcode_meta.py  G-code files' size, tools, extents and thumbnail, for the Files tab
     demo.py        the simulated machine of --demo and dev mode
     util.py        small shared helpers
@@ -52,7 +53,7 @@ import subprocess
 import sys
 import threading
 
-from observatory import app, gcode_meta, history, system
+from observatory import app, gcode_meta, history, maintenance, system
 from observatory.air import AirQuality
 from observatory.app import APP_DIR, CONFIG, DATA_DIR, DEV_MODE
 from observatory.bridge import Hub, watch_bridge
@@ -172,6 +173,7 @@ def main():
     # Features that add their own API paths and state fields (observatory/routes.py)
     gcode_meta.setup()
     history.setup()
+    maintenance.setup()
 
     if args.demo:
         if not app.SYSTEM:

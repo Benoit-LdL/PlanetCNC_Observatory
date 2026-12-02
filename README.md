@@ -24,6 +24,8 @@ What it does:
 - Viewer count next to the status, with the list of browsers on the System page.
 - History page: every job with how it ended, its spindle RPM, spindle load and feed charts, the
   timelapse and a note; statistics per week and month.
+- Maintenance reminders on the History page (lubrication, dust collector, spindle, hours per bit),
+  also sent to Telegram.
 
 Deliberately left out:
 
@@ -81,7 +83,8 @@ Raspberry Pi
   internet; the Pi doesn't.
 
 Runtime files (not in git): `settings.json` (includes tokens/passwords,
-mode 600), `logs/`, `timelapses/`, `tuning.json`, `surfacing_*.json`.
+mode 600), `logs/`, `timelapses/`, `tuning.json`, `surfacing_*.json`, `history/`, `maintenance.json`,
+`gcode_cache/`.
 
 For development without a machine: `python dev/run.py` (fake TNG, Home
 Assistant and Telegram), see [dev/README.md](dev/README.md).

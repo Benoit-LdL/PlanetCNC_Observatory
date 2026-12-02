@@ -180,6 +180,14 @@ export function navOnState(s) {
     window.shopDevices?.(s.shop);
     saveTopbar({ shop: s.shop });
   }
+  // Maintenance due (maintenance.py: state.maintenance = {due: n, ...}): a dot on the History item
+  const hist = nav?.querySelector('[data-nav=history]');
+  if (hist && s && 'maintenance' in s) {
+    const due = s.maintenance?.due || 0;
+    hist.querySelector('.nav-dot').hidden = !due;
+    hist.title = 'Jobs, statistics and maintenance' + (due ? ` – ${due} maintenance task${due === 1 ? '' : 's'} due` : '');
+    saveTopbar({ maint: !!due });
+  }
   const link = nav?.querySelector('[data-nav=system]');
   if (!link || !s) return;
   const appN = s.update?.behind || 0, osN = s.os_updates || 0;

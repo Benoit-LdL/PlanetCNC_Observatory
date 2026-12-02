@@ -271,5 +271,9 @@ dev/data/
 # Job history and statistics (observatory/history.py), saved on the Pi
 history/
 
+# Maintenance reminders and what was last done (observatory/maintenance.py), saved on the Pi
+maintenance.json
+maintenance.json.tmp
+
 # G-code details and thumbnails of the Files folder, made again when a file changes (observatory/gcode_meta.py)
 gcode_cache/

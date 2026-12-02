@@ -38,4 +38,5 @@ HA = None              # Home Assistant over MQTT
 AIR = None             # the air quality, from Home Assistant
 SHOP = None            # the shop devices (plugs, lights, fans), from Home Assistant
 HISTORY = None         # the job history and statistics (history.py)
+MAINTENANCE = None     # the maintenance reminders (maintenance.py)
 UPDATES_OFF_REASON = "updates are not available"   # why UPDATER is None
