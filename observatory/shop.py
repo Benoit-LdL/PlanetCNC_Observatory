@@ -1,6 +1,7 @@
 """Shop devices: switches, lights and fans that Home Assistant knows (a smart plug for the dust extraction,
 the lights, an air filter), chosen in Settings > Home Assistant and switched from the dashboard. The app
-only switches the devices chosen there, and only on or off: automations belong in Home Assistant."""
+only switches the devices chosen there, on or off, and sets a fan's preset (an air purifier's Auto, Sleep...)
+among those Home Assistant offers: automations belong in Home Assistant."""
 
 import re
 import threading
@@ -30,6 +31,17 @@ SHOP_POLL = 5.0          # the devices' state is read this often
 SHOP_FAST = 1.0          # ...and this often for SHOP_FAST_FOR seconds after a switch, until it shows
 SHOP_FAST_FOR = 8.0
 SHOP_ENTITY = re.compile(r"^(%s)\.[a-z0-9_]+$" % "|".join(SHOP_DOMAINS))
+SHOP_PRESETS_MAX = 12    # a fan's preset modes shown (attribute preset_modes), each at most SHOP_PRESET_LEN long
+SHOP_PRESET_LEN = 40
+
+
+def fan_presets(attrs):
+    """A fan's preset modes and the current one, from its Home Assistant attributes: ([str], str or None)."""
+    modes = attrs.get("preset_modes")
+    modes = [m for m in modes if isinstance(m, str) and 0 < len(m) <= SHOP_PRESET_LEN][:SHOP_PRESETS_MAX] \
+        if isinstance(modes, list) else []
+    mode = attrs.get("preset_mode")
+    return modes, mode if isinstance(mode, str) and mode in modes else None
 
 
 def mdi_path(icon):
@@ -115,7 +127,9 @@ class ShopDevices:
     them on and off."""
 
     def __init__(self):
-        self.states = {}       # entity id -> {"state": "on"/"off"/"unavailable"/..., "name": str, "pct": int or None}
+        # entity id -> {"state": "on"/"off"/"unavailable"/..., "name": str, "pct": int or None,
+        #               "presets": [str] (a fan's preset modes, else []), "preset": str or None}
+        self.states = {}
         self.updated = 0.0
         self.error = ""
         self.fast_until = 0.0
@@ -148,13 +162,16 @@ class ShopDevices:
                     except RuntimeError as e:
                         if "HTTP 404" not in str(e):
                             raise
-                        states[eid] = {"state": "missing", "name": "", "pct": None}
+                        states[eid] = {"state": "missing", "name": "", "pct": None, "presets": [], "preset": None}
                         continue
                     attrs = st.get("attributes") or {}
-                    pct = attrs.get("percentage") if eid.startswith("fan.") else None
+                    fan = eid.startswith("fan.")
+                    pct = attrs.get("percentage") if fan else None
+                    presets, preset = fan_presets(attrs) if fan else ([], None)
                     states[eid] = {"state": str(st.get("state") or "unknown"),
                                    "name": str(attrs.get("friendly_name") or ""),
-                                   "pct": round(pct) if isinstance(pct, (int, float)) else None}
+                                   "pct": round(pct) if isinstance(pct, (int, float)) else None,
+                                   "presets": presets, "preset": preset}
                 if gen != self.gen:
                     return False
                 changed = states != self.states or self.error
@@ -199,14 +216,35 @@ class ShopDevices:
         self.wake.set()
         return device["name"] or self.states.get(entity, {}).get("name") or entity
 
+    def set_preset(self, entity, preset):
+        """Set a shop fan's preset mode (one of those Home Assistant lists for it); a fan that is off is turned on
+        in it. Raises ValueError (not a shop fan, or not one of its presets) or RuntimeError (Home Assistant).
+        Returns the device's name."""
+        device = next((d for d in self.devices() if d["entity"] == entity), None)
+        if not device:
+            raise ValueError("%s isn't a shop device (Settings > Home Assistant)" % entity)
+        if not ha_configured():
+            raise RuntimeError("Home Assistant isn't set up")
+        presets = self.states.get(entity, {}).get("presets") or []
+        if not presets:
+            raise ValueError("%s has no presets in Home Assistant" % entity)
+        if preset not in presets:
+            raise ValueError("%s has no preset %s (it has: %s)" % (entity, preset or '""', ", ".join(presets)))
+        service = "turn_on" if self.states.get(entity, {}).get("state") == "off" else "set_preset_mode"
+        ha_request("/api/services/fan/" + service, {"entity_id": entity, "preset_mode": preset})
+        self.fast_until = time.time() + SHOP_FAST_FOR
+        self.wake.set()
+        return device["name"] or self.states.get(entity, {}).get("name") or entity
+
     def view(self):
         """For the dashboard; None when there are no devices or no Home Assistant."""
         devices = self.devices()
         if not ha_configured() or not devices:
             return None
+        blank = {"presets": []}
         return {"devices": [dict(d, name=d["name"] or self.states.get(d["entity"], {}).get("name") or d["entity"],
-                                 state=self.states.get(d["entity"], {}).get("state"),
-                                 pct=self.states.get(d["entity"], {}).get("pct"))
+                                 **{k: self.states.get(d["entity"], blank).get(k)
+                                    for k in ("state", "pct", "presets", "preset")})
                             for d in devices],
                 "error": self.error, "read": bool(self.updated)}
 

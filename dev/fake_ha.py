@@ -1,5 +1,5 @@
 """A stand-in for Home Assistant, for dev mode (dev/run.py): the REST API the app uses (states and the
-turn_on / turn_off services), with a SEN55 air-quality sensor and a few shop devices, and a page to change them:
+turn_on / turn_off services, and a fan's set_preset_mode), with a SEN55 air-quality sensor and a few shop devices, and a page to change them:
 
     python dev/fake_ha.py [port]        (dev/run.py starts it on the dashboard's port + 1)
 
@@ -28,7 +28,8 @@ STATES = {
     SEN + "humidity": {"state": "47", "attributes": {"unit_of_measurement": "%", "friendly_name": "Humidity"}},
     SEN + "voc": {"state": "98", "attributes": {"friendly_name": "VOC"}},
     SEN + "nox": {"state": "1", "attributes": {"friendly_name": "NOx"}},
-    "fan.air_filter": {"state": "off", "attributes": {"friendly_name": "Air filter", "percentage": 0, "icon": "mdi:air-filter"}},
+    "fan.air_filter": {"state": "off", "attributes": {"friendly_name": "Air filter", "percentage": 0, "icon": "mdi:air-filter",
+                                                      "preset_modes": ["Auto", "Sleep", "Turbo"], "preset_mode": None}},
     "switch.dust_extractor_plug": {"state": "off", "attributes": {"friendly_name": "Dust extractor plug", "icon": "mdi:vacuum"}},
     "light.shop_ceiling": {"state": "on", "attributes": {"friendly_name": "Shop ceiling"}},
     "switch.compressor": {"state": "unavailable", "attributes": {"friendly_name": "Compressor", "icon": "mdi:air-compressor"}},
@@ -117,9 +118,11 @@ class Handler(BaseHTTPRequestHandler):
         if parts[:2] == ["api", "services"] and len(parts) == 4:
             if not self._api_ok():
                 return
-            domain, service, eid = parts[2], parts[3], self._body().get("entity_id")
+            body = self._body()
+            domain, service, eid = parts[2], parts[3], body.get("entity_id")
             with LOCK:
-                CALLS.append({"t": time.strftime("%H:%M:%S"), "call": "%s.%s" % (domain, service), "entity": eid})
+                CALLS.append({"t": time.strftime("%H:%M:%S"), "call": "%s.%s" % (domain, service),
+                              "entity": eid + (" (%s)" % body["preset_mode"] if body.get("preset_mode") else "")})
                 st = STATES.get(eid)
                 if not st or not eid.startswith(domain + "."):
                     self._send(400, {"message": "unknown entity %s" % eid})
@@ -127,7 +130,11 @@ class Handler(BaseHTTPRequestHandler):
                 if st["state"] == "unavailable":
                     self._send(500, {"message": "%s is unavailable" % eid})
                     return
-            on = service == "turn_on" or (service == "toggle" and st["state"] == "off")
+                preset = body.get("preset_mode")
+                if preset is not None and preset not in (st["attributes"].get("preset_modes") or []):
+                    self._send(400, {"message": "%s has no preset mode %s" % (eid, preset)})
+                    return
+            on = service in ("turn_on", "set_preset_mode") or (service == "toggle" and st["state"] == "off")
 
             def later():
                 time.sleep(SWITCH_DELAY)
@@ -136,6 +143,8 @@ class Handler(BaseHTTPRequestHandler):
                         STATES[eid]["state"] = "on" if on else "off"
                         if eid.startswith("fan."):
                             STATES[eid]["attributes"]["percentage"] = 66 if on else 0
+                            if preset is not None:
+                                STATES[eid]["attributes"]["preset_mode"] = preset
             threading.Thread(target=later, daemon=True).start()
             self._send(200, [])
         elif self.path == "/dev/set":   # from the page
@@ -209,7 +218,7 @@ async function load() {
   }
   const devs = Object.entries(d.states).filter(([k]) => !k.startsWith('sensor.'));
   document.getElementById('dev').innerHTML = devs.map(([k, st]) => `<tr><td>${esc(st.attributes.friendly_name || k)}<br><code>${esc(k)}</code></td>`
-    + `<td class="state ${st.state}">${esc(st.state)}${st.attributes.percentage ? ' · ' + st.attributes.percentage + ' %' : ''}</td></tr>`
+    + `<td class="state ${st.state}">${esc(st.state)}${st.attributes.preset_mode ? ' · ' + esc(st.attributes.preset_mode) : ''}${st.attributes.percentage ? ' · ' + st.attributes.percentage + ' %' : ''}</td></tr>`
     + `<tr><td colspan="2" style="border-top:0"><div class="row" style="margin:0 0 4px">`
     + ['on', 'off', 'unavailable'].map((s) => `<button data-entity="${esc(k)}" data-state="${s}" class="${st.state === s ? 'on' : ''}">${s}</button>`).join('')
     + `<button data-remove="${esc(k)}">remove</button></div></td></tr>`).join('')

@@ -213,6 +213,10 @@ class Handler(BaseHTTPRequestHandler):
             if self._require_writer():
                 self._shop_switch()
             return
+        if path == "/api/shop/preset":
+            if self._require_writer():
+                self._shop_preset()
+            return
         if path == "/api/tng/open":
             if self._require_writer():
                 self._tng_open()
@@ -720,6 +724,26 @@ class Handler(BaseHTTPRequestHandler):
         log_shop.info("%s turned %s from %s", entity, "on" if on else "off", self.client_address[0])
         app.HUB.log("info", "%s turned %s" % (name, "on" if on else "off"))
         self._json(200, {"ok": True, "message": "%s turned %s" % (name, "on" if on else "off")})
+
+    def _shop_preset(self):
+        try:
+            data = json.loads(self._read_body() or b"{}")
+        except ValueError:
+            self._json(400, {"ok": False, "message": "invalid json"})
+            return
+        entity, preset = str(data.get("entity") or ""), str(data.get("preset") or "")
+        try:
+            name = app.SHOP.set_preset(entity, preset) if app.SHOP else None
+        except ValueError as e:
+            self._json(400, {"ok": False, "message": str(e)})
+            return
+        except RuntimeError as e:
+            log_shop.warning("preset %s %s: %s", entity, preset, e)
+            self._json(502, {"ok": False, "message": str(e)})
+            return
+        log_shop.info("%s set to %s from %s", entity, preset, self.client_address[0])
+        app.HUB.log("info", "%s set to %s" % (name, preset))
+        self._json(200, {"ok": True, "message": "%s set to %s" % (name, preset)})
 
     def _settings_view(self):
         return {"ok": True, "name": SETTINGS["name"],

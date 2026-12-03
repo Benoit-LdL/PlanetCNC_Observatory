@@ -467,6 +467,14 @@ input.bad { border-color: var(--md-error) !important; box-shadow: inset 0 0 0 1p
 .shop-chip[data-state="pending"] { animation: chip-wait 1s ease-in-out infinite alternate; }
 .shop-chip[data-state="bad"] { border-style: dashed; color: var(--md-on-surface-variant); opacity: .7; }
 .shop-more { padding: 0 12px; color: var(--md-on-surface-variant); }
+/* A fan with presets: its chip in two halves, switch | preset, which opens the list under it */
+.shop-group { display: inline-flex; flex: none; }
+.shop-group[hidden] { display: none; }
+.shop-group > .shop-chip:first-child { border-top-right-radius: 0; border-bottom-right-radius: 0; }
+.shop-preset-btn { gap: 2px; margin-left: -1px; padding: 0 6px 0 10px; border-top-left-radius: 0; border-bottom-left-radius: 0; }
+.shop-preset-btn span { max-width: 9em; overflow: hidden; text-overflow: ellipsis; }
+.shop-preset-btn svg { width: 16px; height: 16px; color: inherit; transition: transform .15s; }
+.shop-preset-btn[aria-expanded="true"] svg { transform: rotate(180deg); }
 @keyframes chip-wait { to { opacity: .45; } }
 .shop-btn { display: none; }
 /* The list: under the "+N" chip, or across the screen on a phone */
@@ -529,6 +537,19 @@ input.bad { border-color: var(--md-error) !important; box-shadow: inset 0 0 0 1p
   .shop-spin { transform-box: fill-box; transform-origin: center; }
   :is(.shop-dev, .shop-chip)[data-state="on"] .shop-spin { animation: spin 1.4s linear infinite; }
 }
+/* A fan's presets, under its row in the list, lined up with its name */
+.shop-presets { display: flex; flex-wrap: wrap; gap: 6px; padding: 0 8px 8px 60px; }
+.shop-preset { height: 32px; padding: 0 12px; border: 1px solid var(--md-outline); border-radius: 8px; background: transparent;
+               color: var(--md-on-surface); font: 500 13px/18px var(--font); cursor: pointer; transition: background .2s, color .2s, border-color .2s; }
+.shop-preset:hover:not(:disabled) { background: var(--md-surface-container-highest); }
+.shop-preset:focus-visible { outline: 2px solid var(--md-primary); outline-offset: 1px; }
+.shop-preset[aria-pressed="true"] { border-color: var(--md-primary); background: var(--md-secondary-container, var(--md-surface-container-highest));
+                                     color: var(--md-on-secondary-container, var(--md-on-surface)); box-shadow: inset 0 0 0 1px var(--md-primary); }
+.shop-preset[data-state="on"] { border-color: var(--md-success); background: var(--md-success-container); color: var(--md-on-success-container);
+                                box-shadow: inset 0 0 0 1px var(--md-success); }
+.shop-preset[data-state="pending"] { animation: chip-wait 1s ease-in-out infinite alternate; }
+.shop-preset:disabled { cursor: default; }
+.shop-preset:disabled:not([aria-pressed="true"]) { opacity: .38; }
 .shop-msg { margin: 4px 8px; font-size: 13px; line-height: 18px; color: var(--md-error); }
 .shop-msg:empty { display: none; }
 

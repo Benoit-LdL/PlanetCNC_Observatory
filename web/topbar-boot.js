@@ -270,9 +270,11 @@
   // ---- Shop devices (Home Assistant; chosen in Settings > Home Assistant > Shop devices), switched from the
   // top bar on every page. On a computer: a chip per device after the machine's name, lit while it is on; a
   // click switches it. Those that don't fit fold into a "+N" chip that opens the list. On a phone: a plug
-  // button next to the air button, opening the list under the top bar. shop = state.shop as the server sends
-  // it, {devices: [{entity, name, icon, state, pct}], error}, or null when none are set up (nav.js passes it
-  // on). The server only switches the devices in that list (ShopDevices in observatory/shop.py).
+  // button next to the air button, opening the list under the top bar. A fan with presets in Home Assistant
+  // (an air purifier's Auto, Sleep...) has them as buttons under it in the list, and on a computer a second
+  // half to its chip, showing the preset, that opens the list under it. shop = state.shop as the server sends
+  // it, {devices: [{entity, name, icon, state, pct, presets, preset}], error}, or null when none are set up
+  // (nav.js passes it on). The server only switches the devices in that list (ShopDevices in observatory/shop.py).
   var SHOP_ICONS = {
     plug: { label: 'Plug', svg: '<path d="M9 3v5M15 3v5"/><path d="M6 8h12v3a6 6 0 0 1-12 0z"/><path d="M12 17v4"/>' },
     fan: { label: 'Fan', svg: '<g class="shop-spin"><circle cx="12" cy="12" r="1.5"/>'
@@ -286,12 +288,15 @@
   function shopIcon(key) { return '<svg viewBox="0 0 24 24" aria-hidden="true">' + (SHOP_ICONS[key] || SHOP_ICONS.plug).svg + '</svg>'; }
   var SHOP_PENDING_FOR = 8000;   // after a switch, wait this long for Home Assistant to show the new state
   var shopBar = null, shopMore = null, shopBtn = null, shopPanel = null, shopToast = null;
-  var shopLast = null, shopShape = '', shopToastTimer = 0;
+  var shopLast = null, shopShape = '', shopToastTimer = 0, shopFrom = null;
   var shopPending = {};          // entity -> {on, until}: switched here, the new state not seen yet
+  var shopPresetPending = {};    // entity -> {preset, until}: a preset chosen here, not seen yet
+  var CARET = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 10l5 5 5-5"/></svg>';
 
-  function shopStateText(d, p) {
+  function shopStateText(d, p, pp) {
+    if (pp) return 'Setting ' + pp.preset + '…';
     if (p) return p.on ? 'Turning on…' : 'Turning off…';
-    if (d.state === 'on') return d.pct != null ? 'On · ' + d.pct + ' %' : 'On';
+    if (d.state === 'on') return 'On' + (d.preset ? ' · ' + d.preset : '') + (d.pct != null ? ' · ' + d.pct + ' %' : '');
     if (d.state === 'off') return 'Off';
     if (d.state == null) return '…';
     if (d.state === 'missing') return 'Not found in Home Assistant';
@@ -321,16 +326,25 @@
     shopBar.addEventListener('click', function (e) {
       var chip = e.target.closest('.shop-chip');
       if (!chip) return;
-      if (chip === shopMore) { openShopPanel(shopPanel.hidden, shopMore); return; }
+      if (chip.hasAttribute('aria-haspopup')) {   // "+N", or a fan's preset half: the list, under it
+        openShopPanel(shopPanel.hidden || shopFrom !== chip, chip);
+        return;
+      }
       shopSwitch(chip.getAttribute('data-entity'), chip.getAttribute('aria-pressed') !== 'true', chip);
     });
     shopPanel.addEventListener('change', function (e) {
       var row = e.target.closest('.shop-dev');
       if (row) shopSwitch(row.getAttribute('data-entity'), e.target.checked, row);
     });
+    shopPanel.addEventListener('click', function (e) {
+      var b = e.target.closest('.shop-preset');
+      if (b && !b.disabled && b.getAttribute('aria-pressed') !== 'true') {
+        shopPreset(b.parentNode.getAttribute('data-entity'), b.getAttribute('data-preset'), b);
+      }
+    });
     document.addEventListener('click', function (e) {   // a click elsewhere closes the list
       if (!shopPanel.hidden && !shopPanel.contains(e.target) && !shopBtn.contains(e.target)
-          && !(shopMore && shopMore.contains(e.target))) openShopPanel(false);
+          && !e.target.closest('.shop-bar [aria-haspopup]')) openShopPanel(false);
     });
     document.addEventListener('keydown', function (e) { if (e.key === 'Escape') openShopPanel(false); });
     addEventListener('resize', function () { shopFit(); openShopPanel(false); });
@@ -338,24 +352,30 @@
   function openShopPanel(open, from) {
     if (!shopPanel) return;
     shopPanel.hidden = !open;
+    shopFrom = open ? from : null;
     shopBtn.setAttribute('aria-expanded', String(!!open && from === shopBtn));
-    if (shopMore) shopMore.setAttribute('aria-expanded', String(!!open && from === shopMore));
+    var openers = shopBar.querySelectorAll('[aria-haspopup]');
+    for (var i = 0; i < openers.length; i++) openers[i].setAttribute('aria-expanded', String(!!open && from === openers[i]));
     if (!open) return;
     if (shopToast) shopToast.hidden = true;   // the list says it from now on
     var top = document.querySelector('.topbar').getBoundingClientRect().bottom + 8;
     shopPanel.style.top = Math.round(top) + 'px';
-    // On a computer, under the "+N" chip; on a phone (style.css), across the screen like the air panel
-    if (from === shopMore) {
-      var r = shopMore.getBoundingClientRect();
+    // On a computer, under the "+N" chip or the preset half; on a phone (style.css), across the screen like the air panel
+    if (from && shopBar.contains(from)) {
+      var r = from.getBoundingClientRect();
       shopPanel.style.left = Math.round(Math.max(8, Math.min(r.left, innerWidth - shopPanel.offsetWidth - 8))) + 'px';
     } else {
       shopPanel.style.left = '';
     }
+    // Opened from a fan's preset half: its presets, ready for the keyboard
+    var ent = from && from.getAttribute('data-preset-for');
+    var cur = ent && shopPanel.querySelector('.shop-presets[data-entity="' + ent + '"] .shop-preset[aria-pressed="true"]');
+    if (cur && !cur.disabled) cur.focus();
   }
   /** Fold the chips that don't fit into the "+N" chip (on a computer; on a phone the bar isn't shown). */
   function shopFit() {
     if (!shopBar || shopBar.hidden || !shopBar.offsetParent) return;
-    var chips = shopBar.querySelectorAll('.shop-chip:not(.shop-more)');
+    var chips = Array.prototype.filter.call(shopBar.children, function (el) { return el !== shopMore; });   // a chip, or a fan's two halves
     for (var i = 0; i < chips.length; i++) chips[i].hidden = false;
     shopMore.hidden = true;
     var n = chips.length;
@@ -404,6 +424,29 @@
       else shopPanel.querySelector('.shop-msg').textContent = '';
     }, function () { fail('the Raspberry Pi is not reachable'); });
   }
+  /** Set a fan's preset; an off fan is turned on with it (the server does both in one call). */
+  function shopPreset(entity, preset, el) {
+    var d = shopLast && shopLast.devices.filter(function (x) { return x.entity === entity; })[0];
+    shopPresetPending[entity] = { preset: preset, until: Date.now() + SHOP_PENDING_FOR };
+    if (d && d.state === 'off') shopPending[entity] = { on: true, until: Date.now() + SHOP_PENDING_FOR };
+    if (shopLast) window.shopDevices(shopLast);
+    var fail = function (why) {
+      delete shopPresetPending[entity];
+      delete shopPending[entity];
+      if (shopLast) window.shopDevices(shopLast);
+      var t = 'Could not set ' + (d ? d.name : entity) + ' to ' + preset + ': ' + why;
+      shopSay(t.charAt(0).toUpperCase() + t.slice(1) + (/[.!?]$/.test(t) ? '' : '.'), el);
+    };
+    fetch('/api/shop/preset', {
+      method: 'POST', headers: { 'X-CNC-Control': '1', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ entity: entity, preset: preset }),
+    }).then(function (r) {
+      return r.json().catch(function () { return { ok: false, message: 'HTTP ' + r.status }; });
+    }).then(function (res) {
+      if (!res.ok) fail(res.message || 'failed');
+      else shopPanel.querySelector('.shop-msg').textContent = '';
+    }, function () { fail('the Raspberry Pi is not reachable'); });
+  }
   window.shopDevices = function (shop) {
     var bar = document.querySelector('.topbar');
     if (!bar || !document.getElementById('pagenav')) return;
@@ -422,28 +465,42 @@
       var p0 = shopPending[eid], d0 = shop.devices.filter(function (x) { return x.entity === eid; })[0];
       if (!d0 || now > p0.until || d0.state === (p0.on ? 'on' : 'off')) delete shopPending[eid];
     }
-    var shape = JSON.stringify(shop.devices.map(function (d) { return [d.entity, d.name, d.icon]; }));
+    for (var pid in shopPresetPending) {
+      var q0 = shopPresetPending[pid], e0 = shop.devices.filter(function (x) { return x.entity === pid; })[0];
+      if (!e0 || now > q0.until || e0.preset === q0.preset) delete shopPresetPending[pid];
+    }
+    var shape = JSON.stringify(shop.devices.map(function (d) { return [d.entity, d.name, d.icon, d.presets || []]; }));
     var list = shopPanel.querySelector('.shop-devs');
     if (shape !== shopShape) {
       shopShape = shape;
+      var wasOpen = !shopPanel.hidden;
       shopBar.innerHTML = shop.devices.map(function (d) {
-        return '<button type="button" class="shop-chip" data-entity="' + esc(d.entity) + '">' + shopIcon(d.icon)
+        var chip = '<button type="button" class="shop-chip" data-entity="' + esc(d.entity) + '">' + shopIcon(d.icon)
           + '<span>' + esc(d.name) + '</span></button>';
+        if (!(d.presets || []).length) return chip;
+        return '<span class="shop-group">' + chip + '<button type="button" class="shop-chip shop-preset-btn" data-preset-for="'
+          + esc(d.entity) + '" aria-haspopup="dialog" aria-expanded="false"><span></span>' + CARET + '</button></span>';
       }).join('') + '<button type="button" class="shop-chip shop-more" aria-haspopup="dialog" hidden></button>';
       shopMore = shopBar.querySelector('.shop-more');
+      if (wasOpen && shopFrom && !shopBar.contains(shopFrom) && shopFrom !== shopBtn) openShopPanel(false);   // its chip is gone
       list.innerHTML = shop.devices.map(function (d) {
+        var presets = d.presets || [];
         return '<label class="shop-dev" data-entity="' + esc(d.entity) + '"><span class="shop-ic">' + shopIcon(d.icon) + '</span>'
           + '<span class="shop-txt"><b>' + esc(d.name) + '</b><small></small></span>'
-          + '<input type="checkbox" role="switch" aria-label="' + esc(d.name) + '"></label>';
+          + '<input type="checkbox" role="switch" aria-label="' + esc(d.name) + '"></label>'
+          + (presets.length ? '<div class="shop-presets" role="group" aria-label="' + esc(d.name) + ' preset" data-entity="' + esc(d.entity) + '">'
+            + presets.map(function (m) {
+              return '<button type="button" class="shop-preset" data-preset="' + esc(m) + '">' + esc(m) + '</button>';
+            }).join('') + '</div>' : '');
       }).join('');
     }
     var anyOn = false;
     for (var i = 0; i < shop.devices.length; i++) {
-      var d = shop.devices[i], p = shopPending[d.entity];
+      var d = shop.devices[i], p = shopPending[d.entity], pp = shopPresetPending[d.entity];
       var usable = !shop.error && (d.state === 'on' || d.state === 'off');
       var on = p ? p.on : d.state === 'on';
       var state = p ? 'pending' : usable ? d.state : 'bad';
-      var text = shop.error ? 'Home Assistant not reachable' : shopStateText(d, p);
+      var text = shop.error ? 'Home Assistant not reachable' : shopStateText(d, p, pp);
       anyOn = anyOn || d.state === 'on';
       var chip = shopBar.querySelector('.shop-chip[data-entity="' + d.entity + '"]');
       chip.setAttribute('data-state', state);
@@ -457,6 +514,22 @@
       input.disabled = !usable || !!p;
       row.querySelector('small').textContent = text;
       row.title = d.entity;
+      var group = list.querySelector('.shop-presets[data-entity="' + d.entity + '"]');
+      if (group) {
+        var preset = pp ? pp.preset : d.preset, pbs = group.querySelectorAll('.shop-preset');
+        for (var j = 0; j < pbs.length; j++) {
+          var mine = pbs[j].getAttribute('data-preset') === preset;
+          pbs[j].setAttribute('aria-pressed', String(mine));
+          pbs[j].setAttribute('data-state', mine ? (pp ? 'pending' : on ? 'on' : 'off') : '');
+          pbs[j].disabled = !usable || !!p || !!pp;
+          pbs[j].title = mine ? (pp ? 'Setting it…' : 'The preset' + (on ? '' : ' (when on)')) : on ? 'Switch to ' + pbs[j].getAttribute('data-preset') : 'Turn on in ' + pbs[j].getAttribute('data-preset');
+        }
+        var half = shopBar.querySelector('.shop-preset-btn[data-preset-for="' + d.entity + '"]');
+        half.querySelector('span').textContent = preset || 'Preset';
+        half.setAttribute('data-state', state);
+        half.disabled = !usable;
+        half.title = d.name + ' preset' + (preset ? ': ' + preset : '') + (usable ? ' – click to choose' : '');
+      }
     }
     shopBtn.classList.toggle('on', anyOn);
     shopBtn.title = 'Shop devices' + (anyOn ? ' (some on)' : '');

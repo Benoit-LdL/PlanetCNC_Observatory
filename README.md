@@ -231,7 +231,7 @@ feed, Pi health, network, and app version. Read-only. Plain MQTT, no TLS.
 
 - **Air quality:** the SEN55 entity prefix (e.g. `sensor.smart_sen55`). Shows
   PM, VOC, NOx rings in the menu, with alerts.
-- **Shop devices:** pick up to 12 switches, lights or fans to toggle from the top bar.
+- **Shop devices:** pick up to 12 switches, lights or fans to toggle from the top bar. A fan with presets in Home Assistant (an air purifier's Auto, Sleep, Turbo...) also gets its presets there.
 
 **Camera.** Add an **MJPEG IP Camera** integration with
 `http://<pi-address>:8080/api/camera.mjpg` and `/api/camera.jpg` as still image
