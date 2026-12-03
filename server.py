@@ -54,7 +54,7 @@ import subprocess
 import sys
 import threading
 
-from observatory import app, gcode_meta, history, maintenance, system
+from observatory import app, gcode_meta, history, maintenance, routes, system
 from observatory.air import AirQuality
 from observatory.app import APP_DIR, CONFIG, DATA_DIR, DEV_MODE
 from observatory.bridge import Hub, watch_bridge
@@ -164,6 +164,7 @@ def main():
     app.HA = HomeAssistant(args.port)
     app.AIR = AirQuality()
     app.SHOP = ShopDevices()
+    routes.STATE_HOOKS.append(app.SHOP.on_state)   # its job automations (turn on at a job, off after)
     # Features that add their own API paths and state fields (observatory/routes.py)
     gcode_meta.setup()
     history.setup()

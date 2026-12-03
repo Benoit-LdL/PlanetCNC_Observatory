@@ -518,10 +518,15 @@ $('airEntsBtn').addEventListener('click', () => {
 
 // ---------------------------------------------------------------- Home Assistant: shop devices
 
-let shopDevices = [];     // as saved: [{entity, name, icon, path}] (path: the drawing of an mdi: icon)
+// as saved: [{entity, name, icon, path, job_on, job_preset, job_off}] (path: the drawing of an mdi: icon;
+// job_*: what it does when a job runs, see ShopDevices in observatory/shop.py)
+let shopDevices = [];
 let shopMax = 12;
-let shopChoices = null;   // Home Assistant's switches, lights and fans: [{entity, name, state, icon}]; null: not loaded
+let shopChoices = null;   // Home Assistant's switches, lights and fans: [{entity, name, state, icon, presets}]; null: not loaded
 let shopChoicesError = '';
+let shopChoicesAsked = false;
+// "Turn off after the job": minutes after it ends (0: at once)
+const JOB_OFF_MINUTES = [0, 1, 2, 5, 10, 15, 20, 30, 45, 60, 90, 120];
 let shopDraft = null;     // the device being added: {entity, name, icon, haIcon}, shown before Add
 const SHOP_DOMAIN_NAMES = { switch: 'Switches', light: 'Lights', fan: 'Fans', input_boolean: 'Helpers (on/off)' };
 const MDI_NAME = /^mdi:[a-z0-9]+(?:-[a-z0-9]+)*$/;
@@ -554,8 +559,29 @@ async function shopIconFetch(name) {
 const iconBtn = (icon) => `<button class="shop-ic-btn" type="button" data-act="icon" aria-expanded="false"`
   + ` title="Icon: ${esc(iconLabel(icon))} – change it" aria-label="Icon: ${esc(iconLabel(icon))}">${shopIcon(icon)}</button>`;
 
+/** A device's job automation: on when a job starts (a fan in one of its presets), off when it ends or later. */
+function jobHtml(x) {
+  const presets = [...(shopChoice(x.entity)?.presets || [])];
+  if (x.job_preset && !presets.includes(x.job_preset)) presets.push(x.job_preset);
+  const on = x.job_on ? (x.job_preset ? 'preset:' + x.job_preset : 'on') : '';
+  const offs = JOB_OFF_MINUTES.includes(x.job_off) || x.job_off == null ? JOB_OFF_MINUTES
+    : [...JOB_OFF_MINUTES, x.job_off].sort((a, b) => a - b);
+  const opt = (v, label, cur) => `<option value="${esc(v)}"${v === cur ? ' selected' : ''}>${esc(label)}</option>`;
+  return '<span class="shop-job-lbl">When a job runs</span>'
+    + `<select data-job="on" aria-label="When a job starts">${opt('', 'Nothing at the start', on)}${opt('on', 'Turn on', on)}`
+    + presets.map((p) => opt('preset:' + p, `Turn on in ${p}`, on)).join('') + '</select>'
+    + `<select data-job="off" aria-label="When the job ends">${opt('', 'Leave it after', x.job_off == null ? '' : String(x.job_off))}`
+    + offs.map((m) => opt(String(m), m ? `Off ${m} min after` : 'Off at the end', x.job_off == null ? '' : String(x.job_off))).join('')
+    + '</select>';
+}
+
 function renderShop(d) {
   if (!d.shop_devices) return;
+  // The fans' presets for "Turn on in…": Home Assistant's list of devices, once
+  if (haOn && shopChoices === null && !shopChoicesAsked) {
+    shopChoicesAsked = true;
+    shopChoicesLoad();
+  }
   shopMax = d.shop_max || shopMax;
   for (const x of d.shop_devices) shopIconAdd(x.icon, x.path);
   const list = $('shopSet');
@@ -567,7 +593,8 @@ function renderShop(d) {
       + `<input class="shop-set-name" value="${esc(x.name)}" placeholder="${esc(shopName(x.entity) || x.entity)}" maxlength="40" spellcheck="false" aria-label="Name on the dashboard">`
       + `<button class="icon-btn" type="button" data-act="up" title="Move up"${i ? '' : ' disabled'}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6"/></svg></button>`
       + `<button class="icon-btn" type="button" data-act="remove" title="Remove from the dashboard"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button>`
-      + `<code title="${esc(x.entity)}">${esc(x.entity)}</code></li>`).join('');
+      + `<code title="${esc(x.entity)}">${esc(x.entity)}</code>`
+      + `<div class="shop-job">${jobHtml(x)}</div></li>`).join('');
   }
   renderShopAdd();
 }
@@ -617,12 +644,18 @@ async function shopChoicesLoad() {
     const x = shopDevices[input.closest('li').dataset.i];
     if (x) input.placeholder = shopName(x.entity) || x.entity;
   }
+  // ...and the fans' presets, for "Turn on in…"
+  for (const job of $('shopSet').querySelectorAll('.shop-job')) {
+    const x = shopDevices[job.closest('li').dataset.i];
+    if (x && !job.contains(document.activeElement)) job.innerHTML = jobHtml(x);
+  }
   renderShopAdd();
 }
 
 async function shopSave(devices, done) {
   if ($('shopSet').contains(anchor)) anchor = $('shopSet');   // the list is drawn again: the message goes below it
-  const res = await settingsSave({ shop_devices: devices.map(({ entity, name, icon }) => ({ entity, name, icon })) });
+  const res = await settingsSave({ shop_devices: devices.map(({ entity, name, icon, job_on, job_preset, job_off }) =>
+    ({ entity, name, icon, job_on, job_preset, job_off })) });
   if (res.ok && done) setMessage(done, 'ok');
   return res;
 }
@@ -685,11 +718,25 @@ $('shopNew').addEventListener('keydown', (e) => {
 // ---- The devices on the dashboard: name, icon, order, remove
 
 $('shopSet').addEventListener('change', (e) => {
-  const li = e.target.closest('li');
-  if (!li || !e.target.matches('.shop-set-name')) return;
+  const li = e.target.closest('li[data-i]');
+  if (!li) return;
   const devices = shopDevices.map((x) => ({ ...x }));
-  devices[li.dataset.i].name = e.target.value.trim();
-  shopSave(devices);
+  const x = devices[li.dataset.i];
+  if (e.target.matches('.shop-set-name')) {
+    x.name = e.target.value.trim();
+    shopSave(devices);
+  } else if (e.target.dataset.job) {
+    const v = e.target.value, name = x.name || shopName(x.entity) || x.entity;
+    if (e.target.dataset.job === 'on') {
+      x.job_on = !!v;
+      x.job_preset = v.startsWith('preset:') ? v.slice(7) : '';
+    } else {
+      x.job_off = v === '' ? null : Number(v);
+    }
+    const start = x.job_on ? `turned on${x.job_preset ? ' in ' + x.job_preset : ''} when a job starts` : '';
+    const end = x.job_off == null ? '' : x.job_off ? `turned off ${x.job_off} min after it ends` : 'turned off when it ends';
+    shopSave(devices, `${name}: ${[start, end].filter(Boolean).join(', ') || 'nothing done for the jobs'}.`);
+  }
 });
 $('shopSet').addEventListener('keydown', (e) => {
   if (e.key === 'Enter' && e.target.matches('.shop-set-name')) e.target.blur();   // saves it (change)

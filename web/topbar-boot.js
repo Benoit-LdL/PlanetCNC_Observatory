@@ -296,7 +296,8 @@
   function shopStateText(d, p, pp) {
     if (pp) return 'Setting ' + pp.preset + '…';
     if (p) return p.on ? 'Turning on…' : 'Turning off…';
-    if (d.state === 'on') return 'On' + (d.preset ? ' · ' + d.preset : '') + (d.pct != null ? ' · ' + d.pct + ' %' : '');
+    if (d.state === 'on') return 'On' + (d.preset ? ' · ' + d.preset : '') + (d.pct != null ? ' · ' + d.pct + ' %' : '')
+      + (d.off_at ? ' · off at ' + new Date(d.off_at * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '');
     if (d.state === 'off') return 'Off';
     if (d.state == null) return '…';
     if (d.state === 'missing') return 'Not found in Home Assistant';

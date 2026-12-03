@@ -236,7 +236,9 @@
         <h4 class="set-sub" id="shopHead">Shop devices</h4>
         <p class="set-help" data-help-for="shopHead">Switches, lights and fans that Home Assistant knows (a smart plug
           for the dust extraction, the shop lights, an air filter), switched on and off from the top bar, on every page (on a phone: the plug button). Only the
-          devices listed here can be switched from this app. To switch them automatically (the extraction on while the
+          devices listed here can be switched from this app. Each can follow the jobs: turned on when a job starts (a
+          fan in one of its presets, the air purifier on Auto), and turned off when it ends or some minutes after
+          (switching it by hand meanwhile keeps it as you set it). For anything more (the extraction on only while the
           spindle turns), make an automation in Home Assistant with the machine's MQTT entities (below). With the
         Telegram bot set up, <code>/devices</code> in the chat switches them too. Each one has a name and an icon, to
         tell them apart: its icon in Home Assistant, one of the app's, or any <code>mdi:</code> icon (press the icon

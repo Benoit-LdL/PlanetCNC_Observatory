@@ -922,12 +922,12 @@ span.ptab::after { display: none; }
                     stroke-linecap: round; stroke-linejoin: round; transition: transform .2s; }
 .set-more-btn[aria-expanded="true"] svg { transform: rotate(180deg); }
 /* Settings > Home Assistant > Shop devices: one block per device: its icon (a button: it opens the icon picker
-   below the block), name, move up and remove; below, the entity id. The device being added (.shop-new) is the
+   below the block), name, move up and remove; below, the entity id and what it does when a job runs. The device being added (.shop-new) is the
    same block, with Add and Cancel. */
 .shop-set { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 4px; }
 .shop-set:empty { display: none; }
 .shop-set li { display: grid; grid-template-columns: 40px minmax(0, 1fr) auto auto; align-items: center; gap: 4px 8px;
-               grid-template-areas: "ic name up rm" ". code code code";
+               grid-template-areas: "ic name up rm" ". code code code" ". job job job";
                padding: 6px 4px 8px 6px; border-radius: 8px; background: var(--md-surface-container); }
 .shop-new li { background: var(--md-surface-container-high); box-shadow: inset 0 0 0 1px var(--md-primary); }
 .shop-ic-btn { grid-area: ic; display: grid; place-items: center; width: 40px; height: 40px; padding: 0; border: 1px dashed var(--md-outline);
@@ -942,6 +942,13 @@ span.ptab::after { display: none; }
                border-radius: 4px; background: transparent; color: var(--md-on-surface); font-size: 14px; }
 .shop-set input:focus { outline: none; border-color: var(--md-primary); box-shadow: inset 0 0 0 1px var(--md-primary); }
 .shop-set .icon-btn { width: 36px; height: 36px; }
+/* What it does when a job runs (on at the start, off after): two selects, wrapping on a phone */
+.shop-job { grid-area: job; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
+.shop-job-lbl { font-size: 12px; color: var(--md-on-surface-variant); }
+.shop-job select { flex: 1 1 140px; min-width: 0; height: 32px; padding: 0 6px; border: 1px solid var(--md-outline-variant);
+                   border-radius: 4px; background: var(--md-surface-container); color: var(--md-on-surface); font-size: 13px; }
+.shop-job select:focus { outline: none; border-color: var(--md-primary); box-shadow: inset 0 0 0 1px var(--md-primary); }
+.shop-new .shop-job { display: none; }
 .shop-set code { grid-area: code; font: 11px var(--mono); color: var(--md-on-surface-variant);
                  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* The icon picker (settings.js), across the device's block: its icon in Home Assistant and the app's icons to

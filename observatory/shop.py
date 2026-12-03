@@ -1,8 +1,15 @@
 """Shop devices: switches, lights and fans that Home Assistant knows (a smart plug for the dust extraction,
 the lights, an air filter), chosen in Settings > Home Assistant and switched from the dashboard. The app
 only switches the devices chosen there, on or off, and sets a fan's preset (an air purifier's Auto, Sleep...)
-among those Home Assistant offers: automations belong in Home Assistant."""
+among those Home Assistant offers.
 
+Each device can also follow the jobs (Settings): turned on (a fan in a chosen preset) when a job starts, and
+turned off when it ends or some minutes after. A job is what Telegram reports as one (Hub._mark_job): homing,
+jogging and MDI moves don't count. Switching a device by hand while it waits to be turned off cancels that.
+The wait is kept in memory only: a restart of the server meanwhile forgets it. Anything more belongs in
+Home Assistant (the machine's MQTT entities)."""
+
+import queue
 import re
 import threading
 import time
@@ -33,6 +40,9 @@ SHOP_FAST_FOR = 8.0
 SHOP_ENTITY = re.compile(r"^(%s)\.[a-z0-9_]+$" % "|".join(SHOP_DOMAINS))
 SHOP_PRESETS_MAX = 12    # a fan's preset modes shown (attribute preset_modes), each at most SHOP_PRESET_LEN long
 SHOP_PRESET_LEN = 40
+JOB_OFF_MAX = 240        # minutes: the longest wait after a job before a device is turned off
+JOB_OFF_RETRY = 60       # s: a turn-off Home Assistant refused is tried again this much later...
+JOB_OFF_TRIES = 10       # ...this many times
 
 
 def fan_presets(attrs):
@@ -116,10 +126,29 @@ def shop_devices_clean(value, fetch=False):
         elif icon not in SHOP_ICONS:
             icon = "plug"
         out.append(dict({"entity": entity, "name": " ".join(str(d.get("name") or "").split())[:MAX_NAME_LENGTH],
-                         "icon": icon}, **({"path": path} if path else {})))
+                         "icon": icon}, **({"path": path} if path else {}), **job_rule_clean(entity, d)))
     if len(out) > SHOP_MAX:
         raise ValueError("at most %d shop devices" % SHOP_MAX)
     return out
+
+
+def job_rule_clean(entity, d):
+    """A device's job automation, checked: {"job_on": bool, "job_preset": str (a fan's preset to turn on in, ""
+    for none), "job_off": minutes after a job ends to turn it off (0: at once) or None (left as it is)}."""
+    preset = str(d.get("job_preset") or "").strip() if entity.startswith("fan.") else ""
+    if len(preset) > SHOP_PRESET_LEN:
+        raise ValueError("%s: a preset name is at most %d characters" % (entity, SHOP_PRESET_LEN))
+    off = d.get("job_off")
+    if off is not None and off != "":
+        try:
+            off = int(off)
+        except (TypeError, ValueError):
+            raise ValueError("%s: minutes after the job, a whole number" % entity)
+        if not 0 <= off <= JOB_OFF_MAX:
+            raise ValueError("%s: turned off at most %d minutes after the job" % (entity, JOB_OFF_MAX))
+    else:
+        off = None
+    return {"job_on": bool(d.get("job_on")), "job_preset": preset, "job_off": off}
 
 
 class ShopDevices:
@@ -136,7 +165,11 @@ class ShopDevices:
         self.gen = 0
         self.lock = threading.Lock()
         self.wake = threading.Event()
+        # The job automations: job starts and ends from the state hook, done by their own thread
+        self.events = queue.Queue()
+        self.off_at = {}   # entity -> {"t": time.time() to turn it off, "tries": failed tries so far}
         threading.Thread(target=self._run, name="shop", daemon=True).start()
+        threading.Thread(target=self._auto, name="shop-auto", daemon=True).start()
 
     @staticmethod
     def devices():
@@ -146,6 +179,7 @@ class ShopDevices:
         self.gen += 1
         self.states, self.updated, self.error = {}, 0.0, ""
         self.wake.set()
+        self.events.put("settings")   # a device waiting to be turned off may no longer be one
 
     def poll(self):
         with self.lock:
@@ -210,11 +244,135 @@ class ShopDevices:
             raise ValueError("%s isn't a shop device (Settings > Home Assistant)" % entity)
         if not ha_configured():
             raise RuntimeError("Home Assistant isn't set up")
+        self._call(entity, on)
+        if self.off_at.pop(entity, None):   # switched by hand: the job automation leaves it to them
+            log_shop.info("%s switched by hand: not turned off after the job", entity)
+            self._kick_view()
+        return self.name(device)
+
+    def name(self, device):
+        return device["name"] or self.states.get(device["entity"], {}).get("name") or device["entity"]
+
+    def _call(self, entity, on, preset=""):
+        """Turn a device on (a fan in `preset`, if given) or off in Home Assistant. Raises RuntimeError."""
         domain = entity.split(".", 1)[0]
-        ha_request("/api/services/%s/%s" % (domain, "turn_on" if on else "turn_off"), {"entity_id": entity})
+        if on and preset:
+            service = "set_preset_mode" if self.states.get(entity, {}).get("state") == "on" else "turn_on"
+            ha_request("/api/services/fan/" + service, {"entity_id": entity, "preset_mode": preset})
+        else:
+            ha_request("/api/services/%s/%s" % (domain, "turn_on" if on else "turn_off"), {"entity_id": entity})
         self.fast_until = time.time() + SHOP_FAST_FOR
         self.wake.set()
-        return device["name"] or self.states.get(entity, {}).get("name") or entity
+
+    # ----- the job automations -----
+
+    def on_state(self, old, new):
+        """State hook (observatory/routes.py), with the hub's lock held: only queue. A job already running when
+        the server starts (old is {}) counts as starting: its devices are turned on."""
+        job, was = bool(new.get("job")), bool(old.get("job"))
+        if job != was:
+            self.events.put("start" if job else "end")
+
+    def _auto(self):
+        while True:
+            due = min((w["t"] for w in list(self.off_at.values())), default=None)
+            try:
+                kind = self.events.get(timeout=None if due is None else max(0.0, due - time.time()))
+            except queue.Empty:
+                kind = "timer"
+            try:
+                if kind == "start":
+                    self._job_start()
+                elif kind == "end":
+                    self._job_end()
+                elif kind == "settings":
+                    rules = {d["entity"]: d for d in self.devices()}
+                    for eid in list(self.off_at):
+                        if rules.get(eid, {}).get("job_off") is None:
+                            self.off_at.pop(eid, None)
+                    self._kick_view()
+                self._turn_off_due()
+            except Exception:  # never let a hiccup stop the automations
+                log_shop.exception("shop automation (%s) failed", kind)
+
+    @staticmethod
+    def _say(kind, text):
+        """A line for the dashboard's Console (and the log)."""
+        if app.HUB:
+            app.HUB.log(kind, text)
+        else:
+            log_shop.info("%s", text)
+
+    def _job_start(self):
+        for d in self.devices():
+            if self.off_at.pop(d["entity"], None) and not d.get("job_on"):
+                self._say("info", "%s: another job started, left on" % self.name(d))
+            if not d.get("job_on") or not ha_configured():
+                continue
+            preset = d.get("job_preset") or ""
+            st = self.states.get(d["entity"], {})
+            if preset and st.get("presets") and preset not in st["presets"]:
+                self._say("warn", "%s has no preset %s in Home Assistant: turned on as it was" % (self.name(d), preset))
+                preset = ""
+            if st.get("state") == "on" and (not preset or st.get("preset") == preset):
+                continue   # already as asked
+            try:
+                self._call(d["entity"], True, preset)
+                self._say("info", "%s turned on%s: job started" % (self.name(d), " in " + preset if preset else ""))
+            except RuntimeError as e:
+                self._say("warn", "Could not turn %s on for the job: %s" % (self.name(d), e))
+        self._kick_view()
+
+    def _job_end(self):
+        now = time.time()
+        for d in self.devices():
+            minutes = d.get("job_off")
+            if minutes is None or not ha_configured() or self.states.get(d["entity"], {}).get("state") == "off":
+                continue
+            self.off_at[d["entity"]] = {"t": now + minutes * 60, "tries": 0}
+            if minutes:
+                self._say("info", "%s turns off in %d min: job ended" % (self.name(d), minutes))
+        self._kick_view()
+
+    def _turn_off_due(self):
+        now, changed = time.time(), False
+        rules = {d["entity"]: d for d in self.devices()}
+        for eid, wait in list(self.off_at.items()):
+            if wait["t"] > now:
+                continue
+            d = rules.get(eid)
+            if not d or not ha_configured() or self.states.get(eid, {}).get("state") == "off":
+                self.off_at.pop(eid, None)   # gone from Settings, or already off
+                changed = True
+                continue
+            try:
+                self._call(eid, False)
+            except RuntimeError as e:
+                wait["tries"] += 1
+                if wait["tries"] >= JOB_OFF_TRIES:
+                    self.off_at.pop(eid, None)
+                    changed = True
+                    self._say("err", "Could not turn %s off after the job: %s - gave up" % (self.name(d), e))
+                else:
+                    wait["t"] = now + JOB_OFF_RETRY
+                    if wait["tries"] == 1:
+                        self._say("warn", "Could not turn %s off after the job: %s - trying again every minute"
+                                  % (self.name(d), e))
+                continue
+            if self.off_at.pop(eid, None) is not None:
+                changed = True
+                self._say("info", "%s turned off: %s" % (
+                    self.name(d), "%d min after the job" % d["job_off"] if d.get("job_off") else "job ended"))
+        if changed:
+            self._kick_view()
+
+    @staticmethod
+    def _kick_view():
+        """Show a change of the automations (a wait to turn off) on every open dashboard now."""
+        if app.HUB:
+            with app.HUB.cond:
+                app.HUB.state_seq += 1
+                app.HUB.cond.notify_all()
 
     def set_preset(self, entity, preset):
         """Set a shop fan's preset mode (one of those Home Assistant lists for it); a fan that is off is turned on
@@ -230,11 +388,8 @@ class ShopDevices:
             raise ValueError("%s has no presets in Home Assistant" % entity)
         if preset not in presets:
             raise ValueError("%s has no preset %s (it has: %s)" % (entity, preset or '""', ", ".join(presets)))
-        service = "turn_on" if self.states.get(entity, {}).get("state") == "off" else "set_preset_mode"
-        ha_request("/api/services/fan/" + service, {"entity_id": entity, "preset_mode": preset})
-        self.fast_until = time.time() + SHOP_FAST_FOR
-        self.wake.set()
-        return device["name"] or self.states.get(entity, {}).get("name") or entity
+        self._call(entity, True, preset)
+        return self.name(device)
 
     def view(self):
         """For the dashboard; None when there are no devices or no Home Assistant."""
@@ -242,7 +397,8 @@ class ShopDevices:
         if not ha_configured() or not devices:
             return None
         blank = {"presets": []}
-        return {"devices": [dict(d, name=d["name"] or self.states.get(d["entity"], {}).get("name") or d["entity"],
+        return {"devices": [dict(d, name=self.name(d),
+                                 off_at=(self.off_at.get(d["entity"]) or {}).get("t"),   # turned off then (after a job)
                                  **{k: self.states.get(d["entity"], blank).get(k)
                                     for k in ("state", "pct", "presets", "preset")})
                             for d in devices],
@@ -261,5 +417,6 @@ class ShopDevices:
                 attrs = st.get("attributes") or {}
                 icon = str(attrs.get("icon") or "")   # the icon chosen for it in Home Assistant, if any
                 out.append({"entity": eid, "name": str(attrs.get("friendly_name") or ""),
-                            "state": str(st.get("state") or ""), "icon": icon if SHOP_MDI.match(icon) else ""})
+                            "state": str(st.get("state") or ""), "icon": icon if SHOP_MDI.match(icon) else "",
+                            "presets": fan_presets(attrs)[0] if eid.startswith("fan.") else []})
         return sorted(out, key=lambda e: (e["name"] or e["entity"]).lower())   # Settings groups them by kind
