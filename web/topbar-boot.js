@@ -102,9 +102,12 @@
       var box = boxes[i];
       box.hidden = !pi || !pi.gauges.length;
       if (box.hidden) continue;
-      fillRings(box, pi.gauges, '<span class="air-cap pi-cap">Pi</span>', '<span class="pi-power" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13 2 4 14h7l-1 8 9-12h-7z"/></svg></span>');
+      fillRings(box, pi.gauges, '<span class="air-cap pi-cap"><i></i>Pi</span>', '<span class="pi-power" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13 2 4 14h7l-1 8 9-12h-7z"/></svg></span>');
       var pw = box.querySelector('.pi-power');
       pw.hidden = !pi.power || !pi.power.level;
+      // The dot before "Pi", as before "Air": green when the power is fine, amber or red on a power
+      // problem, grey when the Pi doesn't say (no vcgencmd)
+      box.querySelector('.pi-cap').setAttribute('data-level', pi.power ? pi.power.level : 'off');
       if (pi.power) pw.setAttribute('data-level', pi.power.level);
       // The rings and "Pi" speak for themselves: no popup, no tooltip, nothing to click or focus. Only the
       // power sign (a problem) explains itself, in the same popup as the air rings (below).
