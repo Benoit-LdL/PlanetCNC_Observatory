@@ -675,10 +675,11 @@ input.bad { border-color: var(--md-error) !important; box-shadow: inset 0 0 0 1p
   .air-alert.down { box-shadow: var(--drop), 0 0 8px 1px #e53935; }
 }
 /* Each air ring explains its value in a popup (topbar-boot.js), on hover, focus or a tap */
-/* What opens a popup (topbar-boot.js): the rings, "Air", "Pi", the temperature and humidity, the power sign... */
-.air-gauges :is(.gauge, .air-cap, .air-climate), .air-age, .pi-gauges :is(.gauge, .pi-cap), .pi-power, #sysPower { cursor: help; }
-.air-gauges :is(.gauge, .air-cap, .air-climate), .air-age, .pi-gauges :is(.gauge, .pi-cap) { border-radius: 8px; }
-:is(.air-gauges :is(.gauge, .air-cap, .air-climate), .air-age, .pi-gauges :is(.gauge, .pi-cap), .pi-power, #sysPower):focus-visible {
+/* What opens a popup (topbar-boot.js): the air rings, "Air", the temperature and humidity, the Pi's power sign... The
+   Pi's rings and "Pi" don't: nothing to hover, focus or tap */
+.air-gauges :is(.gauge, .air-cap, .air-climate), .air-age, .pi-power, #sysPower { cursor: help; }
+.air-gauges :is(.gauge, .air-cap, .air-climate), .air-age { border-radius: 8px; }
+:is(.air-gauges :is(.gauge, .air-cap, .air-climate), .air-age, .pi-power, #sysPower):focus-visible {
   outline: 2px solid var(--md-primary); outline-offset: 2px; }
 .gauge-pop { pointer-events: none; max-width: min(340px, calc(100vw - 16px)); }
 .gauge-pop[hidden] { display: none; }

@@ -106,17 +106,13 @@
       var pw = box.querySelector('.pi-power');
       pw.hidden = !pi.power || !pi.power.level;
       if (pi.power) pw.setAttribute('data-level', pi.power.level);
-      // Each ring explains itself, "Pi" and the power sign give the summary: in the same popup as the
-      // air rings (below), not a browser tooltip
+      // The rings and "Pi" speak for themselves: no popup, no tooltip, nothing to click or focus. Only the
+      // power sign (a problem) explains itself, in the same popup as the air rings (below).
       for (var k = 0; k < pi.gauges.length; k++) {
         var g = pi.gauges[k], el = box.querySelector('[data-g="' + g.key + '"]');
-        if (!PI_INFO[g.key]) continue;
         el.removeAttribute('title');
-        el.tabIndex = 0;
         el.setAttribute('aria-label', g.tip);
-        el.piGauge = g;
       }
-      piSummaryOn(box.querySelector('.pi-cap'), pi);
       piSummaryOn(pw, pi);
       if (gaugePop && !gaugePop.box.hidden && gaugePop.el.isConnected && box.contains(gaugePop.el)) showGaugePop(gaugePop.el);
     }
@@ -688,18 +684,9 @@
         return '<tr><td>' + esc(r[0]) + '</td><td>' + esc(r[1]) + '</td></tr>';
       }).join('') + '</table>' : '');
   }
-  // ---- The Raspberry Pi's rings and summary, in the same popup. The ranges are the rings' amber and red
-  // (web/nav.js piHealth): keep them the same.
-  var PI_INFO = {
-    cpu: { name: 'CPU', text: "How busy the Raspberry Pi's processor is.",
-           bands: [['0–79 %', 'Normal', ''], ['80–94 %', 'Busy: the app may answer slower', 'warn'], ['95–100 %', 'Very busy', 'err']] },
-    mem: { name: 'Memory', text: "How much of the Raspberry Pi's memory (RAM) is in use.",
-           bands: [['0–84 %', 'Normal', ''], ['85–94 %', 'High', 'warn'], ['95–100 %', 'Full: the Pi gets slow, programs may be stopped', 'err']] },
-    temp: { name: 'Temperature', text: "The Raspberry Pi's processor temperature.",
-            bands: [['up to 69 °C', 'Normal', ''], ['70–79 °C', 'Warm: check its cooling', 'warn'], ['80 °C +', 'Hot: the Pi slows itself down', 'err']] },
-    disk: { name: 'Disk', text: "Space used on the Raspberry Pi's storage (SD card).",
-            bands: [['0–84 %', 'Normal', ''], ['85–94 %', 'Filling up', 'warn'], ['95–100 %', 'Full: logs and files can no longer be saved', 'err']] },
-  };
+  // ---- The Raspberry Pi's summary, in the same popup, on the power sign (a power problem); the rings
+  // themselves have none. Their names in it:
+  var PI_INFO = { cpu: { name: 'CPU' }, mem: { name: 'Memory' }, temp: { name: 'Temperature' }, disk: { name: 'Disk' } };
   // What a power problem means (vcgencmd get_throttled, as nav.js names them)
   var PI_POWER = {
     'Under-voltage!': 'The power supply gives too little right now: use a good 5 V supply and a short, thick cable.',
@@ -708,15 +695,6 @@
     'Under-voltage since boot': 'The power dipped at some point since the Pi started: check the supply and its cable.',
     'Throttled since boot': 'The Pi ran slower at some point since it started (power or heat).',
   };
-  function piGaugeHtml(g) {
-    var info = PI_INFO[g.key];
-    var h = '<b class="gp-head">' + esc(info.name) + ' <span>' + esc(g.value) + ' ' + esc(g.unit === '°' ? '°C' : g.unit) + '</span></b>'
-      + '<table class="gp-bands">' + info.bands.map(function (b) {
-        return '<tr class="' + (b[2] === g.level ? 'on ' : '') + b[2] + '"><td>' + esc(b[0]) + '</td><td>' + esc(b[1]) + '</td></tr>';
-      }).join('') + '</table>';
-    if (g.detail && /GB/.test(g.detail)) h += '<p>' + esc(g.detail.replace(/^\S+ /, '')) + ' in use.</p>';
-    return h + '<p>' + esc(info.text) + '</p>';
-  }
   function piSummaryHtml(pi) {
     var rows = [];
     if (pi.up) rows.push(['Running for', pi.up.replace(/^Up /, '')]);
@@ -735,7 +713,7 @@
     return h;
   }
   function popHtml(el) {
-    return el.airGauge ? gaugePopHtml(el.airGauge) : el.piGauge ? piGaugeHtml(el.piGauge)
+    return el.airGauge ? gaugePopHtml(el.airGauge)
       : el.airSummary ? airSummaryHtml(el.airSummary) : el.piSummary ? piSummaryHtml(el.piSummary) : '';
   }
   function showGaugePop(el) {
@@ -761,9 +739,9 @@
   function hideGaugePop() { if (gaugePop) gaugePop.box.hidden = true; }
   var airRing = function (t) {
     return t && t.closest ? t.closest('.air-gauges .gauge, .air-gauges .air-cap, .air-gauges .air-climate, .air-age, '
-      + '.pi-gauges .gauge, .pi-gauges .pi-cap, .pi-gauges .pi-power, #sysPower') : null;
+      + '.pi-gauges .pi-power, #sysPower') : null;
   };
-  function hasPop(el) { return !!el && !!(el.airGauge || el.airSummary || el.piGauge || el.piSummary); }
+  function hasPop(el) { return !!el && !!(el.airGauge || el.airSummary || el.piSummary); }
   document.addEventListener('mouseover', function (e) { var el = airRing(e.target); if (hasPop(el)) showGaugePop(el); });
   document.addEventListener('mouseout', function (e) { if (airRing(e.target) && !airRing(e.relatedTarget)) hideGaugePop(); });
   document.addEventListener('focusin', function (e) { var el = airRing(e.target); if (el) showGaugePop(el); else hideGaugePop(); });
