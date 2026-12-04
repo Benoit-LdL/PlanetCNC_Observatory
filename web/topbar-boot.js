@@ -699,12 +699,39 @@
     btn.title = dark ? 'Switch to day mode' : 'Switch to night mode';
     btn.setAttribute('aria-label', btn.title);
   }
-  function setTheme(next) {
+  // The device's own day / night (theme-boot.js): followed live; a click on the logo overrides it until
+  // the device switches next, and a click back to the device's theme drops the override.
+  var deviceMq = window.matchMedia && matchMedia('(prefers-color-scheme: light)');
+  function deviceTheme() { return deviceMq && deviceMq.matches ? 'light' : 'dark'; }
+  function applyTheme(next) {
+    if (root.getAttribute('data-theme') === next) return;
     root.setAttribute('data-theme', next);
-    try { localStorage.setItem('theme', next); } catch (e) { /* not remembered */ }
     label();
     document.dispatchEvent(new CustomEvent('themechange', { detail: next }));   // the 3D views recolour
   }
+  function setTheme(next) {
+    var device = deviceTheme();
+    try {
+      if (next === device) localStorage.removeItem('themePick');
+      else localStorage.setItem('themePick', JSON.stringify({ theme: next, device: device }));
+    } catch (e) { /* not remembered */ }
+    applyTheme(next);
+  }
+  if (deviceMq) {
+    var onDevice = function () {
+      try { localStorage.removeItem('themePick'); } catch (e) { /* no storage */ }
+      applyTheme(deviceTheme());
+    };
+    if (deviceMq.addEventListener) deviceMq.addEventListener('change', onDevice);
+    else if (deviceMq.addListener) deviceMq.addListener(onDevice);   // older Safari
+  }
+  // Another tab switched with its logo, or the device switched there first: the same here
+  window.addEventListener('storage', function (e) {
+    if (e.key !== 'themePick') return;
+    var pick = null;
+    try { pick = JSON.parse(e.newValue); } catch (err) { /* unreadable: follow the device */ }
+    applyTheme(pick && pick.device === deviceTheme() && (pick.theme === 'light' || pick.theme === 'dark') ? pick.theme : deviceTheme());
+  });
   label();
   if (btn) {
     // After a click the wheel turns all the way (the new logo upright), not back to the hover preview:
