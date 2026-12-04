@@ -408,7 +408,7 @@ input.bad { border-color: var(--md-error) !important; box-shadow: inset 0 0 0 1p
 
 /* Position */
 .pos-card { padding-bottom: 12px; }
-.pos-card .card-head, .job-card .card-head { min-height: 46px; }
+.pos-card .card-head { min-height: 46px; }
 .dro { display: flex; flex-direction: column; gap: 4px; padding: 0 12px; }
 .axis { display: flex; align-items: center; gap: 12px; height: 40px; padding: 0 14px 0 8px; border-radius: 10px;
         background: var(--md-surface-container); }
@@ -426,17 +426,18 @@ input.bad { border-color: var(--md-error) !important; box-shadow: inset 0 0 0 1p
               overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 /* Job */
-.job-card { padding: 0 16px 16px; }
-.job-card .card-head { padding: 4px 0; }
+/* Kept compact so the left column (camera, position, job) fits beside the 3D view without scrolling */
+.job-card { padding: 0 16px 12px; }
+.job-card .card-head { min-height: 36px; padding: 4px 0; }
 .job-pct { font-size: 22px; line-height: 28px; font-weight: 500; color: var(--md-primary); font-variant-numeric: tabular-nums; }
-.file { display: block; margin: -6px 0 10px; color: var(--md-on-surface-variant); font: 13px/18px var(--mono);
+.file { display: block; margin: -4px 0 6px; color: var(--md-on-surface-variant); font: 12px/16px var(--mono);
         overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: rtl; text-align: left; }
-.progress { position: relative; height: 6px; border-radius: 3px; background: var(--md-secondary-container); overflow: hidden; margin-bottom: 12px; }
+.progress { position: relative; height: 6px; border-radius: 3px; background: var(--md-secondary-container); overflow: hidden; margin-bottom: 8px; }
 .progress i { position: absolute; left: 0; top: 0; bottom: 0; width: 0; border-radius: 3px; background: var(--md-primary); transition: width .4s; }
-.job { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px 12px; }
+.job { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px 12px; }
 .job-row { display: flex; flex-direction: column; min-width: 0; }
-.job-row span { font-size: 11px; line-height: 14px; font-weight: 500; letter-spacing: .3px; color: var(--md-on-surface-variant); }
-.job-row b { font: 500 14px/20px var(--mono); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.job-row span { font-size: 11px; line-height: 13px; font-weight: 500; letter-spacing: .3px; color: var(--md-on-surface-variant); }
+.job-row b { font: 500 13px/18px var(--mono); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
 /* Shop devices in the top bar (topbar-boot.js). On a computer: a chip per device after the machine's name,
    filled while it is on; a click switches it. Those that don't fit fold into a "+N" chip, which opens the list.
@@ -1485,10 +1486,19 @@ table.mt.narrow .acts { width: auto; }   /* a 1% cell would stretch the table to
 }
 
 /* ======== History page: jobs and statistics (history.js) ======== */
-.hist-page { display: flex; flex-direction: column; gap: 16px; padding: 16px; max-width: 1200px; margin: 0 auto; width: 100%; }
-#histRoot { display: flex; flex-direction: column; gap: 16px; }
-#histRoot > .card { min-width: 0; overflow: hidden; }
-#histRoot > .card[hidden] { display: none; }
+/* Two columns, as the Surfacing page: the jobs on the wide left, the statistics and maintenance in the slim right
+   column (the side panel's width). The .page around it gives the 16px margin, as .pl-layout does. */
+.hist-page { display: grid; grid-template-columns: minmax(0, 1fr) var(--side-w); gap: 12px; align-items: start; }
+.hist-col { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.hist-col > .card { min-width: 0; overflow: hidden; }
+.hist-col > .card[hidden] { display: none; }
+.hist-side .hist-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.hist-side .hist-tile.wide { grid-column: auto; }   /* fills the slot next to "This month" */
+@media (max-width: 1000px) {
+  .hist-page { grid-template-columns: minmax(0, 1fr); }   /* one column: the jobs, then the statistics and maintenance */
+  .hist-side .hist-tiles { grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); }
+  .hist-side .hist-tile.wide { grid-column: span 2; }
+}
 .hist-h3 { margin: 8px 0 4px; font-size: 14px; line-height: 20px; font-weight: 500; color: var(--md-primary); }
 .hist-empty { margin: 0; padding: 8px 0; font-size: 13px; color: var(--md-on-surface-variant); }
 .hist-empty a { color: var(--md-primary); }
