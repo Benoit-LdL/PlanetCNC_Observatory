@@ -664,7 +664,7 @@ let tngLoad = 'TNG is not connected';
 function syncLoadButtons() {
   for (const b of document.querySelectorAll('#filesList [data-load], #gdetFoot [data-load]')) {
     b.disabled = !!tngLoad;
-    b.title = tngLoad || 'Load into machine (TNG; it does not start it)';
+    b.title = tngLoad || 'Send to machine (TNG; it does not start it)';
   }
 }
 
@@ -718,7 +718,7 @@ async function filesLoad(path) {
     const acts = [
       prog ? `<button class="ficon" data-info="${p}" title="Details: size, time, tools, does it fit the machine">${ICONS.info}</button>` : '',
       GCODE_RE.test(e.name) ? `<button class="ficon" data-preview="${p}" title="Preview in 3D view">${ICONS.view}</button>` : '',
-      GCODE_RE.test(e.name) ? `<button class="ficon" data-load="${p}" title="Load into machine (TNG; it does not start it)">${ICONS.load}</button>` : '',
+      GCODE_RE.test(e.name) ? `<button class="ficon" data-load="${p}" title="Send to machine (TNG; it does not start it)">${ICONS.load}</button>` : '',
       GCODE_RE.test(e.name) ? `<button class="ficon" data-tune="${p}" title="Feeds &amp; steps: change feeds and step height (saved as a new file)">${ICONS.tune}</button>` : '',
       `<a class="ficon" href="/api/files/download?path=${encodeURIComponent(rel)}" download title="Download">${ICONS.down}</a>`,
       `<button class="ficon del" data-delete="${p}" title="Delete">${ICONS.del}</button>`,
@@ -1065,7 +1065,7 @@ async function gcodeDetails(path) {
   $('gdetFoot').innerHTML = `<button class="vbtn text" data-preview="${p}">Preview</button>`
     + `<button class="vbtn text" data-tune="${p}">Feeds &amp; steps</button>`
     + `<a class="vbtn text" href="/api/files/download?path=${encodeURIComponent(path)}" download>Download</a>`
-    + `<button class="vbtn primary" data-load="${p}">Load into machine</button>`;
+    + `<button class="vbtn primary" data-load="${p}">Send to machine</button>`;
   syncLoadButtons();
   const body = $('gdetBody');
   body.innerHTML = '<p class="gdet-wait">Reading the program…</p>';

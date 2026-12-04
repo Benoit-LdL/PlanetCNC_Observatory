@@ -1303,7 +1303,7 @@ span.ptab::after { display: none; }
 .tg-ev > span + span { justify-self: center; }
 .tg-ev input { width: 18px; height: 18px; accent-color: var(--md-primary); cursor: pointer; }
 .tg-ev input:disabled { cursor: default; opacity: .4; }
-/* Save and Load into machine: side by side, the same size */
+/* Save and Send to machine: side by side, the same size */
 .pl-acts { display: flex; gap: 8px; }
 .pl-acts .vbtn { flex: 1 1 0; min-width: 0; justify-content: center; }
 /* Surface more…: on its own row, under Save and Load (the last program loaded, deeper) */
