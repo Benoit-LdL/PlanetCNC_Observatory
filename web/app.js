@@ -756,11 +756,38 @@ function uploadOne(url, file, onProgress) {
   });
 }
 
-async function filesUpload(fileList) {
+/** Load a program of the Files folder in TNG (it does not start it); says how it went. True when loaded. */
+async function loadInMachine(path) {
+  const name = path.split('/').pop();
+  filesMessage(`Loading ${name} into the machine…`);
+  let res;
+  try {
+    const r = await fetch('/api/tng/open', {
+      method: 'POST', headers: { 'X-CNC-Control': '1', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ path }),
+    });
+    res = await r.json().catch(() => ({ ok: false, message: `HTTP ${r.status}` }));
+  } catch {
+    res = { ok: false, message: UNREACHABLE };
+  }
+  const loaded = !!(res.ok && res.loaded);
+  filesMessage(loaded ? `Loaded ${name} into the machine: start it there.`
+    : res.ok ? `${res.message}: check TNG` : `Could not load ${name} in TNG: ${res.message || 'failed'}`,
+  loaded ? 'ok' : 'err');
+  return loaded;
+}
+
+/** Upload files to the open folder; `load` then loads the (single) program in TNG, as dropped on the lower half. */
+async function filesUpload(fileList, load = false) {
   if (filesBusy) return;
   filesBusy = true;
   const folder = filesPath;
   let done = 0, error = null;
+  let why = '';   // why a drop on "upload & load" only uploaded
+  if (load && (fileList.length !== 1 || !GCODE_RE.test(fileList[0].name))) {
+    why = (fileList.length !== 1 ? 'Load one program at a time' : `${fileList[0].name} is not a program`) + ': uploaded only';
+    load = false;
+  }
   for (const f of fileList) {
     const label = fileList.length > 1 ? `${f.name} (${done + 1}/${fileList.length})` : f.name;
     const url = (overwrite) => `/api/files/upload?path=${encodeURIComponent(folder)}&name=${encodeURIComponent(f.name)}`
@@ -777,15 +804,26 @@ async function filesUpload(fileList) {
     if (!res.ok) { error = `Could not upload ${f.name}: ${res.message || 'failed'}`; break; }
     done++;
   }
-  filesBusy = false;
   await filesLoad(folder);
+  if (!error && done && load) {
+    // Still busy, so no other drop starts while TNG opens it
+    const f = fileList[0];
+    dropState('busy', `Loading ${f.name} into the machine`, 1);
+    const loaded = await loadInMachine(joinPath(folder, f.name.trim()));
+    filesBusy = false;
+    syncLoadButtons();
+    if (loaded) dropState('done', `Uploaded and loaded ${f.name}`);
+    else dropState('error', $('filesMsg').textContent);
+    return;
+  }
+  filesBusy = false;
   if (error) {
     dropState('error', error);
     filesMessage(error, 'err');
   } else if (done) {
     const what = done === 1 ? fileList[0].name : `${done} files`;
-    dropState('done', `Uploaded ${what}`);
-    filesMessage(`Uploaded ${what} to ${filesPath || filesRoot}`, 'ok');
+    dropState(why ? 'error' : 'done', why || `Uploaded ${what}`);
+    filesMessage(why || `Uploaded ${what} to ${filesPath || filesRoot}`, why ? 'err' : 'ok');
   }
 }
 
@@ -823,24 +861,9 @@ async function filesAction(b) {
   else if (b.dataset.path !== undefined) filesLoad(b.dataset.path);
   else if (b.dataset.open) filesLoad(b.dataset.open);
   else if (b.dataset.load) {
-    const path = b.dataset.load;
-    const name = path.split('/').pop();
-    filesMessage(`Loading ${name} into the machine…`);
     b.disabled = true;
-    let res;
-    try {
-      const r = await fetch('/api/tng/open', {
-        method: 'POST', headers: { 'X-CNC-Control': '1', 'Content-Type': 'application/json' },
-        body: JSON.stringify({ path }),
-      });
-      res = await r.json().catch(() => ({ ok: false, message: `HTTP ${r.status}` }));
-    } catch {
-      res = { ok: false, message: UNREACHABLE };
-    }
+    await loadInMachine(b.dataset.load);
     syncLoadButtons();
-    filesMessage(res.ok && res.loaded ? `Loaded ${name} into the machine: start it there.`
-      : res.ok ? `${res.message}: check TNG` : `Could not load ${name} in TNG: ${res.message || 'failed'}`,
-    res.ok && res.loaded ? 'ok' : 'err');
   }
   else if (b.dataset.tune) openTune(b.dataset.tune, stoppedLineFor(b.dataset.tune));
   else if (b.dataset.rename) {
@@ -1173,23 +1196,46 @@ filesPanel.addEventListener('drop', async (e) => {
 const sidePanel = $('sidePanel');
 const hasFiles = (e) => [...(e.dataTransfer?.types || [])].includes('Files');
 let dragDepth = 0;
+// The overlay is split: the top half uploads, the bottom half uploads and loads the program in TNG.
+// The browser tells how many files are dragged but not their names, so "not a program" waits for the drop.
+const dropZoneAt = (e) => {
+  if (filesPanel.hasAttribute('data-load-off')) return 'upload';
+  const r = filesPanel.querySelector('.files-drop').getBoundingClientRect();
+  return e.clientY >= r.top + r.height / 2 ? 'load' : 'upload';
+};
+const setDropZone = (zone) => {
+  if (zone) filesPanel.dataset.zone = zone;
+  else delete filesPanel.dataset.zone;
+};
+/** Grey out the "upload & load" half, with the reason, when TNG can't take a program or several files are dragged. */
+const syncDropLoad = (e) => {
+  const off = tngLoad || ((e.dataTransfer.items?.length || 1) > 1 ? 'One program at a time: drop above to upload' : '');
+  filesPanel.toggleAttribute('data-load-off', !!off);
+  const sub = off || 'Then opens it in TNG (it does not start)';
+  if ($('filesDropLoadSub').textContent !== sub) $('filesDropLoadSub').textContent = sub;
+  setDropZone(dropZoneAt(e));
+};
 sidePanel.addEventListener('dragenter', (e) => {
   if (!hasFiles(e) || filesBusy || !filesEnabled) return;
   e.preventDefault();
   if (dragDepth++ === 0) {
     if (activeTab !== 'files') setTab('files');
-    dropState('over', `Drop to upload to ${filesPath || filesRoot}`);
+    $('filesDropUpSub').textContent = `To ${filesPath || filesRoot}`;
+    dropState('over');
+    syncDropLoad(e);
   }
 });
 sidePanel.addEventListener('dragover', (e) => {
   if (!hasFiles(e) || filesBusy || !filesEnabled) return;
   e.preventDefault();
   e.dataTransfer.dropEffect = 'copy';
+  syncDropLoad(e);
 });
 sidePanel.addEventListener('dragleave', (e) => {
   if (!hasFiles(e) || filesBusy || !filesEnabled) return;
   if (--dragDepth <= 0) {
     dragDepth = 0;
+    setDropZone('');
     if (filesPanel.dataset.drop === 'over') dropState('');
   }
 });
@@ -1197,8 +1243,11 @@ sidePanel.addEventListener('drop', (e) => {
   if (!hasFiles(e) || !filesEnabled) return;
   e.preventDefault();
   dragDepth = 0;
+  const load = dropZoneAt(e) === 'load';
+  setDropZone('');
   const files = [...e.dataTransfer.files];
-  if (files.length) filesUpload(files);
+  if (files.length) filesUpload(files, load);
+  else if (filesPanel.dataset.drop === 'over') dropState('');
 });
 // A file dropped next to the panel would make the browser open it and leave the dashboard.
 window.addEventListener('dragover', (e) => { if (hasFiles(e)) e.preventDefault(); });

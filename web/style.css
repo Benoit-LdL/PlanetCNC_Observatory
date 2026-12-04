@@ -852,19 +852,38 @@ span.ptab::after { display: none; }
 .drop-text { font-size: 14px; font-weight: 500; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .drop-bar { width: 70%; height: 4px; border-radius: 2px; background: var(--md-secondary-container); overflow: hidden; display: none; }
 .drop-bar i { display: block; height: 100%; width: 0; background: var(--md-primary); transition: width .15s; }
-.files-panel[data-drop="over"] .files-drop { animation: drop-pulse 1.1s ease-in-out infinite; }
-.files-panel[data-drop="over"] .up { display: block; animation: drop-bounce 1.1s ease-in-out infinite; }
 .files-panel[data-drop="busy"] .up { display: block; animation: drop-bounce .6s ease-in-out infinite; }
 .files-panel[data-drop="busy"] .drop-bar { display: block; }
 .files-panel[data-drop="done"] .files-drop { color: var(--md-success); border-color: var(--md-success); border-style: solid; }
 .files-panel[data-drop="done"] .check { display: block; animation: drop-pop .35s cubic-bezier(.2, 1.6, .4, 1); }
 .files-panel[data-drop="error"] .files-drop { color: var(--md-error); border-color: var(--md-error); }
 .files-panel[data-drop="error"] .cross { display: block; animation: drop-shake .35s; }
+/* While dragging the overlay splits in two: data-zone says which half the pointer is over, data-load-off
+   greys the lower half (TNG not ready, several files) and a drop there then just uploads */
+.drop-zones { display: none; position: absolute; inset: 0; flex-direction: column; gap: 6px; }
+.files-panel[data-drop="over"] .files-drop { border: 0; background: none; padding: 0; animation: none; }
+.files-panel[data-drop="over"] .files-drop > .drop-text { display: none; }
+.files-panel[data-drop="over"] .drop-zones { display: flex; }
+.drop-zone { flex: 1; min-height: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px;
+             padding: 8px; border: 2px dashed var(--md-primary); border-radius: 16px; color: var(--md-primary);
+             background: color-mix(in srgb, var(--md-surface-container-low) 92%, transparent);
+             opacity: .55; transition: opacity .15s, transform .15s; }
+.drop-zone.load-zone { border-color: var(--md-tertiary); color: var(--md-tertiary); }
+.drop-zone .drop-icon { display: block; }
+.drop-sub { font-size: 12px; color: var(--md-on-surface-variant); max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.drop-sub:empty { display: none; }
+.files-panel[data-zone="upload"] .up-zone,
+.files-panel[data-zone="load"] .load-zone { opacity: 1; border-style: solid; animation: drop-pulse 1.1s ease-in-out infinite; }
+.files-panel[data-zone="load"] .load-zone { animation-name: drop-pulse-load; }
+.files-panel[data-zone="upload"] .up-zone .drop-icon,
+.files-panel[data-zone="load"] .load-zone .drop-icon { animation: drop-bounce 1.1s ease-in-out infinite; }
+.files-panel[data-load-off] .load-zone { border-color: var(--md-outline); color: var(--md-on-surface-variant); opacity: .45; }
+@keyframes drop-pulse-load { 50% { background: color-mix(in srgb, var(--md-tertiary) 14%, var(--md-surface-container-low)); } }
 @keyframes drop-pulse { 50% { background: color-mix(in srgb, var(--md-primary) 14%, var(--md-surface-container-low)); } }
 @keyframes drop-bounce { 50% { transform: translateY(-5px); } }
 @keyframes drop-pop { from { transform: scale(.3); opacity: 0; } }
 @keyframes drop-shake { 25% { transform: translateX(-5px); } 75% { transform: translateX(5px); } }
-@media (prefers-reduced-motion: reduce) { .files-drop, .drop-icon { animation: none !important; } }
+@media (prefers-reduced-motion: reduce) { .files-drop, .drop-zone, .drop-icon { animation: none !important; } }
 
 /* Settings */
 .settings { flex: 1; min-height: 0; overflow-y: auto; padding: 4px 16px 16px; scrollbar-width: thin; }
