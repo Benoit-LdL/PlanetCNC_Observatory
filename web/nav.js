@@ -32,10 +32,12 @@ export function viewerQuery(page = nav?.dataset.page || '') {
  *  it warns at (amber) and at which it is bad (red), and the power flags from the Pi's firmware. */
 export function piHealth(sys) {
   if (!sys) return null;
+  // detail: what the ring shows, in full ("Memory 1.2 of 3.8 GB"), for its popup (topbar-boot.js)
   const ring = (key, label, frac, value, unit, tip, warnAt, errAt, warnWord, errWord) => {
     if (frac == null || Number.isNaN(frac)) return null;
     const level = frac >= errAt ? 'err' : frac >= warnAt ? 'warn' : '';
-    return { key, label, frac, value, unit, level, tip: tip + (level ? ` – ${level === 'err' ? errWord : warnWord}` : '') };
+    return { key, label, frac, value, unit, level, detail: tip,
+             tip: tip + (level ? ` – ${level === 'err' ? errWord : warnWord}` : '') };
   };
   const gb = (used, total) => `${(used / GB).toFixed(1)} of ${(total / GB).toFixed(1)} GB`;
   const gauges = [
@@ -82,8 +84,7 @@ function renderPi(pi) {
       power.hidden = !pi.power;
       if (pi.power) {
         power.dataset.level = pi.power.level;
-        power.textContent = pi.power.text;
-        power.title = 'vcgencmd get_throttled = 0x' + pi.throttled.toString(16);
+        power.textContent = pi.power.text;   // a tap: the Pi's summary popup (topbar-boot.js)
       }
     }
   }
@@ -151,7 +152,10 @@ export function airHealth(air) {
     : null;
   const title = `Air quality: ${status.text}` + (t != null ? `\nTemperature ${Math.round(t)} °C` : '')
     + (h != null ? `\nHumidity ${Math.round(h)} %` : '');
-  return { gauges, status, climate, title, down,
+  // When the sensor last reported, on this device's clock (the server sends how long ago): its age stays
+  // right in the top bar kept between pages (topbar-boot.js shows it)
+  const at = air.reading_age != null ? Date.now() - air.reading_age * 1000 : null;
+  return { gauges, status, climate, title, down, at,
            temp: t != null ? Math.round(t) + '°' : null, hum: h != null ? Math.round(h) + ' %' : null,
            fresh: !air.error && air.age != null && !air.stale && !offline };   // only fresh values raise the alert (topbar-boot.js)
 }

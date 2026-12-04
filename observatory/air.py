@@ -5,6 +5,7 @@ import math
 import re
 import threading
 import time
+from datetime import datetime
 from urllib.parse import quote
 
 from observatory import app
@@ -35,6 +36,17 @@ AIR_ALERT_CLEAR = 0.8
 AIR_ALERT_GAP = 30 * 60
 
 
+def _ha_time(st):
+    """When Home Assistant last heard from the sensor for this reading, in seconds since the epoch (0: unknown):
+    last_reported (Home Assistant 2024.3+: each report, even of the same value), else last_updated (a change)."""
+    for k in ("last_reported", "last_updated"):
+        try:
+            return datetime.fromisoformat(str(st[k]).replace("Z", "+00:00")).timestamp()
+        except (KeyError, TypeError, ValueError):
+            continue
+    return 0.0
+
+
 class AirQuality:
     """Polls the air-quality sensors in Home Assistant; `view()` is sent with every state update.
     Reading only (the shop devices, shop.py, are what the app switches)."""
@@ -43,6 +55,7 @@ class AirQuality:
         self.entities = {}     # "pm25" -> entity id
         self.values = {}       # "pm25" -> {"v": float or None, "unit": str}
         self.updated = 0.0     # time of the last successful reading
+        self.reported = 0.0    # when the sensor itself last reported, as Home Assistant has it (0: not known)
         self.error = ""
         self.down_since = 0.0  # since when nothing is measured: Home Assistant unreachable, or the sensor offline
         self.resolved = 0.0    # time of the last search for the entities
@@ -61,6 +74,7 @@ class AirQuality:
         """The URL, token or prefix changed: start over."""
         self.gen += 1
         self.entities, self.values, self.updated, self.error, self.resolved = {}, {}, 0.0, "", 0.0
+        self.reported = 0.0
         self.down_since = 0.0
         self.wake.set()
 
@@ -120,7 +134,7 @@ class AirQuality:
                 if not self.entities or (len(self.entities) < len(AIR_MATCH)
                                          and time.time() - self.resolved > AIR_RESOLVE_EVERY):
                     self._resolve()
-                values = {}
+                values, reported = {}, 0.0
                 for key, eid in self.entities.items():
                     try:
                         st = self._get("/api/states/" + quote(eid))
@@ -135,9 +149,10 @@ class AirQuality:
                     except (TypeError, ValueError):
                         v = None   # "unavailable", "unknown"
                     values[key] = {"v": v, "unit": (st.get("attributes") or {}).get("unit_of_measurement", "")}
+                    reported = max(reported, _ha_time(st))
                 if gen != self.gen:
                     return False
-                self.values, self.updated = values, time.time()
+                self.values, self.updated, self.reported = values, time.time(), reported
                 self._check_high(values)
                 if self.error:
                     log_air.info("Home Assistant: reading again")
@@ -180,7 +195,10 @@ class AirQuality:
             return None
         return {"values": self.values, "age": time.time() - self.updated if self.updated else None,
                 "stale": not self.updated or time.time() - self.updated > AIR_STALE, "error": self.error,
-                "down_for": time.time() - self.down_since if self.down_since else None}
+                "down_for": time.time() - self.down_since if self.down_since else None,
+                # How old the readings are: since the sensor last reported (the newest of its readings in Home
+                # Assistant), or since the last poll when Home Assistant gives no time
+                "reading_age": time.time() - (self.reported or self.updated) if self.updated else None}
 
     def settings_view(self):
         return {"url": SETTINGS["ha_url"], "token_set": bool(SETTINGS["ha_token"]), "prefix": SETTINGS["air_prefix"],

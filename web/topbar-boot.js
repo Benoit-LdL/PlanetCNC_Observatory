@@ -105,15 +105,58 @@
       fillRings(box, pi.gauges, '<span class="air-cap pi-cap">Pi</span>', '<span class="pi-power" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13 2 4 14h7l-1 8 9-12h-7z"/></svg></span>');
       var pw = box.querySelector('.pi-power');
       pw.hidden = !pi.power || !pi.power.level;
-      if (pi.power) { pw.setAttribute('data-level', pi.power.level); pw.title = pi.power.text; }
-      box.title = 'Raspberry Pi' + (pi.up ? ' · ' + pi.up : '') + (pi.power && pi.power.level ? ' · ' + pi.power.text : '')
-        + (box.tagName === 'A' ? ' – open the System page' : '');
+      if (pi.power) pw.setAttribute('data-level', pi.power.level);
+      // Each ring explains itself, "Pi" and the power sign give the summary: in the same popup as the
+      // air rings (below), not a browser tooltip
+      for (var k = 0; k < pi.gauges.length; k++) {
+        var g = pi.gauges[k], el = box.querySelector('[data-g="' + g.key + '"]');
+        if (!PI_INFO[g.key]) continue;
+        el.removeAttribute('title');
+        el.tabIndex = 0;
+        el.setAttribute('aria-label', g.tip);
+        el.piGauge = g;
+      }
+      piSummaryOn(box.querySelector('.pi-cap'), pi);
+      piSummaryOn(pw, pi);
+      if (gaugePop && !gaugePop.box.hidden && gaugePop.el.isConnected && box.contains(gaugePop.el)) showGaugePop(gaugePop.el);
+    }
+    // The dashboard's Pi card (a phone): its power chip
+    var chip = document.getElementById('sysPower');
+    if (chip && pi) {
+      piSummaryOn(chip, pi);
+      if (gaugePop && !gaugePop.box.hidden && gaugePop.el === chip) showGaugePop(chip);
     }
   };
+  function piSummaryOn(el, pi) {
+    el.removeAttribute('title');
+    el.tabIndex = 0;
+    el.setAttribute('aria-label', 'Raspberry Pi' + (pi.up ? ', ' + pi.up : '') + (pi.power ? ', ' + pi.power.text : ''));
+    el.piSummary = pi;
+  }
 
   // The air quality rings, in every .air-gauges box (the menu; on a phone, the panel of the air button in
-  // the top bar). air = {gauges: [...as above], status: {level, text}, climate: '21° 47 %', title, fresh}
-  // as nav.js makes it, or null to hide them.
+  // the top bar). air = {gauges: [...as above], status: {level, text}, climate: '21° 47 %', title, fresh,
+  // at: when the sensor last reported (ms, this device's clock)} as nav.js makes it, or null to hide them.
+  // How old the readings are: "5 s ago", and the time itself ("Last update 14:16:43 (5 s ago)")
+  function airAgo(air) {
+    var s = Math.max(0, (Date.now() - air.at) / 1000);
+    return s < 60 ? Math.round(s) + ' s ago' : s < 3600 ? Math.round(s / 60) + ' min ago'
+      : s < 86400 ? Math.floor(s / 3600) + ' h ' + Math.round(s % 3600 / 60) + ' min ago' : Math.floor(s / 86400) + ' d ago';
+  }
+  function airUpdated(air) {
+    if (air.at == null) return '';
+    return 'Last update ' + airClock(air) + ' (' + airAgo(air) + ')';
+  }
+  function airClock(air) {
+    return new Date(air.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+  }
+  /** Make `el` open the air summary popup (status, last update, temperature, humidity) on hover, focus or a tap. */
+  function airSummaryOn(el, air) {
+    el.removeAttribute('title');
+    el.tabIndex = 0;
+    el.setAttribute('aria-label', 'Air quality: ' + air.status.text + (air.at != null ? ', ' + airUpdated(air) : ''));
+    el.airSummary = air;
+  }
   window.airGauges = function (air) {
     airButton(air);   // first: its panel holds a box of rings, filled below
     var boxes = document.querySelectorAll('.air-gauges');
@@ -125,10 +168,12 @@
       box.classList.toggle('down', !!air.down);   // the rings greyed: what they show isn't measured now
       var cap = box.querySelector('.air-cap');
       cap.setAttribute('data-level', air.status.level);
-      cap.title = air.status.text;
       var clim = box.querySelector('.air-climate');
       clim.innerHTML = climateHtml(air, ' ');   // side by side, on one line
-      clim.title = air.title;
+      // "Air" and the temperature and humidity: the status and the last update in the same popup as the
+      // rings (below), not a browser tooltip
+      airSummaryOn(cap, air);
+      airSummaryOn(clim, air);
       // The rings explain themselves in a popup (below), instead of a browser tooltip
       for (var k = 0; k < air.gauges.length; k++) {
         var g = air.gauges[k], el = box.querySelector('[data-g="' + g.key + '"]');
@@ -237,7 +282,7 @@
       airPanel.hidden = true;
       airPanel.setAttribute('role', 'dialog');
       airPanel.setAttribute('aria-label', 'Air quality');
-      airPanel.innerHTML = '<div class="sys-head"><h2>Air quality</h2><span class="sys-up air-panel-clim"></span>'
+      airPanel.innerHTML = '<div class="sys-head"><h2>Air quality <small class="air-age"></small></h2><span class="sys-up air-panel-clim"></span>'
         + '<span class="sys-power air-panel-status"></span></div><div class="air-gauges inline"></div>';
       document.body.appendChild(airPanel);
       airBtn.addEventListener('click', function () { openAirPanel(airPanel.hidden); });
@@ -249,8 +294,14 @@
     airBtn.hidden = !air;
     if (!air) { openAirPanel(false); return; }
     airBtn.setAttribute('data-level', air.status.level);
+    var upd = airUpdated(air);
     airBtn.title = 'Air quality: ' + air.status.text;
-    airBtn.setAttribute('aria-label', airBtn.title);
+    airBtn.setAttribute('aria-label', airBtn.title + (upd ? ', ' + upd : ''));
+    // How old the readings are, next to the title; a tap shows the summary popup, with the time itself
+    var age = airPanel.querySelector('.air-age');
+    age.textContent = air.at == null ? '' : airAgo(air);
+    airSummaryOn(age, air);
+    if (gaugePop && !gaugePop.box.hidden && gaugePop.el === age) showGaugePop(age);
     var st = airPanel.querySelector('.air-panel-status');
     st.setAttribute('data-level', air.status.level);
     st.textContent = air.status.text.split(':')[0];
@@ -591,7 +642,7 @@
     },
   };
 
-  var gaugePop = null;   // {el: the ring, box: the popup}
+  var gaugePop = null;   // {el: the ring (or "Air", "Pi"...), box: the popup}
   // bands: [first value, meaning]. The indexes (VOC, NOx) are whole numbers up to 500, shown as 1–100, 101–149...;
   // dust is measured with decimals, shown as 0–5, 5–15... (a value on the edge is in the higher range, as for the rings)
   function bandOf(info, v) {
@@ -624,9 +675,71 @@
     h += '<p class="gp-foot">' + esc(foot) + '</p>';
     return h;
   }
+  // The summary, on "Air", the temperature and humidity, and (phone) the age next to the panel's title:
+  // the status with its dot (as on "Air"), when the sensor last reported, the temperature and humidity
+  function airSummaryHtml(air) {
+    var rows = [];
+    if (air.at != null) rows.push(['Last update', airClock(air) + ' · ' + airAgo(air)]);
+    if (air.temp) rows.push(['Temperature', air.temp + 'C']);
+    if (air.hum) rows.push(['Humidity', air.hum]);
+    return '<b class="gp-head">Air quality</b>'
+      + '<span class="gp-status" data-level="' + esc(air.status.level) + '"><i></i>' + esc(air.status.text) + '</span>'
+      + (rows.length ? '<table class="gp-facts">' + rows.map(function (r) {
+        return '<tr><td>' + esc(r[0]) + '</td><td>' + esc(r[1]) + '</td></tr>';
+      }).join('') + '</table>' : '');
+  }
+  // ---- The Raspberry Pi's rings and summary, in the same popup. The ranges are the rings' amber and red
+  // (web/nav.js piHealth): keep them the same.
+  var PI_INFO = {
+    cpu: { name: 'CPU', text: "How busy the Raspberry Pi's processor is.",
+           bands: [['0–79 %', 'Normal', ''], ['80–94 %', 'Busy: the app may answer slower', 'warn'], ['95–100 %', 'Very busy', 'err']] },
+    mem: { name: 'Memory', text: "How much of the Raspberry Pi's memory (RAM) is in use.",
+           bands: [['0–84 %', 'Normal', ''], ['85–94 %', 'High', 'warn'], ['95–100 %', 'Full: the Pi gets slow, programs may be stopped', 'err']] },
+    temp: { name: 'Temperature', text: "The Raspberry Pi's processor temperature.",
+            bands: [['up to 69 °C', 'Normal', ''], ['70–79 °C', 'Warm: check its cooling', 'warn'], ['80 °C +', 'Hot: the Pi slows itself down', 'err']] },
+    disk: { name: 'Disk', text: "Space used on the Raspberry Pi's storage (SD card).",
+            bands: [['0–84 %', 'Normal', ''], ['85–94 %', 'Filling up', 'warn'], ['95–100 %', 'Full: logs and files can no longer be saved', 'err']] },
+  };
+  // What a power problem means (vcgencmd get_throttled, as nav.js names them)
+  var PI_POWER = {
+    'Under-voltage!': 'The power supply gives too little right now: use a good 5 V supply and a short, thick cable.',
+    'Throttled': 'The Pi runs slower to protect itself (power or heat).',
+    'Temperature limit': 'The Pi is at its temperature limit and slows down: check its cooling.',
+    'Under-voltage since boot': 'The power dipped at some point since the Pi started: check the supply and its cable.',
+    'Throttled since boot': 'The Pi ran slower at some point since it started (power or heat).',
+  };
+  function piGaugeHtml(g) {
+    var info = PI_INFO[g.key];
+    var h = '<b class="gp-head">' + esc(info.name) + ' <span>' + esc(g.value) + ' ' + esc(g.unit === '°' ? '°C' : g.unit) + '</span></b>'
+      + '<table class="gp-bands">' + info.bands.map(function (b) {
+        return '<tr class="' + (b[2] === g.level ? 'on ' : '') + b[2] + '"><td>' + esc(b[0]) + '</td><td>' + esc(b[1]) + '</td></tr>';
+      }).join('') + '</table>';
+    if (g.detail && /GB/.test(g.detail)) h += '<p>' + esc(g.detail.replace(/^\S+ /, '')) + ' in use.</p>';
+    return h + '<p>' + esc(info.text) + '</p>';
+  }
+  function piSummaryHtml(pi) {
+    var rows = [];
+    if (pi.up) rows.push(['Running for', pi.up.replace(/^Up /, '')]);
+    pi.gauges.forEach(function (g) {
+      if (!PI_INFO[g.key]) return;
+      var v = g.value + ' ' + (g.unit === '°' ? '°C' : g.unit);
+      rows.push([PI_INFO[g.key].name, /GB/.test(g.detail || '') ? v + ' · ' + g.detail.replace(/^\S+ /, '') : v]);
+    });
+    var h = '<b class="gp-head">Raspberry Pi</b>';
+    if (pi.power) h += '<span class="gp-status" data-level="' + esc(pi.power.level) + '"><i></i>' + esc(pi.power.text) + '</span>';
+    if (rows.length) {
+      h += '<table class="gp-facts">' + rows.map(function (r) { return '<tr><td>' + esc(r[0]) + '</td><td>' + esc(r[1]) + '</td></tr>'; }).join('') + '</table>';
+    }
+    if (pi.power && PI_POWER[pi.power.text]) h += '<p>' + esc(PI_POWER[pi.power.text]) + '</p>';
+    if (pi.throttled != null) h += '<p class="gp-foot">vcgencmd get_throttled = 0x' + pi.throttled.toString(16) + '</p>';
+    return h;
+  }
+  function popHtml(el) {
+    return el.airGauge ? gaugePopHtml(el.airGauge) : el.piGauge ? piGaugeHtml(el.piGauge)
+      : el.airSummary ? airSummaryHtml(el.airSummary) : el.piSummary ? piSummaryHtml(el.piSummary) : '';
+  }
   function showGaugePop(el) {
-    var g = el.airGauge;
-    if (!g) return;
+    if (!hasPop(el)) return;
     if (!gaugePop) {
       var box = document.createElement('div');
       box.className = 'help-pop gauge-pop';
@@ -636,7 +749,7 @@
     }
     gaugePop.el = el;
     var pop = gaugePop.box;
-    pop.innerHTML = gaugePopHtml(g);
+    pop.innerHTML = popHtml(el);
     pop.hidden = false;
     // Beside the ring (the menu), or below it when there's no room (the phone's Air card)
     var r = el.getBoundingClientRect(), w = pop.offsetWidth, ph = pop.offsetHeight, gap = 10;
@@ -646,13 +759,17 @@
     pop.style.top = Math.round(Math.max(8, Math.min(y, innerHeight - ph - 8))) + 'px';
   }
   function hideGaugePop() { if (gaugePop) gaugePop.box.hidden = true; }
-  var airRing = function (t) { return t && t.closest ? t.closest('.air-gauges .gauge') : null; };
-  document.addEventListener('mouseover', function (e) { var el = airRing(e.target); if (el && el.airGauge) showGaugePop(el); });
+  var airRing = function (t) {
+    return t && t.closest ? t.closest('.air-gauges .gauge, .air-gauges .air-cap, .air-gauges .air-climate, .air-age, '
+      + '.pi-gauges .gauge, .pi-gauges .pi-cap, .pi-gauges .pi-power, #sysPower') : null;
+  };
+  function hasPop(el) { return !!el && !!(el.airGauge || el.airSummary || el.piGauge || el.piSummary); }
+  document.addEventListener('mouseover', function (e) { var el = airRing(e.target); if (hasPop(el)) showGaugePop(el); });
   document.addEventListener('mouseout', function (e) { if (airRing(e.target) && !airRing(e.relatedTarget)) hideGaugePop(); });
   document.addEventListener('focusin', function (e) { var el = airRing(e.target); if (el) showGaugePop(el); else hideGaugePop(); });
   document.addEventListener('click', function (e) {   // a tap on a phone: show it; elsewhere: hide it
     var el = airRing(e.target);
-    if (el && el.airGauge) showGaugePop(el); else hideGaugePop();
+    if (hasPop(el)) showGaugePop(el); else hideGaugePop();
   });
   document.addEventListener('keydown', function (e) { if (e.key === 'Escape') hideGaugePop(); });
   addEventListener('scroll', hideGaugePop, true);

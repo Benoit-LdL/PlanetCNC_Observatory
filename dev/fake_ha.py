@@ -4,14 +4,15 @@ turn_on / turn_off services, and a fan's set_preset_mode), with a SEN55 air-qual
     python dev/fake_ha.py [port]        (dev/run.py starts it on the dashboard's port + 1)
 
 Open http://localhost:<port>/ to set the air readings (Clean / Raised / High in one click), switch the devices,
-make one unavailable or remove it, or take the whole of Home Assistant offline. Python standard library only;
-it listens on this computer only (127.0.0.1).
+make one unavailable or remove it, stop the sensor reporting, or take the whole of Home Assistant offline.
+Python standard library only; it listens on this computer only (127.0.0.1).
 """
 import json
 import random
 import sys
 import threading
 import time
+from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 TOKEN = "dev.fake.home.assistant.token"   # the token dev/run.py writes into the dev settings
@@ -42,14 +43,23 @@ AIR_PRESETS = {"clean": (2.1, 4.2, 5.0, 6.0, 98, 1), "raised": (14, 22, 30, 52, 
 AIR_KEYS = ("pm_1_0um_weight_concentration", "pm_2_5um_weight_concentration", "pm_4_0um_weight_concentration",
             "pm_10_0um_weight_concentration", "voc", "nox")
 LOCK = threading.Lock()
-OPTIONS = {"offline": False, "jitter": True}   # offline: every API call fails (HTTP 503); jitter: readings wobble
+OPTIONS = {"offline": False, "jitter": True, "stuck": False}   # offline: every API call fails (HTTP 503); jitter:
+                                                              # readings wobble; stuck: the sensor stops reporting
+STUCK_AT = [0.0]                               # when the sensor stopped reporting (stuck)
+REPORT_EVERY = 10                              # the SEN55 reports every 10 s
 REMOVED = {}                                   # entity id -> its state, taken out of Home Assistant on the page
 CALLS = []                                     # the services called, newest last (shown on the page)
 
 
 def reading(eid, st):
-    """A sensor's state as read now: with a little wobble so the rings move, like a real sensor."""
-    if not OPTIONS["jitter"] or not eid.startswith(SEN):
+    """A sensor's state as read now: with a little wobble so the rings move, like a real sensor, and when it
+    last reported (last_reported, last_updated: the start of the current 10 s, or when it got stuck)."""
+    if not eid.startswith(SEN):
+        return st
+    at = STUCK_AT[0] if OPTIONS["stuck"] else time.time() // REPORT_EVERY * REPORT_EVERY
+    iso = datetime.fromtimestamp(at, timezone.utc).isoformat()
+    st = dict(st, last_reported=iso, last_updated=iso)
+    if not OPTIONS["jitter"] or OPTIONS["stuck"]:
         return st
     try:
         v = float(st["state"])
@@ -161,7 +171,9 @@ class Handler(BaseHTTPRequestHandler):
                     REMOVED[d["remove"]] = STATES.pop(d["remove"])
                 if "restore" in d and d["restore"] in REMOVED:
                     STATES[d["restore"]] = REMOVED.pop(d["restore"])
-                for k in ("offline", "jitter"):
+                if d.get("stuck") and not OPTIONS["stuck"]:
+                    STUCK_AT[0] = time.time() // REPORT_EVERY * REPORT_EVERY
+                for k in ("offline", "jitter", "stuck"):
                     if k in d:
                         OPTIONS[k] = bool(d[k])
             self._send(200, {"ok": True})
@@ -196,6 +208,7 @@ devices as it would with the real one. Changes here show in the dashboard within
   <div class="row">Set all: <button data-air="clean">Clean</button><button data-air="raised">Raised</button><button data-air="high">High</button></div>
   <table id="air"></table>
   <div class="row" style="margin-top:10px"><label><input type="checkbox" id="jitter"> Readings wobble a little (like a real sensor)</label></div>
+  <div class="row"><label><input type="checkbox" id="stuck"> Sensor stops reporting (its readings keep their time and get old)</label></div>
 </section>
 <section><h2>Devices</h2><table id="dev"></table>
   <p class="note" style="margin:10px 0 0">Unavailable: the plug is unplugged. Remove: the entity is deleted in Home Assistant.</p></section>
@@ -225,6 +238,7 @@ async function load() {
     + d.removed.map((k) => `<tr><td><s>${esc(k)}</s></td><td>removed <button data-restore="${esc(k)}">put back</button></td></tr>`).join('');
   document.getElementById('offline').checked = d.options.offline;
   document.getElementById('jitter').checked = d.options.jitter;
+  document.getElementById('stuck').checked = d.options.stuck;
   document.getElementById('calls').innerHTML = d.calls.slice().reverse().map((c) => `<li>${c.t} ${esc(c.call)} ${esc(c.entity)}</li>`).join('') || '<li>none yet</li>';
 }
 document.addEventListener('click', (e) => {
@@ -236,7 +250,7 @@ document.addEventListener('click', (e) => {
 });
 document.addEventListener('change', (e) => {
   if (e.target.dataset.sensor) { set({ entity: e.target.dataset.sensor, state: e.target.value }); e.target.blur(); }
-  if (e.target.id === 'offline' || e.target.id === 'jitter') set({ [e.target.id]: e.target.checked });
+  if (['offline', 'jitter', 'stuck'].includes(e.target.id)) set({ [e.target.id]: e.target.checked });
 });
 load(); setInterval(load, 1500);
 </script></body></html>"""
