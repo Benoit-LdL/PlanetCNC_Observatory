@@ -1701,7 +1701,8 @@ table.mt.narrow .acts { width: auto; }   /* a 1% cell would stretch the table to
 }
 /* ======== end Cameras ======== */
 
-/* Phone: slightly smaller type and tighter padding, so labels and titles stay on one line */
+/* Phone: slightly smaller type and tighter padding, so most labels and titles fit on one line
+   (the longest still wrap to two: text is never cut off) */
 @media (max-width: 700px) {
   .page, .layout, .pl-layout { padding-left: 8px; padding-right: 8px; }
   .page-body { padding: 0 8px 12px; }
@@ -1722,11 +1723,14 @@ table.mt.narrow .acts { width: auto; }   /* a 1% cell would stretch the table to
   .pl-row .unit { font-size: 11px; line-height: 14px; }
   .pl-row input, .pl-row select { padding: 0 8px; font-size: 14px; }
   .pl-sum { gap: 4px 8px; padding: 10px; font-size: 12px; }
-  .pl-sum dd { white-space: nowrap; }
   /* System */
   .urows { padding: 0 4px 4px; }
   .urow { column-gap: 8px; min-height: 60px; padding: 6px 8px 6px 12px; }
   .urow-name { font-size: 14px; line-height: 20px; }
+  .urow-ver { flex-wrap: wrap; white-space: normal; }
+  .urow-ver .t { overflow: visible; overflow-wrap: anywhere; }
+  .pagelink { letter-spacing: 0; }
+  .kv b { white-space: normal; overflow-wrap: anywhere; }
   /* Maintenance */
   .mt-body { padding: 0 10px 12px; }
   .mt-task { gap: 4px; padding: 8px 6px 10px 12px; }
@@ -1734,7 +1738,7 @@ table.mt.narrow .acts { width: auto; }   /* a 1% cell would stretch the table to
   .mt-name { font-size: 13.5px; line-height: 18px; }
   .mt-top :is(.mt-done, .icon-btn) { width: 36px; height: 36px; }
   .mt-meta { font-size: 12px; }
-  /* Labels and titles: one line; what still doesn't fit ends in "…" */
-  :is(.mt-name, .urow-name, .pl-row label, .tg-ev > span:first-child) {
-    min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+}
+@media (max-width: 400px) {
+  .pagelink { font-size: 11px; }   /* six labels in a narrow phone's width, none cut off */
 }
