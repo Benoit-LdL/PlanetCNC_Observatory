@@ -1136,7 +1136,8 @@ span.ptab::after { display: none; }
 .page-body { padding: 0 20px 20px; }
 
 /* ---------- the System page ---------- */
-.sys-page { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 16px; }
+/* Cards side by side are as tall as each other: no gap under the shorter one */
+.sys-page { display: flex; flex-wrap: wrap; align-items: stretch; gap: 16px; }
 /* The Settings page: one card per subject, in three groups (settings.html .set-col) that are never split, in as
    many columns as fit: the machine's cards and the logs, Telegram, Home Assistant */
 .set-page { columns: 400px auto; column-gap: 16px; }
