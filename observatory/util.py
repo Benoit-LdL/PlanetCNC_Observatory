@@ -32,6 +32,15 @@ def job_name(path):
     return os.path.basename(str(path or "").replace("\\", "/")) or "program"
 
 
+def job_finished(line, total):
+    """Whether a job that ended at program line `line` of `total` ran to the end.
+
+    The last lines of a program don't move the machine (M5, M30, "%", an empty line), so the
+    line TNG reports when the job ends stays on the last move, 3 lines short in practice.
+    """
+    return bool(total) and line >= total - 3
+
+
 def fmt_duration(sec):
     """Seconds as m:ss, or h:mm:ss from an hour."""
     sec = int(sec)

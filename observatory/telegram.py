@@ -19,7 +19,7 @@ from observatory.camera import camera_snapshot
 from observatory.logs import log_notify, log_shop
 from observatory.settings import SETTINGS, notify_rule
 from observatory.shop import SHOP_FAST_FOR
-from observatory.util import fmt_duration, html_escape, job_name
+from observatory.util import fmt_duration, html_escape, job_finished, job_name
 
 
 TELEGRAM_API = os.environ.get("PCNC_TELEGRAM_API", "https://api.telegram.org")  # changeable for testing
@@ -49,6 +49,7 @@ class Notifier:
         self.offset = 0
         self.job = None           # {"file", "started", "bucket", "estop"} while a job runs
         self.progress_msg = None  # id of the job's latest progress message (worker thread only), to replace it
+        self.pause_line = None    # program line the job paused at, until it really goes on (see _pause)
         self.poll_wake = threading.Event()
         threading.Thread(target=self._work, name="notify", daemon=True).start()
         threading.Thread(target=self._poll, name="telegram-poll", daemon=True).start()
@@ -66,16 +67,34 @@ class Notifier:
             # A job that was already going when the server started: only its end is reported.
             self.job = {"file": new.get("file"), "started": time.time(), "bucket": None, "late": bool(new.get("job_late")),
                         "last": time.time()}
+            self.pause_line = None
             if not self.job["late"]:
                 self.q.put(("job_start", dict(new)))
         elif was and not running:
-            job, self.job = self.job, None
+            job, self.job, self.pause_line = self.job, None, None
             self.q.put(("job_end", dict(old, job=job, estop=bool(new.get("estop")))))
-        if new.get("paused") != old.get("paused") and running and was:
-            self.q.put(("paused" if new.get("paused") else "resumed", dict(new)))
+        if running and was:
+            self._pause(old, new)
+        self._progress(new)
+
+    def _pause(self, old, new):
+        """One "Paused" per pause, one "Resumed" when the program really goes on.
+
+        During a pause (a tool change) the spindle is jogged and the new tool measured. TNG clears
+        _hw_pause for each of those moves and sets it again after, still at the line it paused at.
+        So a pause is reported only when the job isn't already held at a line, and the hold ends
+        (with "Resumed") only once the job runs, not paused, past that line.
+        """
+        line, kind = int(new.get("line") or 0), None
+        if new.get("paused") and not old.get("paused"):
+            if self.pause_line is None or line > self.pause_line:  # not the same pause again: a new one
+                self.pause_line, kind = line, "paused"
+        elif self.pause_line is not None and not new.get("paused") and line > self.pause_line:
+            self.pause_line, kind = None, "resumed"
+        if kind:
+            self.q.put((kind, dict(new)))
             if self.job:
                 self.job["last"] = time.time()  # the timed progress messages count from here
-        self._progress(new)
 
     def _progress(self, new):
         """A progress message at every `notify_progress` % and, when `notify_minutes` is set, also
@@ -97,7 +116,8 @@ class Notifier:
                     job["last"], job["timed"] = time.time(), False
                     self.q.put(("progress", dict(new, pct=bucket * step)))
                     return
-        if minutes and time.time() - job["last"] >= minutes * 60 and not new.get("paused") and pct < 100:
+        if minutes and time.time() - job["last"] >= minutes * 60 and not new.get("paused") \
+                and self.pause_line is None and pct < 100:
             job["last"], job["timed"] = time.time(), True
             self.q.put(("progress", dict(new, pct=int(pct))))
 
@@ -147,7 +167,7 @@ class Notifier:
             job = d.get("job") or {}
             took = " in %s" % fmt_duration(time.time() - job["started"]) if job.get("started") else ""
             line, total = d.get("line") or 0, d.get("line_count") or 0
-            if total and line >= total - 2:
+            if job_finished(line, total):
                 text = "✅ <b>Job finished</b>: %s%s" % (name, took)
             else:
                 text = "⏹ <b>Job stopped%s</b>: %s at line %s of %s%s%s" % (

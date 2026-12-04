@@ -28,7 +28,7 @@ from observatory import app, gcode_meta, routes
 from observatory.app import DATA_DIR
 from observatory.logs import LOG
 from observatory.settings import files_rel
-from observatory.util import job_name
+from observatory.util import job_finished, job_name
 
 
 HISTORY_DIR = os.path.join(DATA_DIR, "history")
@@ -181,8 +181,8 @@ class History:
             self._sample(cur, now)
         line, total = int(old.get("line") or 0), int(old.get("line_count") or 0)
         cur["line"], cur["line_count"] = line or cur["line"], total or cur["line_count"]
-        # As the Telegram message says it (telegram.py): finished once it reached the last lines
-        if total and line >= total - 2:
+        # As the Telegram message says it (telegram.py)
+        if job_finished(line, total):
             cur["outcome"] = "finished"
         else:
             cur["outcome"] = "estop" if new.get("estop") else "stopped"

@@ -10,6 +10,7 @@ import time
 from observatory.app import DATA_DIR
 from observatory.logs import log_files
 from observatory.settings import norm_path
+from observatory.util import job_finished
 
 
 TUNING_FILE = os.path.join(DATA_DIR, "tuning.json")   # the feeds log, see TuningLog
@@ -151,7 +152,7 @@ class TuningLog:
         entry_id, started = self.job
         self.job = None
         run = {"start": started, "end": time.time(), "line": line, "lines": line_count,
-               "done": bool(line_count) and line >= line_count - 2}
+               "done": job_finished(line, line_count)}
         with self.lock:
             for e in self.entries:
                 if e["id"] == entry_id:
