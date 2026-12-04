@@ -756,7 +756,7 @@
     });
   }
 
-  // ---- Viewers: left of the status, how many browsers have the app open (observatory/viewers.py); a click
+  // ---- Viewers: left of the status, how many browsers have the app open (observatory/viewers.py); hovering
   // lists them. The pages' HTML only has the status: the button is added here, before the page shows.
   var PEOPLE_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0"/>'
     + '<path d="M15.5 4.7a3.5 3.5 0 0 1 0 6.6M18 14.2a6.5 6.5 0 0 1 3.5 5.8"/></svg>';
@@ -779,10 +779,14 @@
     viewPanel.setAttribute('aria-label', 'Viewers');
     viewPanel.innerHTML = '<div class="sys-head"><h2>Viewers</h2></div><div class="viewer-list"></div>';
     document.body.appendChild(viewPanel);
-    viewBtn.addEventListener('click', function () { openViewers(viewPanel.hidden); });
-    document.addEventListener('click', function (e) {
-      if (!viewPanel.hidden && !viewPanel.contains(e.target) && !viewBtn.contains(e.target)) openViewers(false);
-    });
+    // Shown while the pointer is over the button or the list; a short delay to cross the gap between them.
+    var viewHide = null;
+    function viewEnter() { clearTimeout(viewHide); if (viewPanel.hidden) openViewers(true); }
+    function viewLeave() { clearTimeout(viewHide); viewHide = setTimeout(function () { openViewers(false); }, 200); }
+    viewBtn.addEventListener('mouseenter', viewEnter);
+    viewBtn.addEventListener('mouseleave', viewLeave);
+    viewPanel.addEventListener('mouseenter', viewEnter);
+    viewPanel.addEventListener('mouseleave', viewLeave);
   }
   function myViewerId() { try { return localStorage.getItem('viewerId'); } catch (e) { return null; } }
   function ago(sec) {
@@ -815,8 +819,7 @@
     var n = v.list.length;
     viewBtn.hidden = false;
     viewBtn.querySelector('span').textContent = n;
-    viewBtn.title = n + (n === 1 ? ' browser has' : ' browsers have') + ' the app open – click for the list';
-    viewBtn.setAttribute('aria-label', viewBtn.title);
+    viewBtn.setAttribute('aria-label', n + (n === 1 ? ' browser has' : ' browsers have') + ' the app open');
     if (!viewPanel.hidden) viewPanel.querySelector('.viewer-list').innerHTML = window.viewerRows(v);
   };
 
