@@ -166,10 +166,9 @@
       cap.setAttribute('data-level', air.status.level);
       var clim = box.querySelector('.air-climate');
       clim.innerHTML = climateHtml(air, ' ');   // side by side, on one line
-      // "Air" and the temperature and humidity: the status and the last update in the same popup as the
-      // rings (below), not a browser tooltip
+      // "Air": the status and the last update in the same popup as the rings (below), not a browser tooltip.
+      // The temperature and humidity have none: they speak for themselves.
       airSummaryOn(cap, air);
-      airSummaryOn(clim, air);
       // The rings explain themselves in a popup (below), instead of a browser tooltip
       for (var k = 0; k < air.gauges.length; k++) {
         var g = air.gauges[k], el = box.querySelector('[data-g="' + g.key + '"]');
@@ -738,7 +737,7 @@
   }
   function hideGaugePop() { if (gaugePop) gaugePop.box.hidden = true; }
   var airRing = function (t) {
-    return t && t.closest ? t.closest('.air-gauges .gauge, .air-gauges .air-cap, .air-gauges .air-climate, .air-age, '
+    return t && t.closest ? t.closest('.air-gauges .gauge, .air-gauges .air-cap, .air-age, '
       + '.pi-gauges .pi-power, #sysPower') : null;
   };
   function hasPop(el) { return !!el && !!(el.airGauge || el.airSummary || el.piSummary); }
