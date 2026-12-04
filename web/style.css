@@ -872,7 +872,7 @@ span.ptab::after { display: none; }
 /* A second part of a card (Telegram: the bot, then its messages) */
 .set-sub { display: flex; align-items: center; margin: 8px 0 0; padding-top: 16px; border-top: 1px solid var(--md-outline-variant);
            font-size: 14px; line-height: 20px; font-weight: 500; color: var(--md-on-surface); }
-/* A part folded behind its heading (Home Assistant > Shop devices, MQTT): the heading is the button, a chevron
+/* A part folded behind its heading (Telegram > Messages; Home Assistant > Shop devices, MQTT): the heading is the button, a chevron
    before the title; the "?" stays beside it */
 .fold-btn { display: inline-flex; align-items: center; gap: 6px; margin: -4px 0 -4px -6px; padding: 4px 8px 4px 2px; border: 0;
             border-radius: 8px; background: none; color: inherit; font: inherit; cursor: pointer; }
@@ -1169,6 +1169,13 @@ span.ptab::after { display: none; }
    many columns as fit: the machine's cards and the logs, Telegram, Home Assistant */
 .set-page { columns: 400px auto; column-gap: 16px; }
 .set-col { break-inside: avoid; }
+/* When three columns fit, one group per column: left to balance them, the browser would stack a short group
+   under another and leave a column empty (the folded parts make Telegram and Home Assistant short) */
+.set-main { container-type: inline-size; }   /* settings.html: the page around .set-page */
+@container (min-width: 1232px) {
+  .set-page { columns: 3; }
+  .set-col + .set-col { break-before: column; }
+}
 .set-col > .set-card { margin: 0 0 16px; padding: 4px 20px 20px; border-bottom: 0;
                        border: 1px solid var(--md-outline-variant); }
 .set-col > .set-card[hidden] { display: none; }

@@ -916,7 +916,7 @@ $('logDebug').addEventListener('change', async (e) => {
 // ---------------------------------------------------------------- start
 
 initHelp($('settings'));
-// Parts of a card folded behind their heading (Home Assistant: Shop devices, MQTT): closed when the page opens
+// Parts of a card folded behind their heading (Telegram: Messages; Home Assistant: Shop devices, MQTT): closed when the page opens
 for (const btn of document.querySelectorAll('.fold-btn')) {
   btn.addEventListener('click', () => {
     const open = btn.getAttribute('aria-expanded') !== 'true';

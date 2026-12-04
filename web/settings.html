@@ -24,7 +24,7 @@
 <div class="shell">
 <nav class="rail" id="pagenav" data-page="settings" aria-label="Pages"></nav>
 <script src="topbar-boot.js"></script>
-<main class="page">
+<main class="page set-main">
   <div class="set-page" id="settings">
     <div class="set-col">
     <section class="set-group card set-card">
@@ -130,7 +130,8 @@
           <button class="vbtn" id="tgRefreshBtn" type="button" title="Look again for chats that wrote to the bot">Refresh</button>
           <button class="vbtn" id="tgClearBtn" type="button" title="Forget the bot token and the chat: no more messages" hidden>Remove bot</button>
         </div>
-        <h4 class="set-sub" id="tgMsgHead">Messages</h4>
+        <h4 class="set-sub fold-head" id="tgMsgHead"><button class="fold-btn" type="button" aria-expanded="false" aria-controls="tgMsgFold"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>Messages</button></h4>
+        <div class="set-fold" id="tgMsgFold" hidden>
         <p class="set-help" data-help-for="tgMsgHead">Which messages the bot sends, how often it reports progress, and
           which arrive without sound. A silent message arrives without sound or vibration; Telegram still shows it as unread.</p>
         <div class="set-row">
@@ -159,6 +160,7 @@
         <label class="set-check"><input type="checkbox" id="tgReplace"> Replace the last progress message</label>
         <label class="set-check"><input type="checkbox" id="tgPhotos"> A camera photo with each message</label>
         <div class="tg-events" id="tgEvents" role="table" aria-label="Which messages are sent, and which without sound"></div>
+        </div>
         <div class="set-form" id="tlGroup">
           <h4 class="set-sub">Timelapse</h4>
           <label class="set-check" for="tlOn"><input type="checkbox" id="tlOn"> <span class="help-at">A timelapse video of each job</span></label>
