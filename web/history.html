@@ -25,10 +25,13 @@
 <script src="topbar-boot.js"></script>
 <main class="page">
   <div class="hist-page" id="histBody">
-    <!-- Filled by history.js: the totals, the charts (spindle RPM and load, feed), the list of jobs -->
-    <div id="histRoot"></div>
-    <!-- Filled by maintenance.js: the reminders, what is due, marking them done -->
-    <section class="card" id="maintCard" aria-label="Maintenance"></section>
+    <!-- Wide left column, filled by history.js: the running job, the list of jobs (each with its charts) -->
+    <div class="hist-col" id="histMain"></div>
+    <!-- Slim right column, as the dashboard's and the Surfacing page's side panel: the statistics (history.js),
+         then the maintenance reminders (maintenance.js) -->
+    <aside class="hist-col hist-side" id="histSide">
+      <section class="card" id="maintCard" aria-label="Maintenance"></section>
+    </aside>
   </div>
 </main>
 <script type="module" src="history-page.js"></script>

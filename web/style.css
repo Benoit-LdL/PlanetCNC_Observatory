@@ -1589,7 +1589,6 @@ table.mt.narrow .acts { width: auto; }   /* a 1% cell would stretch the table to
 .hist-more:has(> [hidden]) { display: none; }
 /* Spindle load source */
 @media (max-width: 700px) {
-  .hist-page { padding: 0; }
   .hist-tile.wide { grid-column: 1 / -1; }
   .hist-row { grid-template-columns: 52px minmax(0, 1fr) auto; gap: 4px 10px; }
   .hist-row .hist-dur { grid-column: 2; grid-row: 2; }

@@ -83,8 +83,11 @@ const ICON = {
 };
 const icon = (k) => `<svg viewBox="0 0 24 24" aria-hidden="true">${ICON[k]}</svg>`;
 
+// The page is two columns, as the Surfacing page: the running job and the list of jobs on the wide left
+// (#histMain), the statistics on top of the slim right column (#histSide, the maintenance card under them).
 function frame() {
-  root.innerHTML = `
+  const main = root.querySelector('#histMain'), side = root.querySelector('#histSide');
+  main.innerHTML = `
   <section class="card hist-run" id="histRun" aria-label="Running job" hidden>
     <header class="card-h">${icon('run')}<h2>Running</h2><span class="card-sub" id="histRunSub"></span></header>
     <div class="hist-run-body">
@@ -96,6 +99,12 @@ function frame() {
     </div>
   </section>
 
+  <section class="card" aria-label="Jobs">
+    <header class="card-h">${icon('list')}<h2>Jobs</h2><span class="card-sub" id="histCount"></span></header>
+    <div class="hist-list" id="histList"></div>
+    <div class="hist-more"><button class="vbtn text" type="button" id="histMore" hidden>Show older jobs</button></div>
+  </section>`;
+  side.insertAdjacentHTML('afterbegin', `
   <section class="card" aria-label="Statistics">
     <header class="card-h">${icon('stats')}<h2 id="histStatsTitle">Statistics</h2><span class="card-sub" id="histStatsSub"></span></header>
     <p class="set-help" data-help-for="histStatsTitle">Cutting time is a job's time without its pauses. Spindle hours count the time the spindle turned during jobs. A job is finished when it reached its last lines; stopped otherwise.</p>
@@ -112,14 +121,8 @@ function frame() {
     </div>
     <div class="hist-chart" id="histPeriodChart"></div>
     <div class="hist-files" id="histFiles"></div>
-  </section>
-
-  <section class="card" aria-label="Jobs">
-    <header class="card-h">${icon('list')}<h2>Jobs</h2><span class="card-sub" id="histCount"></span></header>
-    <div class="hist-list" id="histList"></div>
-    <div class="hist-more"><button class="vbtn text" type="button" id="histMore" hidden>Show older jobs</button></div>
-  </section>`;
-  for (const n of root.querySelectorAll('[id]')) el[n.id] = n;
+  </section>`);
+  for (const n of [...main.querySelectorAll('[id]'), ...side.firstElementChild.querySelectorAll('[id]')]) el[n.id] = n;
 }
 
 // ---------- statistics ----------

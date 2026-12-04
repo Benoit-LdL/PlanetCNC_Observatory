@@ -8,7 +8,7 @@ import { initMaintenance, maintenanceOnState } from './maintenance.js';
 
 initSystem();
 initHelp();   // the explanations behind "?", as on the other pages
-initHistory(document.getElementById('histRoot'));
+initHistory(document.getElementById('histBody'));   // fills #histMain and the top of #histSide
 initMaintenance(document.getElementById('maintCard'));
 followState((s) => {
   systemOnState(s);
