@@ -1700,3 +1700,41 @@ table.mt.narrow .acts { width: auto; }   /* a 1% cell would stretch the table to
   .cam-set-pair { flex-direction: column; }
 }
 /* ======== end Cameras ======== */
+
+/* Phone: slightly smaller type and tighter padding, so labels and titles stay on one line */
+@media (max-width: 700px) {
+  .page, .layout, .pl-layout { padding-left: 8px; padding-right: 8px; }
+  .page-body { padding: 0 8px 12px; }
+  .card-h { min-height: 56px; }
+  .card-h h2 { font-size: 19px; }
+  /* Settings */
+  .set-col > .set-card { padding: 4px 12px 14px; }
+  .set-card > h3 { min-height: 48px; margin: 0 -12px 4px; padding: 0 12px; font-size: 16px; }
+  .set-group { gap: 10px; padding: 12px 0 14px; }
+  .set-check, .pl-check { gap: 10px; font-size: 13.5px; line-height: 18px; }
+  .tg-ev { grid-template-columns: minmax(0, 1fr) 40px 40px; font-size: 13.5px; line-height: 18px; }
+  .tg-ev.head { font-size: 11px; }
+  /* Surfacing */
+  .pl-group { padding: 0 10px 10px; }
+  .pl-group > h3 { min-height: 44px; margin: 0 -10px 4px; padding: 0 10px; font-size: 15px; }
+  .pl-row { grid-template-columns: minmax(0, 1fr) 96px; gap: 8px; }
+  .pl-row label { font-size: 13px; line-height: 18px; }
+  .pl-row .unit { font-size: 11px; line-height: 14px; }
+  .pl-row input, .pl-row select { padding: 0 8px; font-size: 14px; }
+  .pl-sum { gap: 4px 8px; padding: 10px; font-size: 12px; }
+  .pl-sum dd { white-space: nowrap; }
+  /* System */
+  .urows { padding: 0 4px 4px; }
+  .urow { column-gap: 8px; min-height: 60px; padding: 6px 8px 6px 12px; }
+  .urow-name { font-size: 14px; line-height: 20px; }
+  /* Maintenance */
+  .mt-body { padding: 0 10px 12px; }
+  .mt-task { gap: 4px; padding: 8px 6px 10px 12px; }
+  .mt-top { gap: 4px; min-height: 36px; }
+  .mt-name { font-size: 13.5px; line-height: 18px; }
+  .mt-top :is(.mt-done, .icon-btn) { width: 36px; height: 36px; }
+  .mt-meta { font-size: 12px; }
+  /* Labels and titles: one line; what still doesn't fit ends in "…" */
+  :is(.mt-name, .urow-name, .pl-row label, .tg-ev > span:first-child) {
+    min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+}
