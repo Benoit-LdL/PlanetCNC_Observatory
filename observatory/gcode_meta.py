@@ -36,7 +36,7 @@ from collections import OrderedDict
 from observatory import app, routes
 
 GCODE_EXTS = (".nc", ".ngc", ".gcode", ".gc", ".tap", ".cnc", ".txt")   # as handler.py: what the Files tab runs
-CACHE_FORMAT = 1                 # bump when the facts or the picture change: older entries are read again
+CACHE_FORMAT = 2                 # bump when the facts or the picture change: older entries are read again
 RAPID_MM_MIN = 5000.0            # assumed rapid rate, for the estimate
 INLINE_MAX = 1 << 20             # files up to 1 MB are read in the worker thread; bigger ones in their own process
 MAX_SIZE = 400 << 20             # bigger files are not read at all
@@ -54,10 +54,10 @@ RASTER_MAX_STEPS = 4096          # ... or when one move would cross more cells t
 
 WORD_RE = re.compile(rb"([A-Z])\s*([-+]?(?:\d+\.?\d*|\.\d+))")
 COMMENT_RE = re.compile(rb"\(([^)]*)\)?")
-# Fusion 360 tool comment, as web/gcode.js reads it: (T5 D=3. CR=0. TAPER=45deg - ZMIN=-10.2 - FLAT END MILL)
+# Autodesk Fusion tool comment, as web/gcode.js reads it: (T5 D=3. CR=0. TAPER=45deg - ZMIN=-10.2 - FLAT END MILL)
 FUSION_TOOL_RE = re.compile(r"^\s*T(\d+)\s+D=([\d.]+)(.*)$", re.I)
 # Which CAM program wrote the file, from words in its first comments
-CAM_WORDS = (("fusion", "Fusion 360"), ("autodesk", "Fusion 360"), ("vectric", "Vectric"), ("vcarve", "Vectric"),
+CAM_WORDS = (("fusion", "Autodesk Fusion"), ("autodesk", "Autodesk Fusion"), ("vectric", "Vectric"), ("vcarve", "Vectric"),
              ("aspire", "Vectric"), ("estlcam", "Estlcam"), ("carbide create", "Carbide Create"),
              ("freecad", "FreeCAD"), ("kiri", "Kiri:Moto"), ("mastercam", "Mastercam"), ("solidcam", "SolidCAM"),
              ("hsmworks", "HSMWorks"), ("cambam", "CamBam"), ("planetcnc", "PlanetCNC"),
@@ -336,7 +336,7 @@ def _api_folder(h):
 # ---------------------------------------------------------------- reading a program
 
 def _fusion_tool(comment):
-    """Fusion 360 tool comment -> (number, {"name", "d", ...}), or None (the rules of web/gcode.js)."""
+    """Autodesk Fusion tool comment -> (number, {"name", "d", ...}), or None (the rules of web/gcode.js)."""
     t = FUSION_TOOL_RE.match(comment)
     if not t:
         return None
@@ -699,7 +699,7 @@ def parse_file(path):
     header = " ".join(comments).lower()
     cam = next((name for word, name in CAM_WORDS if word in header), "")
     if not cam and tool_info:
-        cam = "Fusion 360"
+        cam = "Autodesk Fusion"
     tools = []
     for t in tool_order or sorted(tool_info):
         info = tool_info.get(t, {})
@@ -720,7 +720,7 @@ def parse_file(path):
         "est_seconds": round(seconds), "rapid_mm_min": RAPID_MM_MIN,
         "feed_length": round(feed_mm / k, 1), "rapid_length": round(rapid_mm / k, 1),
         "spindle": spindle, "cam": cam, "program": program, "comments": comments,
-        "operations": operations if cam == "Fusion 360" else [], "warnings": warnings,
+        "operations": operations if cam == "Autodesk Fusion" else [], "warnings": warnings,
     }
     if cut_top == -math.inf:
         cut_top = cmx[2]

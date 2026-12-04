@@ -13,7 +13,7 @@
 //
 // The original file is never changed: the result is a new program with a comment block at the
 // top listing what changed, in the CAM program's terms, so the values can be copied back into
-// Fusion 360. Re-adjusting an adjusted file keeps the link to the values from Fusion.
+// Autodesk Fusion. Re-adjusting an adjusted file keeps the link to the values from Fusion.
 
 const WORD_RE = /([A-Z])\s*([-+]?(?:\d+\.?\d*|\.\d+))/g;
 const EPS = 1e-6;
@@ -74,7 +74,7 @@ export function fmtNum(v, dec = 3) {
 const sameNum = (a, b) => Math.abs(a - b) < 1e-9 * Math.max(1, Math.abs(a));
 const cleanText = (t) => String(t).replace(/[()]/g, '').replace(/\s+/g, ' ').trim();
 
-/** Fusion 360 tool comment: (T5 D=3. CR=0. - ZMIN=-10.2 - FLAT END MILL) */
+/** Autodesk Fusion tool comment: (T5 D=3. CR=0. - ZMIN=-10.2 - FLAT END MILL) */
 function readToolComment(c) {
   const t = /^\s*T(\d+)\s+D=([\d.]+)(.*)$/i.exec(c);
   if (!t) return null;

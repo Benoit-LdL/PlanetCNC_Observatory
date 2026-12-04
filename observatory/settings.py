@@ -15,7 +15,7 @@ OLD_DEFAULT_NAMES = ("CNC Monitor",)   # earlier defaults, saved in settings.jso
 MAX_NAME_LENGTH = 40
 AIR_DEFAULT_PREFIX = "sensor.smart_sen55"   # the air sensors' entity ids start with this (see AirQuality)
 # Which CAM program wrote the G-code, for reading the tool sizes from its comments (see gcode.js).
-TOOL_CAMS = {"fusion": "Fusion 360"}
+TOOL_CAMS = {"fusion": "Autodesk Fusion"}
 
 # camera / files_dir None: what --camera / --files-dir say.
 # cameras: [{"name", "device", "size", "fps", "view"}], camera 1 first (None: only "camera" and "camera_view",

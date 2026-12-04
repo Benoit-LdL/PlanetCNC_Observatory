@@ -280,7 +280,7 @@ function segDist2(pts, p, a, b) {
 }
 
 /**
- * Fusion 360 tool comment -> [tool number, shape], or null. Fusion writes one per tool at the top:
+ * Autodesk Fusion tool comment -> [tool number, shape], or null. Fusion writes one per tool at the top:
  *   (T5 D=3. CR=0. - ZMIN=-10.2 - FLAT END MILL)
  *   (T2 D=6. CR=0. TAPER=45deg - ZMIN=-1 - CHAMFER MILL)
  *   (T3 D=3. CR=0. TAPER=118deg - ZMIN=-12 - DRILL)

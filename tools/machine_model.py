@@ -169,7 +169,7 @@ def read_obj(path):
     """A Wavefront .obj: (positions [x,y,z...], triangles [i...], colour (r,g,b)); polygons are
     split into triangles, texture coordinates and normals are ignored. The colour is the first
     material's: its Kd in the .mtl file next to it (the one the .obj names, or else one with the
-    .obj's own name), or else the one in its name, as Fusion 360 writes it ("Opaque(89,89,89)")."""
+    .obj's own name), or else the one in its name, as Autodesk Fusion writes it ("Opaque(89,89,89)")."""
     pos, tris, col, mtl, lib = array('f'), array('I'), None, None, None
     for line in open(path, encoding='utf-8', errors='replace'):
         if line.startswith('mtllib ') and lib is None:
