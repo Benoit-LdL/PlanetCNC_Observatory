@@ -233,7 +233,8 @@
           <button class="vbtn" id="airCheckBtn" type="button" title="Read the sensors now">Check</button>
         </div>
   
-        <h4 class="set-sub" id="shopHead">Shop devices</h4>
+        <h4 class="set-sub fold-head" id="shopHead"><button class="fold-btn" type="button" aria-expanded="false" aria-controls="shopFold"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>Shop devices</button></h4>
+        <div class="set-fold" id="shopFold" hidden>
         <p class="set-help" data-help-for="shopHead">Switches, lights and fans that Home Assistant knows (a smart plug
           for the dust extraction, the shop lights, an air filter), switched on and off from the top bar, on every page (on a phone: the plug button). Only the
           devices listed here can be switched from this app. Each can follow the jobs: turned on when a job starts (a
@@ -250,8 +251,10 @@
         </div>
         <ul class="shop-set shop-new" id="shopNew" hidden></ul>
         <p class="set-hint" id="shopStatus"></p>
+        </div>
   
-        <h4 class="set-sub" id="mqttHead">MQTT</h4>
+        <h4 class="set-sub fold-head" id="mqttHead"><button class="fold-btn" type="button" aria-expanded="false" aria-controls="mqttFold"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>MQTT</button></h4>
+        <div class="set-fold" id="mqttFold" hidden>
         <p class="set-help" data-help-for="mqttHead">Sends the machine and the Raspberry Pi to Home Assistant through
           an MQTT broker (the Mosquitto add-on, for example). The machine appears in Home Assistant by itself, as a
           device under <b>Settings → Devices &amp; services → MQTT</b>: status, program, current operation, progress,
@@ -305,6 +308,7 @@
         <div class="set-row">
           <label for="mqttSystemEvery">Pi and network</label>
           <select id="mqttSystemEvery"></select>
+        </div>
         </div>
       </section>
     </div>

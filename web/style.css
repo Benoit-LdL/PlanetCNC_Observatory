@@ -872,6 +872,17 @@ span.ptab::after { display: none; }
                        overflow-wrap: anywhere; }   /* long paths (log folder, Files folder) wrap on phones */
 .set-hint.ok { color: var(--md-success); }
 .set-hint.err { color: var(--md-error); }
+/* A part folded behind its heading (Home Assistant > Shop devices, MQTT): the heading is the button, a chevron
+   before the title; the "?" stays beside it */
+.fold-btn { display: inline-flex; align-items: center; gap: 6px; margin: -4px 0 -4px -6px; padding: 4px 8px 4px 2px; border: 0;
+            border-radius: 8px; background: none; color: inherit; font: inherit; cursor: pointer; }
+.fold-btn:hover { background: var(--md-surface-container-high); }
+.fold-btn:focus-visible { outline: 2px solid var(--md-primary); outline-offset: 2px; }
+.fold-btn svg { flex: none; width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round;
+                stroke-linejoin: round; transform: rotate(-90deg); transition: transform .2s; }
+.fold-btn[aria-expanded="true"] svg { transform: none; }
+.set-fold { display: flex; flex-direction: column; gap: 12px; }
+.set-fold[hidden] { display: none; }
 .set-hint code, .set-help code { font: 11px var(--mono); }
 /* What an action did, in the card, right below the control used (settings.js setMessage): green or red,
    like the messages on the other pages */

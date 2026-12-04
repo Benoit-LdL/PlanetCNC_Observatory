@@ -570,7 +570,7 @@ function jobHtml(x) {
   return '<span class="shop-job-lbl">When a job runs</span>'
     + `<select data-job="on" aria-label="When a job starts">${opt('', 'Nothing at the start', on)}${opt('on', 'Turn on', on)}`
     + presets.map((p) => opt('preset:' + p, `Turn on in ${p}`, on)).join('') + '</select>'
-    + `<select data-job="off" aria-label="When the job ends">${opt('', 'Leave it after', x.job_off == null ? '' : String(x.job_off))}`
+    + `<select data-job="off" aria-label="When the job ends">${opt('', 'Leave it ON after', x.job_off == null ? '' : String(x.job_off))}`
     + offs.map((m) => opt(String(m), m ? `Off ${m} min after` : 'Off at the end', x.job_off == null ? '' : String(x.job_off))).join('')
     + '</select>';
 }
@@ -916,6 +916,14 @@ $('logDebug').addEventListener('change', async (e) => {
 // ---------------------------------------------------------------- start
 
 initHelp($('settings'));
+// Parts of a card folded behind their heading (Home Assistant: Shop devices, MQTT): closed when the page opens
+for (const btn of document.querySelectorAll('.fold-btn')) {
+  btn.addEventListener('click', () => {
+    const open = btn.getAttribute('aria-expanded') !== 'true';
+    btn.setAttribute('aria-expanded', String(open));
+    $(btn.getAttribute('aria-controls')).hidden = !open;
+  });
+}
 initSystem();
 followState(systemOnState, 'Settings');   // status, E-stop and the menu, as on the other pages
 settingsLoad().then(shopChoicesLoad);
