@@ -920,6 +920,11 @@ span.ptab::after { display: none; }
             box-shadow: 0 4px 16px rgba(0, 0, 0, .3); font-size: 13px; line-height: 1.45; }
 .help-pop .set-help { margin: 0; color: var(--md-on-surface-variant); font-size: 13px; line-height: 1.45; }
 .help-pop code { font: 11px var(--mono); overflow-wrap: anywhere; }
+/* The tooltips (tooltip.js): any title="...", as a small popup of the same look. Reset what the browser gives
+   a popover (it is one, to show over dialogs): its frame, margin and centring. */
+.tip-pop { pointer-events: none; max-width: min(300px, calc(100vw - 16px)); padding: 8px 12px; margin: 0; inset: auto;
+           border: 0; overflow: visible; font-size: 12px; line-height: 1.4; white-space: pre-line; }
+.tip-pop[hidden] { display: none; }
 /* Popups fade in quickly when they open: the "?" help, the air rings' popup, the toasts (.help-pop), the
    plug and air panels, and the dialogs. Shown by dropping [hidden] (display: none) or by opening, so the
    animation replays on each opening, and not while one stays open (the air popup moving between rings). */
