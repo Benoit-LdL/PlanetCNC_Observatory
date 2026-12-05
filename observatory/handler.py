@@ -76,6 +76,7 @@ class Handler(BaseHTTPRequestHandler):
             path = urlparse(getattr(self, "path", "")).path
             if took > SLOW_REQUEST and path not in ("/api/events", "/api/camera.mjpg", "/api/camera.jpg", "/api/tng/call",
                                                      "/api/estop", "/api/tng/open", "/api/tng/send",
+                                                     "/api/outline/load", "/api/outline/back",
                                                      "/api/update/check", "/api/update/apply", "/api/update/rollback",
                                                      "/api/system/os/check"):
                 log_http.warning("slow request: %s %s from %s took %.1f s", self.command, path,

@@ -17,6 +17,7 @@ from observatory import app
 from observatory.bridge import BRIDGE_TIMEOUT
 from observatory.camera import camera_snapshot
 from observatory.logs import log_notify, log_shop
+from observatory.outline import is_trace
 from observatory.settings import SETTINGS, notify_rule
 from observatory.shop import SHOP_FAST_FOR
 from observatory.util import fmt_duration, html_escape, job_finished, job_name
@@ -63,6 +64,10 @@ class Notifier:
         running, was = bool(new.get("job")), bool(old.get("job"))
         if new.get("estop") and not old.get("estop"):  # first: the most urgent message
             self.q.put(("estop", dict(new, line=old.get("line") if was else new.get("line"), running=was)))
+        if (running or was) and is_trace((new if running else old).get("file")):
+            # A Trace outline run, in the air: no messages, progress or timelapse (an E-stop is still reported)
+            self.job, self.pause_line = None, None
+            return
         if running and not was:
             # A job that was already going when the server started: only its end is reported.
             self.job = {"file": new.get("file"), "started": time.time(), "bucket": None, "late": bool(new.get("job_late")),

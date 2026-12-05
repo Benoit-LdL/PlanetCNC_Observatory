@@ -17,10 +17,10 @@ function stripComments(line) {
 }
 
 /**
- * Run the program, calling emit(from, to, isRapid) for every straight move (arcs are split
- * into short chords). Returns true if the program ends in inches (G20).
+ * Run the program, calling emit(from, to, isRapid, row) for every straight move (arcs are split
+ * into short chords); row is the move's line, 0-based. Returns true if the program ends in inches (G20).
  */
-function walkGcode(text, emit) {
+export function walkGcode(text, emit) {
   let cur = [0, 0, 0];
   let motion = 0;
   let absolute = true;
@@ -81,11 +81,11 @@ function walkGcode(text, emit) {
       const r = absolute ? cycleR : startZ + cycleR;
       const z = absolute ? cycleZ : r + cycleZ;
       const p1 = [x, y, startZ], p2 = [x, y, r], p3 = [x, y, z];
-      emit(cur, p1, true);
-      emit(p1, p2, true);
-      emit(p2, p3, false);
+      emit(cur, p1, true, i);
+      emit(p1, p2, true, i);
+      emit(p2, p3, false, i);
       const back = [x, y, retractOld ? Math.max(startZ, r) : r];
-      emit(p3, back, true);
+      emit(p3, back, true, i);
       cur = back;
       continue;
     }
@@ -94,9 +94,9 @@ function walkGcode(text, emit) {
     const target = [axis(0, 'X'), axis(1, 'Y'), axis(2, 'Z')];
 
     if (motion === 2 || motion === 3) {
-      arcSegments(cur, target, w, motion === 2, plane, arcAbsolute, (a, b) => emit(a, b, false));
+      arcSegments(cur, target, w, motion === 2, plane, arcAbsolute, (a, b) => emit(a, b, false, i));
     } else {
-      emit(cur, target, motion === 0);
+      emit(cur, target, motion === 0, i);
     }
     cur = target;
   }

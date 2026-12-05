@@ -25,6 +25,7 @@ import time
 from datetime import date, datetime, timedelta
 
 from observatory import app, gcode_meta, routes
+from observatory.outline import is_trace
 from observatory.app import DATA_DIR
 from observatory.logs import LOG
 from observatory.settings import files_rel
@@ -114,7 +115,7 @@ class History:
         now = time.time()
         running, was = bool(new.get("job")), bool(old.get("job"))
         with self.lock:
-            if running and not was:
+            if running and not was and not is_trace(new.get("file")):   # a Trace outline run is no job
                 self._begin(new, now)
             cur = self.cur
             if not cur:

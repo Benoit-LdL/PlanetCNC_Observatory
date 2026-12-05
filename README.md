@@ -21,6 +21,9 @@ What it does:
 - Rotate: turn the loaded program on the stock by any angle (about Z), see it in the 3D view, and load
   it into the machine. The part keeps its place next to the work zero; the original file stays as it is.
 - Surfacing: generate, simulate and load a program to flatten rough stock.
+- Trace outline: one button on the Job card loads a short program that follows the outer edge of the
+  loaded job in the air, spindle off, using the bit sizes from the CAM program: see where it will cut on
+  leftover stock before cutting. "Back to the job" loads the job again.
 - System page: one-click app updates with rollback, OS package upgrades, reboot.
 - Software E-stop.
 - Viewer count next to the status, with the list of browsers on the System page.

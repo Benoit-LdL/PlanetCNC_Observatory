@@ -54,7 +54,7 @@ import subprocess
 import sys
 import threading
 
-from observatory import app, gcode_meta, history, maintenance, routes, system
+from observatory import app, gcode_meta, history, maintenance, outline, routes, system
 from observatory.air import AirQuality
 from observatory.app import APP_DIR, CONFIG, DATA_DIR, DEV_MODE
 from observatory.bridge import Hub, watch_bridge
@@ -169,6 +169,7 @@ def main():
     gcode_meta.setup()
     history.setup()
     maintenance.setup()
+    outline.setup()
 
     if args.demo:
         if not app.SYSTEM:

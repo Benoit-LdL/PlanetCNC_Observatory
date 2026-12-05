@@ -3,6 +3,7 @@ import { ask, askText } from './dialog.js';
 import { buildToolpath, parseTools } from './gcode.js';
 import { log } from './log.js';
 import { initTune, openTune, tuneLogLoad } from './tune-ui.js';
+import { initOutline, outlineSync } from './outline-ui.js';
 import { initRotate, rotateSync } from './rotate-ui.js';
 import { initSystem, systemOnState } from './system-ui.js';
 import { navOnState, viewerQuery } from './nav.js';
@@ -559,6 +560,7 @@ function onState(s) {
   renderInfo();
   filesUpdate(s);
   tuneSync(s);
+  outlineSync(s);
   consoleUpdate(s.console_seq);
   systemOnState(s);
   navOnState(s);
@@ -674,6 +676,18 @@ initTune({
   openPreview: (name, text) => openPreview(name, text),
   filesReload: () => { if (activeTab === 'files') filesLoad(filesPath); },
   loadedFile: () => state.file_rel || '',
+});
+
+// ---------------------------------------------------------------- Trace outline (outline-ui.js)
+
+initOutline({
+  programId: () => programId,
+  programText: () => (preview || programLoading ? '' : pathText),
+  programName: () => (state.program_name || state.file || '').split(/[\\/]/).pop(),
+  previewing: () => !!preview,
+  // TNG's tool, for bits the program doesn't describe (TNG's tool table is in TNG's units)
+  toolDiameterMm: () => (state.tool_diameter > 0 ? state.tool_diameter * (state.units === 'in' ? 25.4 : 1) : 0),
+  cam: () => state.tool_view?.cam || 'fusion',
 });
 $('tuneLoadedBtn').addEventListener('click', () => {
   if (state.file_rel) openTune(state.file_rel, stoppedLineFor(state.file_rel));
