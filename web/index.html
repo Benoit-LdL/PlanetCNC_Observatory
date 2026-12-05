@@ -103,11 +103,31 @@
       <button class="vbtn toggle" id="followBtn" title="Keep the tool in the middle">Follow</button>
       <button class="vbtn toggle active" id="traceBtn" title="Show where the tool really went">Trace</button>
       <button class="vbtn toggle active" id="machineBtn" title="Show the machine: the frame, and the gantry and the spindle following the tool">Machine</button>
+      <button class="vbtn tonal rot-btn" id="rotateBtn" disabled title="No program loaded: nothing to rotate"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4v7h-7"/></svg>Rotate</button>
       <input type="file" id="fileInput" accept=".nc,.ngc,.gcode,.gc,.tap,.cnc,.txt" hidden>
     </div>
     <div class="preview-bar" id="previewBar" hidden>
       <span class="preview-text">Preview: <b id="previewName"></b> <span class="muted">– only on this screen</span></span>
       <button class="vbtn" id="closePreviewBtn">Close preview</button>
+    </div>
+    <!-- Rotate (rotate-ui.js): turn the program about Z, see it in the 3D view, load it into the machine -->
+    <div class="rotate-bar" id="rotateBar" hidden>
+      <div class="rot-row">
+        <span class="rot-title">Rotate <b id="rotName"></b></span>
+        <div class="seg" role="group" aria-label="Turn by">
+          <button class="vbtn" data-rot="90" title="A quarter turn to the left (counter-clockwise, seen from above)">↺ 90°</button>
+          <button class="vbtn" data-rot="-90" title="A quarter turn to the right (clockwise, seen from above)">↻ 90°</button>
+          <button class="vbtn" data-rot="180" title="Half a turn">180°</button>
+        </div>
+        <label class="rot-angle" title="Degrees: + turns left (counter-clockwise), − turns right (clockwise)">Angle
+          <input class="field" id="rotAngle" type="number" step="any" min="-180" max="180" value="0" inputmode="decimal" autocomplete="off">°</label>
+        <input type="range" id="rotSlider" min="-180" max="180" step="1" value="0" aria-label="Angle">
+      </div>
+      <div class="rot-row">
+        <span class="rot-msg" id="rotMsg" aria-live="polite"></span>
+        <button class="vbtn" id="rotCancel">Cancel</button>
+        <button class="vbtn primary" id="rotSend" disabled>Send to machine</button>
+      </div>
     </div>
     <div class="viewport" id="viewport">
       <div class="viewport-tools"><button class="icon-btn" id="fitBtn" title="Fit: the job, the bed and the machine" aria-label="Fit the view"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V5a1 1 0 0 1 1-1h4M15 4h4a1 1 0 0 1 1 1v4M20 15v4a1 1 0 0 1-1 1h-4M9 20H5a1 1 0 0 1-1-1v-4"/></svg></button>

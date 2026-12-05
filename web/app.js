@@ -3,6 +3,7 @@ import { ask, askText } from './dialog.js';
 import { buildToolpath, parseTools } from './gcode.js';
 import { log } from './log.js';
 import { initTune, openTune, tuneLogLoad } from './tune-ui.js';
+import { initRotate, rotateSync } from './rotate-ui.js';
 import { initSystem, systemOnState } from './system-ui.js';
 import { navOnState, viewerQuery } from './nav.js';
 import { sentence, UNREACHABLE } from './msg.js';
@@ -562,6 +563,7 @@ function onState(s) {
   systemOnState(s);
   navOnState(s);
   camUpdate(s);
+  rotateSync(s);
 }
 
 // ---------------------------------------------------------------- file preview
@@ -592,6 +594,28 @@ function closePreview() {
   renderCode(true);
 }
 $('closePreviewBtn').addEventListener('click', closePreview);
+
+// ---------------------------------------------------------------- Rotate (rotate-ui.js)
+
+// Turns the program shown (TNG's, or a preview) about Z, shows the result as a preview, and loads it in TNG
+initRotate({
+  hasProgram: () => !!preview || codeLines.length > 0,
+  source: () => (preview ? { name: preview.name, text: preview.text, preview: true }
+    : codeLines.length ? { name: (state.file || '').split(/[\\/]/).pop() || 'program.nc', text: codeLines.join('\n'),
+                           preview: false, file: state.file || '' }
+    : null),
+  shown: () => preview?.text ?? null,
+  show: (name, text) => {
+    preview = { name, text };
+    programLoading = null;
+    showProgram(text);
+    renderCode(true);
+    $('previewBar').hidden = true;   // the Rotate bar says what is shown
+  },
+  restore: (src) => (src.preview ? openPreview(src.name, src.text) : closePreview()),
+  fit: (extents, units) => gcodeFit({ extents, units }),
+  loadBlocked: () => tngLoad,
+});
 
 // ---------------------------------------------------------------- Pi files panel (--files-dir)
 

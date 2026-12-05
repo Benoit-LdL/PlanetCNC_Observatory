@@ -18,6 +18,8 @@ What it does:
 - Telegram bot: job messages with photos, a timelapse per job, `/status`, `/photo`, `/devices`.
 - Home Assistant: machine and Pi sensors over MQTT, SEN55 air quality and shop switches over the REST API.
 - Feeds & steps: rewrite feeds, speeds, peck and step-down of a program per operation (experimental).
+- Rotate: turn the loaded program on the stock by any angle (about Z), see it in the 3D view, and load
+  it into the machine. The part keeps its place next to the work zero; the original file stays as it is.
 - Surfacing: generate, simulate and load a program to flatten rough stock.
 - System page: one-click app updates with rollback, OS package upgrades, reboot.
 - Software E-stop.
