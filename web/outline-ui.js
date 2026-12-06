@@ -1,6 +1,7 @@
 // Trace outline, the Job card's buttons: "Trace outline" opens a dialog with the outer edge of everything the
-// loaded job cuts, drawn from above, and loads a short program into TNG that follows that edge in the air with
-// the spindle off; started at the machine, it shows where the job will cut on the stock. While that program is
+// loaded job cuts, drawn from above, and loads a short program into TNG that follows that edge in X and Y only,
+// spindle off, at the height the machine is at when it's started (the operator sets that height); it shows where
+// the job will cut on the stock. While that program is
 // loaded, "Back to <job>" loads the job again (the server remembers which: observatory/outline.py).
 //
 // By default the bit's centre runs on the edge of the cut: the program's path plus the bit's radius, with the
@@ -15,10 +16,9 @@ import { fetchJson, sentence } from './msg.js';
 const $ = (id) => document.getElementById(id);
 const PREFS_KEY = 'cncOutline';
 // Lengths kept in mm (shown in the program's units): this browser's last choices
-const DEFAULTS = { shape: 'outline', follow: 'centre', marginMm: 0, heightMm: 5, feedMm: 3000 };
+const DEFAULTS = { shape: 'outline', follow: 'centre', marginMm: 0, feedMm: 3000 };
 const FIELDS = {   // input id -> [pref, smallest, largest] in mm
   outlineMargin: ['marginMm', 0, MAX_MARGIN_MM],
-  outlineHeight: ['heightMm', 0, 200],
   outlineFeed: ['feedMm', 10, 20000],
 };
 
@@ -81,7 +81,7 @@ export function outlineSync(s) {
   const btn = $('outlineBtn'), back = $('outlineBackBtn');
   btn.hidden = !!loaded || !s.program_id || ctx.previewing();
   btn.disabled = !!why || busy;
-  btn.title = why || 'Follow the outer edge of this job in the air, spindle off, to see where it will cut on the stock';
+  btn.title = why || 'Follow the outer edge of this job in X and Y at the current height, spindle off, to see where it will cut on the stock';
   back.hidden = !loaded;
   if (loaded) {
     const label = `Back to ${loaded.of}`;
@@ -197,7 +197,6 @@ function fillFields() {
     $(id).classList.remove('bad');
   }
   $('outlineMarginU').textContent = unitName();
-  $('outlineHeightU').textContent = unitName();
   $('outlineFeedU').textContent = unitName() + '/min';
 }
 
@@ -212,9 +211,6 @@ function readFields() {
   }
   savePrefs();
 }
-
-/** The trace program's height: prefs.heightMm above the stock's top (the highest cut, or Z0 if that's lower). */
-const traceZ = () => Math.max(0, cut.cutTop) + prefs.heightMm / mmPer();
 
 function render() {
   for (const [id, key] of [['outlineShape', 'shape'], ['outlineFollow', 'follow']]) {
@@ -254,10 +250,14 @@ function factsHtml() {
     : `${trace.parts}, one loop around them`));
   const unknown = cut.tools.some((t) => !t.known);
   rows.push(kv('Bits', cut.tools.map(bitText).join(' · '), unknown ? 'warn' : ''));
-  const z = traceZ(), safe = Math.max(cut.safeZ, z);
-  rows.push(kv('Height', `Z${fmt(z)}${trace.loops.length > 1 ? `, Z${fmt(safe)} between parts` : ''}`));
-  const feed = prefs.feedMm / mmPer();
-  const sec = (trace.length / feed) * 60 + trace.loops.length * 4;
+  rows.push(kv('Height', 'Where the machine is: no Z moves'));
+  // Around the loops, and from each loop's start to the next one's (all at the trace's feed)
+  let travel = 0;
+  for (let i = 1; i < trace.loops.length; i++) {
+    const a = trace.loops[i - 1][0], c = trace.loops[i][0];
+    travel += Math.hypot(c[0] - a[0], c[1] - a[1]);
+  }
+  const sec = ((trace.length + travel) / (prefs.feedMm / mmPer())) * 60;
   rows.push(kv('Time', sec < 60 ? `≈ ${Math.max(1, Math.round(sec))} s` : `≈ ${Math.round(sec / 60)} min`));
   let html = rows.join('');
   if (unknown) {
@@ -393,7 +393,7 @@ async function load() {
   const name = ctx.programName() || 'the job';
   const u = unitName();
   const text = outlineGcode(trace, {
-    name, z: traceZ(), safeZ: cut.safeZ, feed: prefs.feedMm / mmPer(), inches: cut.inches, wcs: cut.wcs, g43: cut.g43,
+    name, feed: prefs.feedMm / mmPer(), inches: cut.inches, wcs: cut.wcs,
     about: [
       `Made by Observatory on ${new Date().toLocaleString()}`,
       `${{ outline: 'Each part', hull: 'One hull around everything', box: 'A box around everything' }[prefs.shape]}; `

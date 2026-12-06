@@ -71,7 +71,7 @@
     <section class="card job-card" aria-label="Job">
       <div class="card-head">
         <h2>Job</h2>
-        <!-- Trace outline (outline-ui.js): follow the job's outer edge in the air; then load the job again -->
+        <!-- Trace outline (outline-ui.js): follow the job's outer edge in X and Y; then load the job again -->
         <button class="vbtn tonal job-btn" id="outlineBtn" type="button" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8V5a1 1 0 0 1 1-1h3M16 4h3a1 1 0 0 1 1 1v3M20 16v3a1 1 0 0 1-1 1h-3M8 20H5a1 1 0 0 1-1-1v-3"/><path d="M8 9.5 12 7l4 2.5v5L12 17l-4-2.5z"/></svg><span>Trace outline</span></button>
         <button class="vbtn tonal job-btn" id="outlineBackBtn" type="button" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg><span>Back to the job</span></button>
         <span class="job-pct" id="pctInfo">0 %</span>
@@ -239,8 +239,9 @@
     <button type="button" class="icon-btn dlg-x" aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
   </header>
   <div class="outline-body">
-    <p class="outline-intro">The machine follows the outer edge of everything this job cuts, <b>in the air with the spindle off</b>,
-      so you can see where it will cut on the stock. Start it at the machine; then <b>Back to the job</b> loads the job again.</p>
+    <p class="outline-intro">The machine follows the outer edge of everything this job cuts <b>in X and Y only, spindle off</b>,
+      so you can see where it will cut on the stock. <b>It doesn't move Z</b>: set the height at the machine, clear of the
+      stock and clamps, then start it there. <b>Back to the job</b> loads the job again.</p>
     <div class="outline-top">
       <div class="outline-pic"><canvas id="outlineCanvas" aria-label="The cut area from above, and the trace"></canvas>
         <div class="outline-wait" id="outlineWait" hidden></div></div>
@@ -259,8 +260,6 @@
         <p class="outline-note" id="outlineFollowNote"></p>
         <label class="outline-row"><span>Margin <small id="outlineMarginU">mm</small></span>
           <input class="field" id="outlineMargin" type="number" min="0" step="any" inputmode="decimal" title=""></label>
-        <label class="outline-row"><span>Above the stock <small id="outlineHeightU">mm</small></span>
-          <input class="field" id="outlineHeight" type="number" min="0" step="any" inputmode="decimal" title=""></label>
         <label class="outline-row"><span>Feed <small id="outlineFeedU">mm/min</small></span>
           <input class="field" id="outlineFeed" type="number" min="1" step="any" inputmode="decimal" title=""></label>
       </div>

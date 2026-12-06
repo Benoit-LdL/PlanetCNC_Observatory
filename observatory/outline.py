@@ -1,7 +1,7 @@
-"""Trace outline: a short program that follows the outer edge of the loaded job in the air, spindle off, so the
-machine shows where the job will cut on the stock before anything is cut. The dashboard works the outline out
-(web/outline.js) and sends the program here; this loads it in TNG and remembers which job was loaded before,
-so "Back to the job" loads that one again.
+"""Trace outline: a short program that follows the outer edge of the loaded job in X and Y only (no Z moves: at
+the height the machine is at), spindle off, so the machine shows where the job will cut on the stock before anything
+is cut. The dashboard works the outline out (web/outline.js) and sends the program here; this loads it in TNG and
+remembers which job was loaded before, so "Back to the job" loads that one again.
 
     POST /api/outline/load {"text": "<G-code>"}    write the trace to outline/ in the data folder, load it in TNG
     POST /api/outline/back                         load again the job that was loaded before the trace

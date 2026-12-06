@@ -34,7 +34,7 @@ const BIG = 1e20;                 // "no feature here" for the distance transfor
  *   bounds: {min: number[], max: number[]},   of the swept area (bit included)
  *   tools: Array<{t: number|null, d: number, known: boolean}>,
  *   edgeD: number,         diameter of the bit that cuts most of the outer edge
- *   wcs: string, g43: string, moves: number}}
+ *   wcs: string, moves: number}}
  *   null when the program has no feed move.
  */
 export function analyseCut(text, opts = {}) {
@@ -193,25 +193,14 @@ export function analyseCut(text, opts = {}) {
   };
 }
 
-/** The coordinate system (G54...) and tool length offset (G43 H..) the program sets first, to set them too. */
+/** The coordinate system (G54...) the program sets first, to set it too: the trace's X and Y are the job's. */
 function setupWords(lines) {
-  let wcs = '', g43 = '';
   for (const raw of lines) {
     const line = raw.replace(/\([^)]*\)/g, ' ').replace(/;.*$/, '').toUpperCase();
-    if (!wcs) {
-      const m = /G\s*0*(5[4-9](?:\.\d)?)(?![\d.])/.exec(line);
-      if (m) wcs = 'G' + m[1];
-    }
-    if (!g43) {
-      const m = /G\s*0*43(?:\.\d)?(?![\d.])/.exec(line);
-      if (m) {
-        const h = /H\s*(\d+)/.exec(line);
-        g43 = m[0].replace(/\s+/g, '') + (h ? ' H' + h[1] : '');
-      }
-    }
-    if (wcs && g43) break;
+    const m = /G\s*0*(5[4-9](?:\.\d)?)(?![\d.])/.exec(line);
+    if (m) return { wcs: 'G' + m[1] };
   }
-  return { wcs, g43 };
+  return { wcs: '' };
 }
 
 /** Mark the cells a segment passes through (zero: a feature) in half-cell steps. */
@@ -463,12 +452,12 @@ function orderLoops(loops) {
 // ---------------------------------------------------------------- the program
 
 /**
- * The trace program: up to the job's safe height, then each loop at height z (feed moves), back up between
- * loops (clamps may stand between the parts), and up at the end. No spindle, no tool change.
+ * The trace program: XY only, at the height the machine is at when it starts (no Z word at all, and no tool
+ * length offset, which could move Z). Every move is a feed move, also to the first loop and between loops:
+ * nothing rushes across the stock at that height. No spindle, no tool change.
  *
  * @param {{loops: number[][][]}} trace what outlineLoops returned
- * @param {{name: string, z: number, safeZ: number, feed: number, inches: boolean, wcs?: string, g43?: string,
- *          about?: string[]}} o about: comment lines for the top
+ * @param {{name: string, feed: number, inches: boolean, wcs?: string, about?: string[]}} o about: comment lines
  */
 export function outlineGcode(trace, o) {
   const dec = o.inches ? 4 : 3;
@@ -476,26 +465,22 @@ export function outlineGcode(trace, o) {
     const s = (Math.abs(v) < 0.5 * 10 ** -dec ? 0 : v).toFixed(dec).replace(/\.?0+$/, '');
     return s === '-0' ? '0' : s;
   };
-  const safe = Math.max(o.safeZ, o.z);
   const clean = (t) => String(t).replace(/[()]/g, '').replace(/[\r\n]+/g, ' ');
   const out = [
     `(Trace outline of ${clean(o.name)})`,
-    '(Not a cutting program: it follows the outer edge of the cut in the air, spindle off.)',
+    '(Not a cutting program: it follows the outer edge of the cut in XY, spindle off. No Z moves:)',
+    '(it stays at the height the machine is at when started - set that height before you start it.)',
     ...(o.about || []).map((t) => `(${clean(t)})`),
     'G90 G94 G17',
     o.inches ? 'G20' : 'G21',
   ];
   if (o.wcs) out.push(o.wcs);
-  if (o.g43) out.push(`${o.g43} (tool length offset, as the job)`);
-  out.push('M5', `G0 Z${f(safe)}`);
+  out.push('M5', `F${Math.round(o.feed)}`);
   trace.loops.forEach((l, i) => {
     if (trace.loops.length > 1) out.push(`(Part ${i + 1} of ${trace.loops.length})`);
-    out.push(`G0 X${f(l[0][0])} Y${f(l[0][1])}`);
-    out.push(`G0 Z${f(o.z)}`);
-    out.push(`G1 X${f(l[1][0])} Y${f(l[1][1])} F${Math.round(o.feed)}`);
-    for (let k = 2; k < l.length; k++) out.push(`X${f(l[k][0])} Y${f(l[k][1])}`);
+    out.push(`G1 X${f(l[0][0])} Y${f(l[0][1])}`);
+    for (let k = 1; k < l.length; k++) out.push(`X${f(l[k][0])} Y${f(l[k][1])}`);
     out.push(`X${f(l[0][0])} Y${f(l[0][1])}`);
-    out.push(`G0 Z${f(safe)}`);
   });
   out.push('M30', '');
   return out.join('\n');
