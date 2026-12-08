@@ -25,6 +25,11 @@ SYS_NET = "/sys/class/net"
 # Disk warnings (the root file system: logs, timelapses, uploads): low, then full, by share used or GB left
 DISK_LOW, DISK_LOW_GB = 0.90, 2.0
 DISK_FULL, DISK_FULL_GB = 0.95, 0.5
+# Power/temperature warnings: a changed level must last this many samples (2 s each) before it counts, and
+# Telegram hears of a change at most this often (s) unless it gets worse
+PI_HOLD = 3
+PI_NOTIFY_EVERY = 900
+PI_TEMP_RANK = {None: 0, "warm": 1, "hot": 2}
 
 
 class SystemStats:
@@ -37,6 +42,9 @@ class SystemStats:
         self._throttled = None
         self._throttle_checked = 0.0
         self._levels = {}   # last reported level per warning, so each change is logged once
+        self._seen = {}     # power/temperature: (level, samples in a row) of a change not yet held long enough
+        self._text = {}     # power/temperature: the wording of the current level
+        self._told = {}     # power/temperature: (level, when) of the last message to Telegram
         threading.Thread(target=self._run, daemon=True).start()
 
     @staticmethod
@@ -52,14 +60,45 @@ class SystemStats:
                 log_system.exception("system stats failed")
             time.sleep(self.interval)
 
+    def _pi_level(self, key, level, text):
+        """Power and temperature: as _level, but a changed level must last PI_HOLD samples before it counts,
+        and Telegram is told of a change at most every PI_NOTIFY_EVERY s (at once if it gets worse), so a value
+        hovering at a threshold or a flickering supply doesn't send message after message. A change it
+        wasn't told of stays pending until it may be."""
+        now, current = time.time(), self._levels.get(key)
+        if level == current:
+            self._seen.pop(key, None)
+            self._text[key] = text   # the latest wording, for a message that has to wait
+        else:
+            seen = self._seen.get(key)
+            count = seen[1] + 1 if seen and seen[0] == level else 1
+            self._seen[key] = (level, count)
+            if count >= PI_HOLD:
+                del self._seen[key]
+                log_system.log(logging.WARNING if level else logging.INFO, text)
+                self._levels[key], self._text[key] = level, text
+        level = self._levels.get(key)
+        told = self._told.get(key)   # (level, when) of the last message
+        if told is None and level is None:
+            return
+        told_level = told[0] if told else None
+        if level != told_level and app.NOTIFY:
+            if key == "temp":
+                worse = PI_TEMP_RANK[level] > PI_TEMP_RANK[told_level]
+            else:
+                worse = bool((level or 0) & ~(told_level or 0))   # a power flag that wasn't there
+            if not told or worse or now - told[1] >= PI_NOTIFY_EVERY:
+                self._told[key] = (level, now)
+                app.NOTIFY.event("pi", text=self._text[key])
+
     def _level(self, key, level, text):
         """Log `text` when the level of `key` changes (None = all fine)."""
+        if key in ("power", "temp"):
+            return self._pi_level(key, level, text)
         if self._levels.get(key) == level:
             return
         if level or key in self._levels:
             log_system.log(logging.WARNING if level else logging.INFO, text)
-            if app.NOTIFY and key in ("power", "temp"):
-                app.NOTIFY.event("pi", text=text)
             # Disk: told when it gets worse (fine -> low -> full), not when space is being freed (full -> low)
             if key == "disk" and level and not (level == "low" and self._levels.get(key) == "full"):
                 if app.NOTIFY:
@@ -78,9 +117,12 @@ class SystemStats:
                         + " (vcgencmd get_throttled = 0x%x)" % t)
         temp = s.get("temp")
         if temp is not None:
-            self._level("temp", "hot" if temp >= 80 else "warm" if temp >= 75 else None,
-                        "Pi temperature %.0f \u00b0C%s" % (temp, " - the Pi slows itself down from 80 \u00b0C"
-                                                            if temp >= 75 else ""))
+            # Hysteresis: warm from 75 \u00b0C until below 72, hot from 80 \u00b0C until below 77
+            was = self._levels.get("temp")
+            level = ("hot" if temp >= 80 or (was == "hot" and temp >= 77) else
+                     "warm" if temp >= 75 or (was in ("warm", "hot") and temp >= 72) else None)
+            self._level("temp", level, "Pi temperature %.0f \u00b0C%s" % (
+                temp, " - the Pi slows itself down from 80 \u00b0C" if level else ""))
         if s.get("mem_total"):
             used = s["mem_used"] / s["mem_total"]
             self._level("mem", "high" if used >= 0.9 else None, "Pi memory %.0f %% used" % (used * 100))
