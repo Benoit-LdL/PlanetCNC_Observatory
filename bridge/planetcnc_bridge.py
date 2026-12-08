@@ -62,6 +62,7 @@ SETTINGS_FILE = "observatory_bridge.json"   # next to this file; keys server_url
 
 PROTOCOL = 4          # 3: the E-stop request; 4: opening a program
 SLOW_LOOP = 1.0       # an update round taking longer than this (s) is logged
+PROGRAM_RETRY = 5.0   # seconds to wait after a failed program upload before trying it again
 LOG_KEEP = 300        # log lines kept while the server can't be reached
 
 LOG_LINES = deque(maxlen=LOG_KEEP)   # sent to the server with the next update
@@ -325,7 +326,12 @@ def file_signature(path):
 
 
 def read_program_file(path):
-    if path and os.path.isfile(path) and os.path.getsize(path) <= MAX_PROGRAM_BYTES:
+    if path and os.path.isfile(path):
+        size = os.path.getsize(path)
+        if size > MAX_PROGRAM_BYTES:
+            log("warn", "loaded program %s is %.1f MB, over the %d MB limit: it is not sent to the server" % (
+                path, size / 2**20, MAX_PROGRAM_BYTES // 2**20))
+            return ""
         with open(path, "r", encoding="utf-8", errors="replace") as f:
             return f.read()
     return ""
@@ -377,6 +383,8 @@ def main():
     spec = {}          # what to read; sent by the server on the first update
     sent_sig = None
     server_pid = None
+    program_retry = 0.0     # after a failed program upload, not before this time
+    program_problem = None  # what the last failed upload said (logged once)
     backoff = INTERVAL
     last_error = None  # only print when the situation changes, not on every retry
     results = []       # answers to commands, sent with the next update
@@ -389,23 +397,8 @@ def main():
         try:
             values = read_values(spec)
             timing["read TNG"] = time.time() - started
-
-            # Keep the server's copy of the loaded program up to date.
             path = str(values.get(spec.get("program_key")) or "")
-            if spec:
-                sig = file_signature(path)
-                name, text = path, None
-                if sig != sent_sig or not server_pid:
-                    t0 = time.time()
-                    if text is None:
-                        if path and not os.path.isfile(path):
-                            log("warn", "loaded program %s not found on disk" % path)
-                        text = read_program_file(path)
-                    server_pid = post("/api/program", {"name": name, "text": text}, timeout=30.0).get("program_id")
-                    sent_sig = sig
-                    timing["send program"] = time.time() - t0
-                    log("info", "sent program %s (%.0f KB) in %.1f s" % (name or "(none)", len(text) / 1024,
-                                                                          time.time() - t0))
+            sync_program = bool(spec)   # the first round has no spec yet, so nothing was read
 
             t0 = time.time()
             lines = take_log()
@@ -446,6 +439,30 @@ def main():
             last_ok = time.time()
             backoff = 0.02 if results else INTERVAL  # report command results right away
             wake = started + backoff  # a steady rate: the next round starts INTERVAL after this one did
+
+            # Keep the server's copy of the loaded program up to date. This comes after the update and the
+            # commands, so a slow upload never holds those back, and an upload that fails is retried a little
+            # later without stopping the updates. (A server that restarted is noticed through its program_id.)
+            if sync_program and time.time() >= program_retry:
+                sig = file_signature(path)
+                if sig != sent_sig or not server_pid:
+                    t0 = time.time()
+                    try:
+                        if path and not os.path.isfile(path):
+                            log("warn", "loaded program %s not found on disk" % path)
+                        text = read_program_file(path)
+                        server_pid = post("/api/program", {"name": path, "text": text}, timeout=30.0).get("program_id")
+                    except Exception as e:
+                        program_retry = time.time() + PROGRAM_RETRY
+                        problem = "could not send the loaded program to the server: " + describe_error(e)
+                        if problem != program_problem:   # once, not on every retry
+                            log("warn", problem + " (retrying)")
+                            program_problem = problem
+                    else:
+                        sent_sig, program_problem = sig, None
+                        timing["send program"] = time.time() - t0
+                        log("info", "sent program %s (%.0f KB) in %.1f s" % (path or "(none)", len(text) / 1024,
+                                                                              time.time() - t0))
         except Exception as e:
             put_back_log(lines)  # not delivered: try again with the next update
             # Keep trying, slowly. Report the reason once so problems are visible in TNG.
@@ -456,7 +473,7 @@ def main():
                     "\n" + traceback.format_exc() if unexpected else ""))
                 last_error = msg
                 offline_since = offline_since or time.time()
-            sent_sig = None
+            # sent_sig stays: a failed round doesn't mean the server lost the program (a restart shows in its program_id)
             backoff = min(backoff * 2, 5.0)
             wake = time.time() + backoff  # after a failure wait the full time
 
@@ -477,7 +494,7 @@ def main():
             settings_seen = settings_stamp(settings_file)
             if load_settings(settings_file):
                 log("info", "settings changed: server %s%s" % (SERVER_URL, ", with a token" if TOKEN else ""), show=True)
-                spec, sent_sig, server_pid = {}, None, None  # perhaps another server: start over with it
+                spec, sent_sig, server_pid, program_retry = {}, None, None, 0.0  # perhaps another server: start over
                 last_error, wake = None, time.time()
         time.sleep(max(0.0, wake - time.time()))
 
