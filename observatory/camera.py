@@ -383,6 +383,7 @@ class Camera:
         got = False
         frames = 0
         buf = bytearray()
+        scan = 0  # where the search for the end of the frame goes on: nothing before it was one
         try:
             while True:
                 chunk = proc.stdout.read1(65536)
@@ -396,17 +397,21 @@ class Camera:
                     start = buf.find(b"\xff\xd8")
                     if start < 0:
                         del buf[:-1]
+                        scan = 0
                         break
-                    end = buf.find(b"\xff\xd9", start + 2)
+                    end = buf.find(b"\xff\xd9", max(start + 2, scan))
                     if end < 0:
                         del buf[:start]
+                        scan = max(2, len(buf) - 1)  # not again over what was searched (the marker may be split)
                         break
-                    self._publish(bytes(buf[start:end + 2]))
+                    self._publish(bytes(memoryview(buf)[start:end + 2]))  # one copy, not two
                     got = True
                     frames += 1
                     del buf[:end + 2]
+                    scan = 0
                 if len(buf) > 16 * 1024 * 1024:
                     buf.clear()
+                    scan = 0
         finally:
             stop.set()
             proc.kill()
