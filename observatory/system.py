@@ -18,7 +18,7 @@ from collections import deque
 
 from observatory import app
 from observatory.app import APP_DIR, DATA_DIR, DEV_MODE
-from observatory.bridge import ESTOP_PROTOCOL
+from observatory.bridge import BRIDGE_PROTOCOL
 from observatory.logs import log_notify, log_update
 from observatory.settings import SETTINGS
 from observatory.util import html_escape, lan_address, read_text
@@ -300,7 +300,7 @@ def system_view():
         "bridge": {
             "online": state["bridge_online"],
             "protocol": state.get("bridge_protocol"),
-            "expected": ESTOP_PROTOCOL,
+            "expected": BRIDGE_PROTOCOL,
             "installed": "missing" if theirs is None else "current" if theirs == ours else "different",
             "path": installed,
         },

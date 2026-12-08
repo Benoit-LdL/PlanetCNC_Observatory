@@ -25,8 +25,7 @@ from urllib.parse import parse_qs, quote, urlparse
 
 from observatory import app, demo, routes
 from observatory.app import APP_DIR, CONFIG, DEV_MODE, WEB_DIR
-from observatory.bridge import (BRIDGE_SPEC, ESTOP_PROTOCOL, OPEN_PROTOCOL, TNG_READ_FUNCS, TNG_READ_PREFIXES,
-                                derive_state)
+from observatory.bridge import BRIDGE_SPEC, ESTOP_PROTOCOL, OPEN_PROTOCOL, derive_state
 from observatory.camera import (CAMERA_FPS, CAMERA_KEEPALIVE, CAMERA_SIZES, DEFAULTS as CAMERA_DEFAULTS, MAX_CAMERAS,
                                 camera_by_number, camera_entries, camera_snapshot, clean_entry, list_cameras,
                                 photo_camera, sync_cameras)
@@ -58,8 +57,11 @@ SEND_CHUNK = 1 << 20           # _send writes this much at a time: IDLE_TIMEOUT 
 GZIP_MIN_BYTES = 600           # smaller files are sent as they are
 GZIP_TYPES = ("text/", "application/json", "application/javascript", "image/svg+xml")  # worth compressing
 STATIC_GZIP = {}               # file path -> (mtime_ns, size, gzip of it): the pages are compressed once
-# The names this server answers to (the Host header): its own address (an IP number), localhost, the computer's
-# name and anything.local, and what --allow-host adds. Another name pointing here is DNS rebinding.
+# The names this server answers to (the Host header): an IP number, a name without a dot (pi, localhost, the
+# computer's name: nobody else can own one), a name ending in one of PRIVATE_SUFFIXES (not for sale on the
+# internet), and what --allow-host adds. A public name pointing here is DNS rebinding.
+PRIVATE_SUFFIXES = (".local", ".lan", ".home", ".home.arpa", ".internal", ".localdomain", ".localhost", ".ts.net")
+FRAMEABLE_PATHS = ("/camera", "/camera.html")   # a viewer without controls: a Home Assistant card may frame it
 ALLOWED_HOSTS = {"localhost", socket.gethostname().lower(), socket.gethostname().lower().split(".")[0]}
 REFUSED_HOSTS = set()          # Host names already reported
 BRIDGE_PATHS = ("/api/state", "/api/program")   # the bridge's posts: it may use any name for this server
@@ -115,8 +117,8 @@ class Handler(BaseHTTPRequestHandler):
         name = self._refused_host()
         if name:
             self.close_connection = True
-            self._send(421, "This server does not answer to the name %s. Open it by its IP number, localhost or the "
-                            "computer's name, or start server.py with --allow-host %s\n" % (name, name),
+            self._send(421, "This server does not answer to the name %s. Open it by its IP number or a name without a "
+                            "dot (the computer's name), or start server.py with --allow-host %s\n" % (name, name),
                        "text/plain; charset=utf-8")
             return False
         return True
@@ -124,8 +126,8 @@ class Handler(BaseHTTPRequestHandler):
     def _refused_host(self):
         """The Host name of this request if this server doesn't answer to it, else "". A page on another site
         can point its own name at this server's address (DNS rebinding) and then read the server as if it were
-        its own, with the browser's checks gone: refuse names that are not an IP number, localhost, this
-        computer's name, *.local, or one of --allow-host. The bridge's posts are not from a browser, and have
+        its own, with the browser's checks gone: refuse names that are not an IP number, a name without
+        a dot, a private name (PRIVATE_SUFFIXES), or one of --allow-host. The bridge's posts are not from a browser, and have
         the token: any name will do for them."""
         host = (self.headers.get("Host") or "").strip().lower()
         if not host or (self.command == "POST" and urlparse(self.path).path in BRIDGE_PATHS):
@@ -137,20 +139,21 @@ class Handler(BaseHTTPRequestHandler):
             return ""
         except ValueError:
             pass
-        if name in ALLOWED_HOSTS or name.endswith(".local") or name in CONFIG.allow_hosts:
+        if "." not in name or name in ALLOWED_HOSTS or name.endswith(PRIVATE_SUFFIXES) or name in CONFIG.allow_hosts:
             return ""
         if name not in REFUSED_HOSTS:
             REFUSED_HOSTS.add(name)
-            log_http.warning("refused %s: Host %s is not this server's address, localhost, the computer's name or "
-                             "*.local (to allow it, start server.py with --allow-host %s)",
+            log_http.warning("refused %s: Host %s is not an IP number, a name without a dot or a private name "
+                             "(*.local, *.lan, *.ts.net...) (to allow it, start server.py with --allow-host %s)",
                              self.client_address[0], host, name)
         return name or host
 
     def end_headers(self):
         # No page of this app may be shown in a frame on another site: the framed page's own scripts would send
-        # X-CNC-Control for a visitor's click (clickjacking)
-        self.send_header("X-Frame-Options", "DENY")
-        self.send_header("Content-Security-Policy", "frame-ancestors 'none'")
+        # X-CNC-Control for a visitor's click (clickjacking). Except the camera page: it only shows the picture.
+        if urlparse(self.path).path not in FRAMEABLE_PATHS:
+            self.send_header("X-Frame-Options", "DENY")
+            self.send_header("Content-Security-Policy", "frame-ancestors 'none'")
         self._responded = True
         super().end_headers()
 
@@ -161,7 +164,7 @@ class Handler(BaseHTTPRequestHandler):
         if self._started:
             took = time.time() - self._started
             path = urlparse(getattr(self, "path", "")).path
-            if took > SLOW_REQUEST and path not in ("/api/events", "/api/camera.mjpg", "/api/camera.jpg", "/api/tng/call",
+            if took > SLOW_REQUEST and path not in ("/api/events", "/api/camera.mjpg", "/api/camera.jpg",
                                                      "/api/estop", "/api/tng/open", "/api/tng/send",
                                                      "/api/outline/load", "/api/outline/back",
                                                      "/api/update/check", "/api/update/apply", "/api/update/rollback",
@@ -251,10 +254,6 @@ class Handler(BaseHTTPRequestHandler):
             self._camera_stream()
         elif path == "/api/camera.jpg":
             self._camera_still()
-        elif path == "/api/tng/call":
-            self._tng_read(self._query("f"), self._query("args"))
-        elif path == "/api/tng/commands":
-            self._tng_read("cmd_list", "[]")
         elif path == "/api/update":
             self._json(200, app.UPDATER.status() if app.UPDATER else {"git": False, "message": app.UPDATES_OFF_REASON})
         elif path == "/api/system":
@@ -278,9 +277,9 @@ class Handler(BaseHTTPRequestHandler):
         elif path == "/api/tuning":
             entries, seq = app.TUNING.list()
             self._json(200, {"ok": True, "entries": entries, "seq": seq})
-        elif path in ("/api/surfacing/presets", "/api/planing/presets"):   # planing: the old name
+        elif path == "/api/surfacing/presets":
             self._json(200, {"ok": True, "presets": app.PRESETS.list()})
-        elif path in ("/api/surfacing/bits", "/api/planing/bits"):
+        elif path == "/api/surfacing/bits":
             self._json(200, {"ok": True, "presets": app.BITS.list()})
         elif path == "/dev" and DEV_MODE:
             # Dev mode's page for the simulated machine (dev/machine.html): stop, start, move the Z zero
@@ -375,7 +374,7 @@ class Handler(BaseHTTPRequestHandler):
             if self._require_writer():
                 self._tuning_change()
             return
-        if path in ("/api/surfacing/presets", "/api/surfacing/bits", "/api/planing/presets", "/api/planing/bits"):
+        if path in ("/api/surfacing/presets", "/api/surfacing/bits"):
             if self._require_writer():
                 self._presets_change(app.PRESETS if path.endswith("presets") else app.BITS)
             return
@@ -407,20 +406,23 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/state":
             self._bridge_log(data.pop("log", None) or [])
             app.HUB.add_results(data.pop("results", None) or [])
+            values = data.get("values")
+            if not isinstance(values, dict):
+                self._json(400, {"ok": False, "message": "no values: this bridge is too old for this server"})
+                return
             reply = {"ok": True}
-            if "values" in data:
-                # Generic bridge: raw values in, dashboard state out. Send the spec when the
-                # bridge doesn't have the current one (first update, or after a server update).
-                state = derive_state(data["values"])
+            # Generic bridge: raw values in, dashboard state out. Send the spec when the bridge doesn't have the
+            # current one (first update, or after a server update). Values read without it (the first update has
+            # none) or for an older spec would make a blank state, and a running job would "end": not applied.
+            current = data.get("spec_id") == BRIDGE_SPEC["id"]
+            if not current:
+                reply["spec"] = BRIDGE_SPEC
+                log_bridge.info("sending the reading spec %s to the bridge (it had %s)",
+                                BRIDGE_SPEC["id"], data.get("spec_id"))
+            if current and values:
+                state = derive_state(values)
                 state["bridge_protocol"] = data.get("protocol")
-                if data.get("spec_id") != BRIDGE_SPEC["id"]:
-                    reply["spec"] = BRIDGE_SPEC
-                    log_bridge.info("sending the reading spec %s to the bridge (it had %s)",
-                                    BRIDGE_SPEC["id"], data.get("spec_id"))
-            else:
-                state = data  # bridge from before protocol 2: sends the finished state itself
-                state["bridge_protocol"] = 1
-            app.HUB.set_state(state, source=self.client_address[0])
+                app.HUB.set_state(state, source=self.client_address[0])
             with app.HUB.cond:
                 reply["program_id"] = app.HUB.program["id"]
             # The program id lets the bridge resend the program after a server restart.
@@ -537,29 +539,6 @@ class Handler(BaseHTTPRequestHandler):
             app.HUB.state_seq += 1  # tell the dashboards, so they send their debug lines too
             app.HUB.cond.notify_all()
         self._json(200, {"ok": True, "debug": debug})
-
-    # ---------- read anything from TNG (through the bridge) ----------
-
-    def _tng_read(self, fn_name, args_json):
-        """GET /api/tng/call?f=param_get&args=["_hw_version"] - read-only planetcnc functions only."""
-        if not (fn_name in TNG_READ_FUNCS or fn_name.startswith(TNG_READ_PREFIXES)):
-            self._json(403, {"ok": False, "message": "only reading functions are allowed here"})
-            return
-        try:
-            args = json.loads(args_json or "[]")
-            if not isinstance(args, list):
-                raise ValueError
-        except ValueError:
-            self._json(400, {"ok": False, "message": "args must be a JSON list"})
-            return
-        if not app.HUB.snapshot()[1]["bridge_online"]:
-            self._json(409, {"ok": False, "message": "TNG bridge is offline"})
-            return
-        if (app.HUB.state.get("bridge_protocol") or 1) < 2:
-            self._json(409, {"ok": False, "message": "the running bridge is too old - update it"})
-            return
-        result = app.HUB.wait_result(app.HUB.queue_command({"op": "call", "f": fn_name, "args": args}))
-        self._json(200 if result["ok"] else 409, result)
 
     # ---------- E-stop: the one command the dashboard can give the machine ----------
 
@@ -1067,9 +1046,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def _camera_changes(self, data):
         """The camera settings asked for: "camera_list" (every camera, as Settings shows them) and
-        "camera_photos" (1, 2...); from an older page also "camera" (camera 1's device) and "camera_view"
-        (all cameras). Returns the settings to save; raises ValueError with what is wrong."""
-        if not data.keys() & {"camera_list", "camera_photos", "camera", "camera_view"}:
+        "camera_photos" (1, 2...). Returns the settings to save; raises ValueError with what is wrong."""
+        if not data.keys() & {"camera_list", "camera_photos"}:
             return {}
         if not app.CAMERA:
             raise ValueError(CONFIG.camera_note or "camera disabled")
@@ -1086,11 +1064,6 @@ class Handler(BaseHTTPRequestHandler):
                 if c.get("size") not in (None, "") + CAMERA_SIZES or c.get("fps") not in (None, 0, "") + CAMERA_FPS:
                     raise ValueError("size: one of %s; frame rate: one of %s" % (", ".join(CAMERA_SIZES), CAMERA_FPS))
             entries = [clean_entry(c, i) for i, c in enumerate(asked)]
-        if "camera" in data:
-            entries[0]["device"] = str(data["camera"])
-        if "camera_view" in data:
-            for e in entries:
-                e["view"] = bool(data["camera_view"])
         # A device must be one found now, or one already chosen (unplugged for the moment)
         found = {c["path"] for c in list_cameras()} | {e["device"] for e in current} | {c.choice for c in app.CAMERAS}
         for e in entries:

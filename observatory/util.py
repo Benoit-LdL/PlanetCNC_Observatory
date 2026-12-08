@@ -1,17 +1,20 @@
 """Small helpers used all over the server: reading a system file, durations and HTML for messages,
 numbers from the bridge, the address on the local network."""
 
+import math
 import os
 import socket
 import time
 
 
 def to_float(v, default=0.0):
-    """A value from the bridge or a request as a number, or `default`."""
+    """A value from the bridge or a request as a number, or `default` (also for NaN and infinity: they would
+    break int() and are not valid JSON)."""
     try:
-        return float(v)
-    except (TypeError, ValueError):
+        v = float(v)
+    except (TypeError, ValueError, OverflowError):
         return default
+    return v if math.isfinite(v) else default
 
 
 def read_text(path, default=""):

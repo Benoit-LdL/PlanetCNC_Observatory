@@ -280,7 +280,7 @@ where listed. Settings made in the page take precedence.
 | `--camera-cmd` | `PCNC_CAMERA_CMD` | – | Command writing MJPEG to stdout, e.g. `rpicam-vid -t 0 -n --codec mjpeg -o -`. |
 | `--more-camera-cmd` | | – | The same for camera 2 (then 3...); may be given several times. |
 | `--files-dir` | `PCNC_FILES_DIR` | ~/Desktop | `none` hides the Files tab. |
-| `--allow-host` | | – | Another DNS name you open the page by (a name from your router, Tailscale...); may be given several times. IP numbers, `localhost`, the Pi's name and `*.local` always work; any other name gets a 421 that says so. |
+| `--allow-host` | | – | Another DNS name you open the page by (a name from your router, Tailscale...); may be given several times. IP numbers, names without a dot (`pi`, `localhost`, the Pi's name) and private names (`*.local`, `*.lan`, `*.home.arpa`, `*.ts.net`...) always work; any other name gets a 421 that says so. |
 | `--line-offset` | | 0 | Fix a G-code highlight that's always off by one. |
 | `--log-dir` | `PCNC_LOG_DIR` | logs/ | `none` logs to the journal only. |
 | `--log-max-mb` | | 50 | |

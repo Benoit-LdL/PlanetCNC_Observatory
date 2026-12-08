@@ -22,6 +22,7 @@ from observatory.viewers import VIEWERS
 BRIDGE_TIMEOUT = 3.0  # seconds without an update before the bridge is reported offline
 COMMAND_TTL = 2.0      # a command the bridge hasn't picked up by then is dropped, never run late
 COMMAND_WAIT = 10.0    # how long a browser request waits for TNG's answer
+BRIDGE_PROTOCOL = 4    # the bridge version this app comes with: keep equal to PROTOCOL in bridge/planetcnc_bridge.py
 ESTOP_PROTOCOL = 3     # first bridge version that accepts the E-stop request
 OPEN_PROTOCOL = 4      # first bridge version that can open a program in TNG
 CONSOLE_LINES = 500      # console history kept in memory
@@ -60,9 +61,6 @@ BRIDGE_SPEC = {
 }
 BRIDGE_SPEC["id"] = hashlib.sha1(json.dumps(BRIDGE_SPEC, sort_keys=True).encode()).hexdigest()[:12]
 
-# planetcnc functions anyone with dashboard access may call through /api/tng/call (reading only)
-TNG_READ_PREFIXES = ("hw_", "is_", "get_", "gcode_is_", "cmd_get_", "cmd_is_")
-TNG_READ_FUNCS = {"param_get", "cmd_list", "cmd_count", "msg_count", "msg_is_active", "starttime"}
 
 def coordsys_name(n):
     """TNG's coordinate system number -> its G code: 1-6 = G54-G59, 7-9 = G59.1-G59.3."""
