@@ -86,7 +86,9 @@ Raspberry Pi
   and opening a G-code file while idle. It reloads itself when its file changes.
 - **Server** – `server.py` + `observatory/`, Python standard library only.
 - **Page** – `web/`. three.js comes from a CDN, so the viewing device needs
-  internet; the Pi doesn't.
+  internet for the 3D view; the Pi doesn't. Without it the dashboard works as
+  usual and its 3D view says it is unavailable (the Surfacing page loads
+  three.js up front and needs it to open).
 
 Runtime files (not in git): `settings.json` (includes tokens/passwords,
 mode 600), `logs/`, `timelapses/`, `tuning.json`, `surfacing_*.json`, `history/`, `maintenance.json`,
@@ -315,7 +317,7 @@ Rotation and cleanup are automatic.
 | **Offline** everywhere | TNG's output window: no bridge line → Python Library not set; "rejected" → token mismatch; "cannot reach" → server not running. |
 | **Offline** on one device / tab won't load | Browsers allow 6 connections per server; a dashboard tab uses 2. Close some tabs. |
 | Page doesn't open | `systemctl status planetcnc-web`, `journalctl -u planetcnc-web -n 50`. |
-| Empty 3D view | Viewing device has no internet (three.js CDN). |
+| 3D view says it is unavailable | Viewing device has no internet (three.js CDN); the rest of the dashboard works. Reload once it is online. |
 | Only a small grid | Set TNG motor limits (Settings → Motors → Limits). |
 | No camera | `ls /dev/video*`, `pcnc.camera` lines in the log, **Rescan** in Settings. |
 | Update blocked | Files edited in the repo: `git status`, `git checkout -- <file>`. |

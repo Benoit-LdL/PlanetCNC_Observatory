@@ -1,4 +1,4 @@
-import { Viewer } from './viewer.js';
+import { lazyViewer } from './viewer-lazy.js';
 import { ask, askText } from './dialog.js';
 import { buildToolpath, parseTools } from './gcode.js';
 import { log } from './log.js';
@@ -15,7 +15,9 @@ const ROW_H = 20;          // must match .row height in style.css
 const OVERSCAN = 30;       // extra G-code rows rendered above/below the visible area
 const AXES = ['X', 'Y', 'Z', 'A', 'B', 'C'];
 
-const viewer = new Viewer($('viewport'));
+// The 3D view loads three.js from a CDN, so it loads after the page starts: without internet it says
+// so in its panel and the rest of the dashboard works (viewer-lazy.js)
+const viewer = lazyViewer($('viewport'));
 
 let state = {};
 let coordMode = 'work';
@@ -224,20 +226,45 @@ $('resumeBtn').addEventListener('click', () => {
   scrollToActive();
 });
 
-// The 3D view shows the simplified toolpath, built in a worker (big programs take a second or two).
+// The 3D view shows the simplified toolpath, built in a worker (big programs take a second or two). The
+// worker also reads the program's tool comments (a fraction of the time the path takes), and sends them first.
+// It builds one program at a time: Rotate shows a new program after every pause of its slider, and builds
+// queued in the worker would each run to the end (seconds for a big program) although only the last counts.
 let pathSeq = 0;
 let pathText = '';
 let pathStarted = 0;
 let pathWorker = null;
+let pathBusy = false;   // the worker is building a program
+let pathNext = null;    // the newest program that came meanwhile ({seq, text, cam}): built when the worker is free
+let toolsWait = '';     // the CAM program whose tool comments the worker is reading for the shown program ('': none)
 try {
   pathWorker = new Worker(new URL('./toolpath-worker.js', import.meta.url), { type: 'module' });
-  pathWorker.onmessage = (e) => { if (e.data.seq === pathSeq) setToolpath(e.data.path); };
+  pathWorker.onmessage = (e) => {
+    const { seq, tools, cam, path } = e.data;
+    if (tools) {   // the tools come before the path
+      if (seq === pathSeq) gotTools(tools, cam);
+      return;
+    }
+    pathBusy = false;
+    if (seq === pathSeq) {
+      toolsWait = '';   // (they came first, unless reading them failed: then updateToolShape reads them)
+      setToolpath(path);
+    }
+    if (pathNext) {
+      pathBusy = true;
+      pathWorker.postMessage(pathNext);
+      pathNext = null;
+    }
+  };
   pathWorker.onerror = (e) => {
     // The worker couldn't start (old browser): do it here instead.
     log.warn(`toolpath worker failed (${e.message || 'no details'}), building the toolpath on the main thread`);
     pathWorker.terminate();
     pathWorker = null;
+    pathBusy = false;
+    programTools = null;   // read here (updateToolShape)
     showToolpath(pathText);
+    updateToolShape();
   };
 } catch (e) {
   log.warn('no module worker, building the toolpath on the main thread:', e);
@@ -258,12 +285,27 @@ function setToolpath(path) {
     : `${k(path.count)} moves`;
 }
 
+/** Show a program's toolpath. Returns true when the worker is also reading the program's tools (it sends them
+ *  to gotTools); false when updateToolShape has to read them. */
 function showToolpath(text) {
   const seq = ++pathSeq;
   pathText = text;
   pathStarted = performance.now();
-  if (!text) { setToolpath(null); return; }
-  if (pathWorker) { pathWorker.postMessage({ seq, text }); return; }
+  pathNext = null;   // a program that waited for the worker is out of date now
+  toolsWait = '';
+  if (!text) { setToolpath(null); return false; }
+  if (pathWorker) {
+    const view = toolView();
+    const job = { seq, text, cam: view.enabled ? view.cam : '' };
+    toolsWait = job.cam;
+    if (pathBusy) {
+      pathNext = job;
+    } else {
+      pathBusy = true;
+      pathWorker.postMessage(job);
+    }
+    return !!job.cam;
+  }
   setTimeout(() => {
     if (seq !== pathSeq) return;
     try {
@@ -272,6 +314,7 @@ function showToolpath(text) {
       log.error('toolpath failed:', e);
     }
   });
+  return false;
 }
 
 // Tools the shown program uses (from its CAM tool comments) and where it selects each one;
@@ -279,18 +322,33 @@ function showToolpath(text) {
 let programTools = null;
 let toolShown = '';   // the drawn tool's size and source, shown under the tool number
 let programToolsCam = '';
+const NO_TOOLS = { tools: {}, changes: [] };
+
+const toolView = () => state.tool_view || { enabled: true, cam: 'fusion' };
+
+/** The worker has read the tools of the program shown. */
+function gotTools(tools, cam) {
+  toolsWait = '';
+  if (cam === toolView().cam) {
+    programTools = tools;
+    programToolsCam = cam;
+  }
+  updateToolShape();
+}
 
 /** Draw the tool in use at the current line (Settings → Tool in the 3D view): its size from the
  *  program's tool comments, else the diameter TNG reports for the loaded tool, else the
  *  standard marker. Turned off in Settings: always the standard marker. */
 function updateToolShape() {
-  const view = state.tool_view || { enabled: true, cam: 'fusion' };
+  const view = toolView();
   if (!view.enabled) { viewer.setToolShape(null); renderToolName(); return; }
-  if (!programTools || programToolsCam !== view.cam) {
-    programTools = parseTools(codeLines, view.cam);
+  let known = programToolsCam === view.cam ? programTools : null;
+  if (!known && toolsWait !== view.cam) {   // (else the worker is reading them: none until it has)
+    // No worker, or the CAM program changed since the program was sent to it: read them here
+    programTools = known = parseTools(codeLines, view.cam);
     programToolsCam = view.cam;
   }
-  const { tools, changes } = programTools;
+  const { tools, changes } = known || NO_TOOLS;
   const line = state.line || 0;
   let num = null;
   for (const [row, t] of changes) {
@@ -325,10 +383,11 @@ function showProgram(text) {
   codeLines = text ? text.replace(/\r?\n$/, '').split(/\r?\n/) : [];
   highlighted.clear();
   rendered = { first: -1, last: -1, active: -1 };   // the rows drawn are of the old program
-  programTools = null;
-  updateToolShape();
   $('codeSpacer').style.height = codeLines.length * ROW_H + 'px';
-  showToolpath(text);
+  // The worker's tools replace the old ones when they arrive (until then the tool keeps its look, rather
+  // than blinking with every program the Rotate slider shows); otherwise they are read in updateToolShape
+  if (!showToolpath(text)) programTools = null;
+  updateToolShape();
   activeLine = -1;
   setActiveLine(0);
 }
@@ -1453,12 +1512,22 @@ function connectionLost(why) {
   renderInfo();
 }
 
+/** The live stream (?delta=1) sends only the keys that changed since its last message: the first one has all of
+ *  them, and `gone` names keys that left. A server that sends whole states (an older one) merges just as well. */
+function mergeState(live, patch) {
+  const { gone, ...changed } = patch;
+  const merged = { ...live, ...changed };
+  for (const key of gone || []) delete merged[key];
+  return merged;
+}
+
 function connect() {
   if (resting) return;
   es?.close();
   lastMessage = Date.now();  // give the new connection time before the watchdog judges it
-  es = new EventSource('/api/events?' + viewerQuery('dashboard'));
+  es = new EventSource('/api/events?' + viewerQuery('dashboard') + '&delta=1');
   const me = es;
+  let live = {};   // the state as merged from this connection's messages
   es.onmessage = (e) => {
     lastMessage = Date.now();
     if (liveDownSince) {
@@ -1466,9 +1535,10 @@ function connect() {
       liveDownSince = null;
       camSync();  // reopen the camera stream it closed
     }
-    try { onState(JSON.parse(e.data)); } catch (err) { log.error('state update failed:', err); }
+    try { live = mergeState(live, JSON.parse(e.data)); onState(live); } catch (err) { log.error('state update failed:', err); }
   };
   es.onopen = () => {
+    live = {};   // a new connection starts with a whole state
     log.debug('live connection open');
     // After a server restart the old camera stream is dead: reopen it (not one that visibilitychange
     // has just opened as the tab came back).
