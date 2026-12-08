@@ -55,6 +55,11 @@ function libraryTable(card, cfg) {
   }
 
   function render() {
+    // Rows with unsaved edits keep what was typed through the rebuild (a reload, another row saved)
+    const typed = new Map();
+    for (const tr of $('rows').querySelectorAll('tr.changed')) {
+      typed.set(tr.dataset.name, [...tr.querySelectorAll('input')].map((el) => el.value));
+    }
     const names = Object.keys(items).sort((a, b) => a.localeCompare(b));
     $('rows').innerHTML = names.length ? names.map((n) => `
       <tr data-name="${esc(n)}">
@@ -63,6 +68,12 @@ function libraryTable(card, cfg) {
         <td class="acts"><button class="vbtn primary" type="button" data-save disabled>Save</button><button class="vbtn text danger" type="button" data-delete>Delete</button></td>
       </tr>`).join('')
       : `<tr><td colspan="${KEYS.length + 2}" class="mt-empty">${esc(cfg.empty)}</td></tr>`;
+    for (const tr of $('rows').querySelectorAll('tr[data-name]')) {
+      const v = typed.get(tr.dataset.name);
+      if (!v) continue;
+      tr.querySelectorAll('input').forEach((el, i) => { el.value = v[i]; });
+      refreshRow(tr);   // changed or not now, against the values just loaded
+    }
   }
 
   /** The row's name and values, and whether they are valid (bad inputs are marked). */
@@ -85,14 +96,18 @@ function libraryTable(card, cfg) {
   const replaceIt = (clash) => ask({ title: `Replace the ${cfg.what}?`, text: `There is already a ${cfg.what} called ${clash}.`,
     ok: 'Replace', danger: true });
 
-  $('rows').addEventListener('input', (e) => {
-    const tr = e.target.closest('tr[data-name]');
-    if (!tr) return;
+  /** Mark the row changed (and Save usable) when its inputs differ from what is stored. */
+  function refreshRow(tr) {
     const old = tr.dataset.name;
     const { name, values, ok } = readRow(tr);
     const changed = name !== old || KEYS.some((k) => values[k] !== items[old]?.[k]);
     tr.classList.toggle('changed', changed);
     tr.querySelector('[data-save]').disabled = !changed || !ok;
+  }
+
+  $('rows').addEventListener('input', (e) => {
+    const tr = e.target.closest('tr[data-name]');
+    if (tr) refreshRow(tr);
   });
 
   $('rows').addEventListener('keydown', (e) => {
