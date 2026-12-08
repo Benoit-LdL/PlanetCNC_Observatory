@@ -12,13 +12,22 @@ export function sentence(text) {
   return /[.!?…]$/.test(s) ? s : s + '.';
 }
 
-/** fetch() a JSON API: {ok: false, message} when the server can't be reached or doesn't answer JSON. */
-export async function fetchJson(url, opts) {
-  let r;
+/** fetch() a JSON API: {ok: false, message} when the server can't be reached or doesn't answer JSON.
+ *  With timeoutMs, a request that gets no answer by then is given up ({ok: false, message: 'No answer'}):
+ *  a dropped Wi-Fi or a stalled server can otherwise leave it waiting for minutes. */
+export async function fetchJson(url, opts, timeoutMs = 0) {
+  const ctl = timeoutMs ? new AbortController() : null;
+  const giveUp = ctl ? setTimeout(() => ctl.abort(), timeoutMs) : 0;
+  const noAnswer = () => ({ ok: false, message: 'No answer', unreachable: true });
   try {
-    r = await fetch(url, opts);
-  } catch {
-    return { ok: false, message: UNREACHABLE, unreachable: true };
+    let r;
+    try {
+      r = await fetch(url, ctl ? { ...opts, signal: ctl.signal } : opts);
+    } catch {
+      return ctl?.signal.aborted ? noAnswer() : { ok: false, message: UNREACHABLE, unreachable: true };
+    }
+    return await r.json().catch(() => (ctl?.signal.aborted ? noAnswer() : { ok: false, message: `HTTP ${r.status}` }));
+  } finally {
+    clearTimeout(giveUp);
   }
-  return r.json().catch(() => ({ ok: false, message: `HTTP ${r.status}` }));
 }

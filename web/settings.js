@@ -97,7 +97,8 @@ async function settingsSave(changes) {
   }
   if (res.ok) renderSettings(res);
   setMessage(res.ok ? res.message || 'Saved.' : `Could not save: ${res.message || 'failed'}`, res.ok ? 'ok' : 'err');
-  if (!res.ok) log.warn(`saving settings ${JSON.stringify(changes)} failed: ${res.message}`);
+  // Only the names: the values can be a bot token, an HA token or an MQTT password, and the log is readable on the LAN.
+  if (!res.ok) log.warn(`saving settings (${Object.keys(changes).join(', ')}) failed: ${res.message}`);
   return res;
 }
 
@@ -225,15 +226,22 @@ const folderDlg = $('folderDlg');
 let folderAt = '';
 
 async function folderShow(path) {
+  $('folderUse').disabled = true;   // only a folder that was listed can be used (not '', which means "the default")
   let d;
   try {
     d = await (await fetch('/api/folders' + (path ? '?path=' + encodeURIComponent(path) : ''), { cache: 'no-store' })).json();
   } catch {
     d = { ok: false, message: UNREACHABLE };
   }
-  $('folderMsg').textContent = d.ok ? '' : sentence(d.message || 'Cannot open that folder');
-  if (!d.ok) return;
+  if (!d.ok) {
+    const msg = sentence(d.message || 'Cannot open that folder');
+    if (path) await folderShow('');   // the start folder, so Home, the drives and Whole disk are always there
+    $('folderMsg').textContent = msg;
+    return;
+  }
+  $('folderMsg').textContent = '';
   folderAt = d.path;
+  $('folderUse').disabled = false;
   $('folderPath').textContent = d.path;
   $('folderPlaces').innerHTML = d.places.map((p) =>
     `<button class="vbtn toggle${p.path === d.path ? ' active' : ''}" type="button" data-folder="${esc(p.path)}">${esc(p.name)}</button>`).join('');
@@ -525,6 +533,7 @@ let shopMax = 12;
 let shopChoices = null;   // Home Assistant's switches, lights and fans: [{entity, name, state, icon, presets}]; null: not loaded
 let shopChoicesError = '';
 let shopChoicesAsked = false;
+let shopChoicesAt = 0;    // when they were last asked for (ms); a focus on "Add a device" reloads them after 30 s
 // "Turn off after the job": minutes after it ends (0: at once)
 const JOB_OFF_MINUTES = [0, 1, 2, 5, 10, 15, 20, 30, 45, 60, 90, 120];
 let shopDraft = null;     // the device being added: {entity, name, icon, haIcon}, shown before Add
@@ -577,11 +586,7 @@ function jobHtml(x) {
 
 function renderShop(d) {
   if (!d.shop_devices) return;
-  // The fans' presets for "Turn on in…": Home Assistant's list of devices, once
-  if (haOn && shopChoices === null && !shopChoicesAsked) {
-    shopChoicesAsked = true;
-    shopChoicesLoad();
-  }
+  shopChoicesFirst();
   shopMax = d.shop_max || shopMax;
   for (const x of d.shop_devices) shopIconAdd(x.icon, x.path);
   const list = $('shopSet');
@@ -628,8 +633,18 @@ function renderShopAdd() {
   $('shopStatus').className = 'set-hint' + (kind ? ' ' + kind : '');
 }
 
+/** Home Assistant's device list costs the Pi a download of all its states, so it is asked for once, when the
+ *  Shop devices part is open (the names and the fans' presets for "Turn on in…" are only seen there). */
+function shopChoicesFirst() {
+  if (haOn && shopChoices === null && !shopChoicesAsked && !$('shopFold').hidden) {
+    shopChoicesAsked = true;
+    shopChoicesLoad();
+  }
+}
+
 async function shopChoicesLoad() {
   if (!haOn) return;
+  shopChoicesAt = Date.now();
   try {
     const r = await fetch('/api/shop/choices', { cache: 'no-store' });
     const res = await r.json().catch(() => ({ ok: false, message: `HTTP ${r.status}` }));
@@ -639,6 +654,7 @@ async function shopChoicesLoad() {
     shopChoices = null;
     shopChoicesError = UNREACHABLE;
   }
+  if (shopChoices === null) shopChoicesAt = 0;   // failed: the next focus tries again
   // The names Home Assistant gives them, as placeholders of the names given here
   for (const input of $('shopSet').querySelectorAll('.shop-set-name')) {
     const x = shopDevices[input.closest('li').dataset.i];
@@ -680,7 +696,7 @@ function shopDraftIcon(icon) {
   $('shopNew').querySelector('[data-act="icon"]').outerHTML = iconBtn(icon);
 }
 
-$('shopAdd').addEventListener('focus', shopChoicesLoad);
+$('shopAdd').addEventListener('focus', () => { if (Date.now() - shopChoicesAt > 30000) shopChoicesLoad(); });
 $('shopAdd').addEventListener('change', async () => {
   const eid = $('shopAdd').value;
   if (!eid) { shopDraftSet(null); return; }
@@ -922,9 +938,10 @@ for (const btn of document.querySelectorAll('.fold-btn')) {
     const open = btn.getAttribute('aria-expanded') !== 'true';
     btn.setAttribute('aria-expanded', String(open));
     $(btn.getAttribute('aria-controls')).hidden = !open;
+    if (open) shopChoicesFirst();   // Home Assistant's device list is only fetched once the Shop devices part is opened
   });
 }
 initSystem();
 followState(systemOnState, 'Settings');   // status, E-stop and the menu, as on the other pages
-settingsLoad().then(shopChoicesLoad);
+settingsLoad();
 logsLoad();
