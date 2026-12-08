@@ -4,7 +4,8 @@
 //
 //   const stop = playMjpeg(img, url, { onFps, onFail });
 //   onFps(fps, idleMs): about twice a second; frames per second over the last 2 s, and how
-//                       long ago the last frame came (0 before the first one).
+//                       long ago the last frame came (before the first one: how long ago the
+//                       stream was opened, so a stream that never delivers a frame is caught too).
 //   onFail(why):        the stream broke off or ended (not called after stop()).
 
 const WINDOW_MS = 2000;
@@ -12,14 +13,15 @@ const WINDOW_MS = 2000;
 export function playMjpeg(img, url, { onFps = () => {}, onFail = () => {} } = {}) {
   const ctl = new AbortController();
   const arrived = [];        // times of the frames in the last WINDOW_MS
+  const opened = performance.now();
   let lastFrame = 0;
-  let shown = null;          // object URL of the frame in the <img>
+  let shown = null;         // object URL of the frame in the <img>
   let stopped = false;
 
   const report = () => {
     const now = performance.now();
     while (arrived.length && now - arrived[0] > WINDOW_MS) arrived.shift();
-    onFps(arrived.length * 1000 / WINDOW_MS, lastFrame ? now - lastFrame : 0);
+    onFps(arrived.length * 1000 / WINDOW_MS, now - (lastFrame || opened));
   };
   const timer = setInterval(report, 500);
 
