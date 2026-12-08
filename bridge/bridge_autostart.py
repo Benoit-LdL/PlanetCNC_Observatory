@@ -5,6 +5,8 @@ Called from TNG's #OnInit event (Profiles/Default/Expr/Expr_WebMonitor.txt):
     #OnInit
     py("/home/mekanika/PlanetCNC/Profiles/Default/Scripts/bridge_autostart.py", 0);
 
+(update.sh writes the path of your TNG profile into that file.)
+
 The bridge loops forever, so it gets its own thread here: py() returns
 immediately and TNG keeps starting up. The 0 runs it in TNG's main Python
 interpreter, which lives as long as TNG, so the thread keeps running.
@@ -22,8 +24,11 @@ import traceback
 
 import planetcnc
 
-# Full path of planetcnc_bridge.py on the Pi
-BRIDGE_PATH = "/home/mekanika/PlanetCNC/Profiles/Default/Scripts/planetcnc_bridge.py"
+# Full path of planetcnc_bridge.py: next to this file, where update.sh installs both. Only if TNG doesn't tell
+# us where this file is, the default profile of the user running TNG.
+_HERE = globals().get("__file__")
+BRIDGE_PATH = os.path.join(os.path.dirname(os.path.abspath(_HERE)), "planetcnc_bridge.py") if _HERE else \
+    os.path.expanduser("~/PlanetCNC/Profiles/Default/Scripts/planetcnc_bridge.py")
 THREAD_NAME = "planetcnc-web-bridge"
 RESTART_DELAY = 10  # seconds before starting the bridge again after a crash
 
@@ -47,6 +52,6 @@ def run_bridge():
 if any(t.name == THREAD_NAME for t in threading.enumerate()):
     planetcnc.print("PlanetCNC web bridge: already running")
 elif not os.path.isfile(BRIDGE_PATH):
-    planetcnc.print("PlanetCNC web bridge: not found at " + BRIDGE_PATH + " - fix BRIDGE_PATH in bridge_autostart.py")
+    planetcnc.print("PlanetCNC web bridge: not found at " + BRIDGE_PATH + " - run update.sh to install it there")
 else:
     threading.Thread(target=run_bridge, name=THREAD_NAME, daemon=True).start()

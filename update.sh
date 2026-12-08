@@ -55,10 +55,37 @@ install_file() {
     cp "$1" "$2/.$(basename "$1").new"
     mv "$2/.$(basename "$1").new" "$2/$(basename "$1")"
 }
+# The copy of Expr_WebMonitor.txt names this install's profile (the file in the repo names the default one).
+install_expr() {
+    mkdir -p "$2"
+    escaped=$(printf '%s' "$PROFILE" | sed 's/[\\&|]/\\&/g')
+    sed "s|/home/mekanika/PlanetCNC/Profiles/Default|$escaped|g" "$1" > "$2/.$(basename "$1").new"
+    mv "$2/.$(basename "$1").new" "$2/$(basename "$1")"
+}
+# Settings of this install (SERVER_URL, TOKEN) belong in Scripts/observatory_bridge.json, which this script never
+# overwrites. Older versions had them edited in the installed copy of the bridge, which the copy below replaces:
+# save such edits to the settings file first (only when there is no settings file yet).
+keep_old_bridge_settings() {
+    old="$PROFILE/Scripts/planetcnc_bridge.py"
+    conf="$PROFILE/Scripts/observatory_bridge.json"
+    [ -f "$old" ] && [ ! -e "$conf" ] || return 0
+    url=$(sed -n 's/^SERVER_URL = "\([^"]*\)".*/\1/p' "$old" | head -n 1)
+    token=$(sed -n 's/^TOKEN = "\([^"]*\)".*/\1/p' "$old" | head -n 1)
+    url="${url:-http://127.0.0.1:8080}"
+    if [ "$url" = "http://127.0.0.1:8080" ] && [ -z "$token" ]; then
+        return 0
+    fi
+    case "$url$token" in
+        *\\*) echo "SERVER_URL/TOKEN edited in $old could not be kept (it has a backslash): put them in $conf"; return 0 ;;
+    esac
+    printf '{"server_url": "%s", "token": "%s"}\n' "$url" "$token" > "$conf"
+    echo "Kept the SERVER_URL/TOKEN edited in $old in $conf"
+}
 if [ -d "$PROFILE" ]; then
+    keep_old_bridge_settings
     install_file bridge/planetcnc_bridge.py "$PROFILE/Scripts"
     install_file bridge/bridge_autostart.py "$PROFILE/Scripts"
-    install_file bridge/Expr_WebMonitor.txt "$PROFILE/Expr"
+    install_expr bridge/Expr_WebMonitor.txt "$PROFILE/Expr"
     echo "Bridge installed in $PROFILE"
 else
     echo "TNG profile $PROFILE not found - bridge files not installed"

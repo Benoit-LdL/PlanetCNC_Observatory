@@ -136,8 +136,9 @@ Find the library with `ls /usr/local/lib/libpython3* /usr/lib/*/libpython3*`
 
 Copies `planetcnc_bridge.py` and `bridge_autostart.py` to `Profiles/Default/Scripts/`
 and `Expr_WebMonitor.txt` to `Profiles/Default/Expr/`, which starts the bridge
-when TNG starts. For another profile, set `PCNC_PROFILE=/path` and fix the
-path inside those two files.
+when TNG starts. For another profile, set `PCNC_PROFILE=/path`: `update.sh`
+writes that profile's path into the copy of `Expr_WebMonitor.txt`, and
+`bridge_autostart.py` finds the bridge next to itself.
 
 **4. Run the server as a service**
 
@@ -273,7 +274,7 @@ where listed. Settings made in the page take precedence.
 |---|---|---|---|
 | `--port` | | 8080 | |
 | `--host` | | 0.0.0.0 | |
-| `--token` | `PCNC_TOKEN` | – | Shared secret with the bridge (`TOKEN`). Only for a remote bridge. |
+| `--token` | `PCNC_TOKEN` | – | Shared secret with the bridge (`token` in `observatory_bridge.json`). Only for a remote bridge. |
 | `--camera` | `PCNC_CAMERA` | auto | Device, `auto` or `none`. |
 | `--camera-size` | | 1280x720 | |
 | `--camera-fps` | | 15 | |
@@ -288,8 +289,18 @@ where listed. Settings made in the page take precedence.
 | `--debug` | | off | Detailed logging. |
 | `--demo` | | off | Simulated machine. |
 
-Bridge settings (`SERVER_URL`, `TOKEN`) are at the top of the bridge script;
-edit the copy in TNG's profile, not the repo.
+Bridge settings (another server address, a token) go in
+`Profiles/Default/Scripts/observatory_bridge.json`, next to the bridge script,
+which `update.sh` never overwrites (the bridge picks up a change within a few
+seconds):
+
+```json
+{"server_url": "http://192.168.1.20:8080", "token": "same as --token"}
+```
+
+Don't edit `planetcnc_bridge.py` in the profile: every update replaces it.
+An edit of `SERVER_URL` or `TOKEN` made there earlier is moved into this file
+by the next `update.sh`.
 
 ## Logs
 
@@ -322,7 +333,7 @@ Rotation and cleanup are automatic.
 sudo systemctl disable --now planetcnc-web
 sudo rm /etc/systemd/system/planetcnc-web.service /etc/sudoers.d/planetcnc-web
 rm ~/PlanetCNC/Profiles/Default/Expr/Expr_WebMonitor.txt
-rm ~/PlanetCNC/Profiles/Default/Scripts/{planetcnc_bridge,bridge_autostart}.py
+rm -f ~/PlanetCNC/Profiles/Default/Scripts/{planetcnc_bridge.py,bridge_autostart.py,observatory_bridge.json}
 rm -rf ~/PlanetCNC_Observatory
 ```
 

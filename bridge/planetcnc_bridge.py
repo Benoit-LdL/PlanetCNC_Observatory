@@ -29,9 +29,16 @@ It's started by TNG through Expr_WebMonitor.txt + bridge_autostart.py, or by han
 with File -> Run Python Script. It prints "connected" / the reason it can't
 connect in TNG's output window.
 
+Settings of this installation (another server address, a token) go in
+observatory_bridge.json next to this file, never in this file: update.sh replaces this
+file on every update but leaves the settings file alone. It is read at start and again
+when it changes, e.g.
+    {"server_url": "http://192.168.1.20:8080", "token": "the same as server.py --token"}
+
 Only the Python standard library is used.
 """
 
+import http.client
 import json
 import os
 import runpy
@@ -39,16 +46,18 @@ import sys
 import time
 import traceback
 import urllib.error
-import urllib.request
+import urllib.parse
 from collections import deque
 
 import planetcnc
 
 # ---------------- configuration ----------------
+# The defaults; observatory_bridge.json (see above) overrides SERVER_URL and TOKEN.
 SERVER_URL = "http://127.0.0.1:8080"  # where server.py runs; use the Pi's IP if TNG runs on another PC
 TOKEN = ""                            # must match server.py --token (empty = none)
 INTERVAL = 0.2                        # seconds between state updates (5 Hz)
 MAX_PROGRAM_BYTES = 50 * 1024 * 1024  # don't upload programs bigger than this
+SETTINGS_FILE = "observatory_bridge.json"   # next to this file; keys server_url, token
 # ------------------------------------------------
 
 PROTOCOL = 4          # 3: the E-stop request; 4: opening a program
@@ -85,6 +94,51 @@ def put_back_log(lines):
         if len(LOG_LINES) < LOG_LINES.maxlen:
             LOG_LINES.appendleft(line)
 
+
+# ---------------- settings of this installation ----------------
+
+DEFAULT_SETTINGS = (SERVER_URL, TOKEN)
+
+
+def settings_path():
+    here = globals().get("__file__")
+    return os.path.join(os.path.dirname(os.path.abspath(here)), SETTINGS_FILE) if here else None
+
+
+def settings_stamp(path):
+    """Changes whenever the settings file is created, edited or removed."""
+    try:
+        st = os.stat(path)
+        return (st.st_mtime, st.st_size)
+    except OSError:
+        return None
+
+
+def load_settings(path):
+    """Set SERVER_URL and TOKEN from the settings file; without the file they are the defaults above.
+    A file that can't be used is reported and the settings stay as they were."""
+    global SERVER_URL, TOKEN
+    url, token = DEFAULT_SETTINGS
+    try:
+        with open(path, "r", encoding="utf-8-sig") as f:
+            data = json.load(f)
+        if not isinstance(data, dict):
+            raise ValueError("expected a JSON object like {\"server_url\": \"http://...\", \"token\": \"...\"}")
+        url = str(data.get("server_url") or url).strip().rstrip("/")
+        token = str(data.get("token") if data.get("token") is not None else token)
+        parts = urllib.parse.urlsplit(url)
+        if parts.scheme not in ("http", "https") or not parts.hostname:
+            raise ValueError("server_url must look like http://192.168.1.20:8080, not %r" % url)
+        parts.port  # raises ValueError for a bad port
+    except FileNotFoundError:
+        pass
+    except (OSError, ValueError) as e:
+        log("error", "can't use %s, keeping the current settings: %s" % (path, e))
+        return False
+    changed = (url, token) != (SERVER_URL, TOKEN)
+    SERVER_URL, TOKEN = url, token
+    return changed
+
 # planetcnc functions the server may call: reading only.
 READ_PREFIXES = ("hw_", "is_", "get_", "gcode_is_", "cmd_get_", "cmd_is_")
 READ_FUNCS = {"param_get", "cmd_list", "cmd_count", "msg_count", "msg_is_active", "starttime"}
@@ -111,15 +165,49 @@ def tng(fn_name, *args):
     return fn(*args)
 
 
+NETWORK_ERRORS = (urllib.error.URLError, OSError, http.client.HTTPException)
+CONNECTION = {"url": None, "conn": None}   # the one keep-alive connection to the server
+
+
+def close_connection():
+    conn, CONNECTION["conn"] = CONNECTION["conn"], None
+    if conn is not None:
+        try:
+            conn.close()
+        except Exception:
+            pass
+
+
 def post(path, payload, timeout=2.0):
-    req = urllib.request.Request(
-        SERVER_URL + path,
-        data=json.dumps(payload).encode("utf-8"),
-        headers={"Content-Type": "application/json", "X-Bridge-Token": TOKEN},
-        method="POST",
-    )
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
-        return json.loads(resp.read() or b"{}")
+    """POST JSON to the server and return its JSON reply. All posts share one keep-alive connection (the
+    server speaks HTTP/1.1): a new one for every update, 5 a second, would cost a TCP handshake and a server
+    thread each time. Any error closes it, and the next post opens a new one."""
+    parts = urllib.parse.urlsplit(SERVER_URL)
+    body = json.dumps(payload).encode("utf-8")
+    headers = {"Content-Type": "application/json", "X-Bridge-Token": TOKEN}
+    for attempt in (1, 2):
+        reused = CONNECTION["conn"] is not None and CONNECTION["url"] == SERVER_URL
+        if not reused:
+            close_connection()
+            cls = http.client.HTTPSConnection if parts.scheme == "https" else http.client.HTTPConnection
+            CONNECTION["conn"], CONNECTION["url"] = cls(parts.hostname, parts.port, timeout=timeout), SERVER_URL
+        conn = CONNECTION["conn"]
+        conn.timeout = timeout                 # applies when the connection is opened by the request below
+        if conn.sock is not None:
+            conn.sock.settimeout(timeout)
+        try:
+            conn.request("POST", parts.path.rstrip("/") + path, body, headers)
+            resp = conn.getresponse()
+            data = resp.read()
+            if not 200 <= resp.status < 300:   # as urlopen: HTTPError carries the status for describe_error
+                raise urllib.error.HTTPError(SERVER_URL + path, resp.status, resp.reason, resp.msg, None)
+            return json.loads(data or b"{}")
+        except BaseException as e:
+            close_connection()
+            # The server may have closed a connection that sat idle: try once more on a new one.
+            if reused and attempt == 1 and isinstance(e, (http.client.RemoteDisconnected, ConnectionError)):
+                continue
+            raise
 
 
 # ---------------- reading: what the spec asks for ----------------
@@ -250,7 +338,7 @@ def describe_error(e):
         return "server rejected the bridge - TOKEN must match server.py --token (without a token, server and TNG must be on the same machine)"
     if isinstance(e, urllib.error.HTTPError) and e.code == 401:
         return "server asked for a password - the bridge must not go through --viewer-password auth"
-    if isinstance(e, (urllib.error.URLError, OSError)):
+    if isinstance(e, NETWORK_ERRORS):
         reason = getattr(e, "reason", e)
         return "cannot reach %s (%s) - is server.py running there and SERVER_URL right?" % (SERVER_URL, reason)
     return "error %s: %s" % (type(e).__name__, e)
@@ -272,11 +360,16 @@ def source_changed(path, mtime):
 
 
 def main():
+    settings_file = settings_path()
+    settings_seen = settings_stamp(settings_file) if settings_file else None
+    if settings_seen:
+        load_settings(settings_file)
     planetcnc.print("PlanetCNC web bridge -> " + SERVER_URL)
     me = globals().get("__file__")
-    log("info", "started: protocol %d, Python %s, %s, file from %s" % (
+    log("info", "started: protocol %d, Python %s, %s, file from %s, server %s%s" % (
         PROTOCOL, sys.version.split()[0], globals().get("__name__"),
-        time.strftime("%Y-%m-%d %H:%M", time.localtime(os.path.getmtime(me))) if me and os.path.isfile(me) else "?"))
+        time.strftime("%Y-%m-%d %H:%M", time.localtime(os.path.getmtime(me))) if me and os.path.isfile(me) else "?",
+        SERVER_URL, " (from %s)" % SETTINGS_FILE if settings_seen else ""))
     crash = globals().get("BRIDGE_CRASH")  # set by bridge_autostart.py when the previous run crashed
     if crash:
         log("error", "restarted after a crash:\n" + crash)
@@ -352,18 +445,20 @@ def main():
                 log("warn", "%.1f s since the previous update reached the server" % gap)
             last_ok = time.time()
             backoff = 0.02 if results else INTERVAL  # report command results right away
+            wake = started + backoff  # a steady rate: the next round starts INTERVAL after this one did
         except Exception as e:
             put_back_log(lines)  # not delivered: try again with the next update
             # Keep trying, slowly. Report the reason once so problems are visible in TNG.
             msg = describe_error(e)
             if msg != last_error:
-                unexpected = not isinstance(e, (urllib.error.URLError, OSError))
+                unexpected = not isinstance(e, NETWORK_ERRORS)
                 log("error" if unexpected else "warn", msg + " (retrying)" + (
                     "\n" + traceback.format_exc() if unexpected else ""))
                 last_error = msg
                 offline_since = offline_since or time.time()
             sent_sig = None
             backoff = min(backoff * 2, 5.0)
+            wake = time.time() + backoff  # after a failure wait the full time
 
         took = time.time() - started
         if took > SLOW_LOOP and not last_error:
@@ -374,10 +469,17 @@ def main():
             changed = source_changed(me, my_mtime)
             if changed:
                 planetcnc.print("PlanetCNC web bridge: new version found, reloading")
+                close_connection()
                 return "reload"  # the new version logs its start
             if changed is None:
                 my_mtime = os.path.getmtime(me)  # don't report the same broken file again
-        time.sleep(backoff)
+        if settings_file and settings_stamp(settings_file) != settings_seen:
+            settings_seen = settings_stamp(settings_file)
+            if load_settings(settings_file):
+                log("info", "settings changed: server %s%s" % (SERVER_URL, ", with a token" if TOKEN else ""), show=True)
+                spec, sent_sig, server_pid = {}, None, None  # perhaps another server: start over with it
+                last_error, wake = None, time.time()
+        time.sleep(max(0.0, wake - time.time()))
 
 
 _outcome = main()
