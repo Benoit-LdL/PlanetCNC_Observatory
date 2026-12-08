@@ -55,6 +55,9 @@ export const DEFAULTS = {
   material: '',
 };
 
+/** A user's text (a stock name) for inside a G-code comment: no ( ) ; or line breaks, which would end the comment early. */
+export const cleanComment = (s) => String(s ?? '').replace(/[()\r\n;]+/g, ' ').replace(/\s+/g, ' ').trim();
+
 /** Number for G-code: at most 3 decimals, no trailing zeros, no "-0". */
 export function fmt(v) {
   const s = (Math.round(v * 1000) / 1000).toFixed(3).replace(/\.?0+$/, '');
@@ -223,12 +226,14 @@ export function planSurfacing(input, { date = new Date(), travel = null, more = 
   };
 
   const L = fmt(p.length), W = fmt(p.width), T = fmt(p.thickness);
-  G(`(Surfacing${p.material ? ': ' + p.material : ''} - stock ${L} x ${W}${bed ? ` x ${T}` : ''} mm)`);
+  const material = cleanComment(p.material);
+  G(`(Surfacing${material ? ': ' + material : ''} - stock ${L} x ${W}${bed ? ` x ${T}` : ''} mm)`);
   G(`(Made with PlanetCNC Observatory, ${date.toISOString().slice(0, 16).replace('T', ' ')} UTC)`);
   G(bed
     ? `(Z zero: spoilboard - stock top at Z${fmt(top)}, cut to ${fmt(p.target)} mm thick)`
     : '(Z zero: highest point of the stock top)');
   G('(X0 Y0: front-left corner of the stock)');
+  G('(First move: X and Y at the height the bit is at, then down - start with the bit clear of the stock and clamps)');
   if (more) {
     G(`(Surface more: from Z${fmt(more.from)}, where the last program ended, ${fmt(more.extra)} mm deeper - same Z zero)`);
     G(`(Removes ${fmt(more.extra)} mm more in ${passes} pass${passes > 1 ? 'es' : ''} of ${fmt(passDepth)} mm, to Z${fmt(finalTop)}, cutting along ${axis})`);

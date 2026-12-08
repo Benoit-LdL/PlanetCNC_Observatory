@@ -382,8 +382,8 @@ function update() {
   for (const f of FIELDS) $(f).classList.toggle('bad', !TEXT_FIELDS.has(f) && !CHECK_FIELDS.has(f) && !(Number.isFinite(p[f]) && p[f] >= 0));
   $('stepoverMm').textContent = Number.isFinite(p.toolD * p.stepover) ? `% of Ø = ${fmt(p.toolD * p.stepover / 100)} mm` : '% of Ø';
   $('zHint').textContent = spoil
-    ? 'To bring stock that is already flat to a thickness. Touch off Z on the spoilboard and measure the stock\'s current thickness at its highest point.'
-    : 'To surface the rough top of the stock. Touch off Z on its highest point; the program removes the depth from there.';
+    ? 'To bring stock that is already flat to a thickness. Touch off Z on the spoilboard and measure the stock\'s current thickness at its highest point. The first move goes sideways at the height the bit is at, so raise the bit clear of the stock and clamps before you start.'
+    : 'To surface the rough top of the stock. Touch off Z on its highest point; the program removes the depth from there. The first move goes sideways at the height the bit is at, so keep the bit clear of the stock and clamps before you start.';
   const ax = p.direction === 'y' ? 'Y' : 'X';
   $('cutWay').options[1].textContent = `+${ax} only`;
   $('cutWay').options[2].textContent = `−${ax} only`;
