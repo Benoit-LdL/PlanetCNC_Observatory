@@ -41,6 +41,7 @@ RAPID_MM_MIN = 5000.0            # assumed rapid rate, for the estimate
 INLINE_MAX = 1 << 20             # files up to 1 MB are read in the worker thread; bigger ones in their own process
 MAX_SIZE = 400 << 20             # bigger files are not read at all
 PARSE_TIMEOUT = 20 * 60          # seconds
+RETRY_AFTER = 3600               # seconds: a read that timed out or hit an OS error is tried once more after this
 CLEAN_EVERY = 6 * 3600           # drop the cache entries of deleted files this often
 MEMORY_ENTRIES = 2000            # facts kept in memory as well
 
@@ -101,8 +102,9 @@ def _stat(full):
     return st.st_size, round(st.st_mtime, 3)
 
 
-def _cached(full, key):
-    """The cache entry of a file if it is up to date (same size and time), else None."""
+def _cached(full, key, retry=True):
+    """The cache entry of a file if it is up to date (same size and time), else None. A failed read that
+    may work later (retry_after) counts as out of date once that time has come, unless retry is False."""
     with _lock:
         entry = _memory.get(full)
     if entry is None:
@@ -113,6 +115,9 @@ def _cached(full, key):
             return None
         _remember(full, entry)
     if entry.get("format") != CACHE_FORMAT or entry.get("path") != full or [entry.get("size"), entry.get("mtime")] != list(key):
+        return None
+    retry_after = (entry.get("meta") or {}).get("retry_after")
+    if retry and retry_after and time.time() >= retry_after:
         return None
     return entry
 
@@ -218,9 +223,16 @@ def _read(full):
     if key[0] > MAX_SIZE:
         meta, svgs = {"error": "too big to read (%d MB)" % (key[0] >> 20)}, {}
     elif key[0] <= INLINE_MAX:
-        meta, svgs = parse_file(full)
+        try:
+            meta, svgs = parse_file(full)
+        except Exception as e:   # not stored as an error, the Files tab would queue it again every 2 s
+            meta, svgs = {"error": "could not read it: %s" % e}, {}
+            if isinstance(e, OSError):   # permissions, a USB drive: may work later
+                meta["retry_after"] = time.time() + RETRY_AFTER
     else:
         meta, svgs = _parse_apart(full)
+    if meta.get("retry_after") and _cached(full, key, retry=False):
+        del meta["retry_after"]   # it failed the same way the last time (that entry has expired): give up
     meta.update(size=key[0], mtime=key[1], parse_seconds=round(time.time() - started, 2))
     if _stat(full) == key:   # not changed while it was read
         _store(full, key, meta, svgs)
@@ -236,8 +248,8 @@ def _parse_apart(full):
             raise RuntimeError((r.stderr.decode("utf-8", "replace").strip().splitlines() or ["failed"])[-1])
         out = json.loads(r.stdout.decode("utf-8"))
         return out["meta"], out["svg"]
-    except subprocess.TimeoutExpired:
-        return {"error": "reading it took too long"}, {}
+    except subprocess.TimeoutExpired:   # perhaps the Pi was busy: read again once, later
+        return {"error": "reading it took too long", "retry_after": time.time() + RETRY_AFTER}, {}
     except (OSError, ValueError, KeyError, RuntimeError) as e:
         return {"error": "could not read it: %s" % e}, {}
 
