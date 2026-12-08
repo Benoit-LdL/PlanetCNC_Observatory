@@ -382,10 +382,11 @@ function findPasses(op, recs) {
   return { runs, top: null };
 }
 
-/** First line of the repeated block before the first pass: back over the lines that only move. */
+/** First line of the repeated block before the first pass: back over the lines that only move
+ *  (not over the comment that names the operation: it would be repeated in every copy). */
 function blockStart(op, recs, firstCut) {
   let i = firstCut;
-  while (i - 1 > op.start) {
+  while (i - 1 > Math.max(op.start, op.nameLine)) {
     const r = recs[i - 1];
     if (r && (r.other || r.motion >= 73 || !r.absolute)) break;
     i--;
