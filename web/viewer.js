@@ -55,7 +55,9 @@ export class Viewer {
     this._buildWorld();
 
     const traceGeom = new THREE.BufferGeometry();
-    traceGeom.setAttribute('position', new THREE.BufferAttribute(new Float32Array(MAX_TRACE_POINTS * 3), 3));
+    // Written to often (a point per update): _addTrace uploads only the new points
+    traceGeom.setAttribute('position',
+      new THREE.BufferAttribute(new Float32Array(MAX_TRACE_POINTS * 3), 3).setUsage(THREE.DynamicDrawUsage));
     traceGeom.setDrawRange(0, 0);
     this.trace = new THREE.Line(traceGeom, new THREE.LineBasicMaterial({ color: this.colors.trace }));
     this.trace.frustumCulled = false;
@@ -361,23 +363,33 @@ export class Viewer {
     const m = this.machine;
     if (!m) return;
     const show = this.machineWanted !== false && !!this.bed;
+    // Only a real change asks for a redraw: this runs with every state update
+    let changed = m.group.visible !== show || this.holder.visible === show;
     m.group.visible = show;
     this.holder.visible = !show;   // the spindle's own nose is drawn instead
-    if (!show) return;
+    if (!show) {
+      if (changed) this.dirty = true;
+      return;
+    }
+    const put = (v, x, y, z) => {
+      if (v.x === x && v.y === y && v.z === z) return;
+      v.set(x, y, z);
+      changed = true;
+    };
     const unit = this.programInches ? 1 / 25.4 : 1;   // the model is in mm, the scene in the program's units
     const { min, max } = this.bed;
-    m.group.scale.setScalar(unit);
-    m.group.position.set((min[0] + max[0]) / 2, (min[1] + max[1]) / 2, min[2] - (m.bedTop + 0.5) * unit);
+    put(m.group.scale, unit, unit, unit);
+    put(m.group.position, (min[0] + max[0]) / 2, (min[1] + max[1]) / 2, min[2] - (m.bedTop + 0.5) * unit);
     // Where the nose has to be, in the model's millimetres: above the tool, at the top of what is
     // drawn of it (the cutter and its shank)
     const t = this.tool.position;
     const nx = (t.x - m.group.position.x) / unit, ny = (t.y - m.group.position.y) / unit;
     const nz = (t.z + this.holder.position.z - m.group.position.z) / unit;
     const dx = nx - m.nose.x, dy = ny - m.nose.y, dz = nz - m.nose.z;
-    m.gantry.position.set(0, dy, 0);
-    m.carriage.position.set(dx, dy, 0);
-    m.zaxis.position.set(dx, dy, dz);
-    this.dirty = true;
+    put(m.gantry.position, 0, dy, 0);
+    put(m.carriage.position, dx, dy, 0);
+    put(m.zaxis.position, dx, dy, dz);
+    if (changed) this.dirty = true;
   }
 
   /** What Fit shows: the program and the machine bed together, and the machine when it is shown. */
@@ -463,9 +475,12 @@ export class Viewer {
   // ---------------- tool + trace ----------------
 
   setToolPosition(x, y, z, recordTrace) {
-    if (this.tool.position.x !== x || this.tool.position.y !== y || this.tool.position.z !== z) this.dirty = true;
-    this.tool.position.set(x, y, z);
-    this._placeMachine();
+    const p = this.tool.position;
+    if (p.x !== x || p.y !== y || p.z !== z) {
+      p.set(x, y, z);
+      this.dirty = true;
+      this._placeMachine();   // (everything else it depends on calls it when it changes)
+    }
     if (recordTrace) this._addTrace(x, y, z);
     if (this.follow) this._centerOn(this.tool.position);
   }
@@ -477,21 +492,31 @@ export class Viewer {
       const a = attr.array;
       if (Math.abs(a[o] - x) + Math.abs(a[o + 1] - y) + Math.abs(a[o + 2] - z) < 1e-4) return;
     }
+    let moved = false;
     if (this.traceCount >= MAX_TRACE_POINTS) {
       // Drop the oldest half
       const half = MAX_TRACE_POINTS / 2;
       attr.array.copyWithin(0, half * 3);
       this.traceCount = half;
+      moved = true;
     }
-    attr.array.set([x, y, z], this.traceCount * 3);
+    const from = this.traceCount * 3;
+    attr.array.set([x, y, z], from);
     this.traceCount++;
     this.trace.geometry.setDrawRange(0, this.traceCount);
+    // Upload only what changed, not the whole 2.4 MB buffer (the renderer empties the ranges once it has
+    // uploaded them). The new points join one range; after the halving, the whole used part moved.
+    const ranges = attr.updateRanges, last = ranges[ranges.length - 1];
+    if (moved) { attr.clearUpdateRanges(); attr.addUpdateRange(0, from + 3); }
+    else if (last && last.start + last.count >= from) last.count = Math.max(last.count, from + 3 - last.start);
+    else attr.addUpdateRange(from, 3);
     attr.needsUpdate = true;
     this.dirty = true;
   }
 
   clearTrace() {
     this.traceCount = 0;
+    this.trace.geometry.attributes.position.clearUpdateRanges();   // old points are not drawn: nothing to upload
     this.trace.geometry.setDrawRange(0, 0);
     this.dirty = true;
   }
