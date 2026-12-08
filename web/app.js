@@ -32,9 +32,6 @@ let bedOffset = null;   // work - machine, measured while idle (see the bed in o
 function setText(el, text) {
   if (el.textContent !== text) el.textContent = text;
 }
-function setTitle(el, text) {
-  if (el.title !== text) el.title = text;
-}
 
 // ---------------------------------------------------------------- DRO
 
@@ -376,7 +373,6 @@ function updateToolShape() {
 function renderToolName() {
   const text = [state.tool_name, toolShown].filter(Boolean).join(' · ');
   setText($('toolName'), text);
-  setTitle($('toolName'), text);
 }
 
 function showProgram(text) {
