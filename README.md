@@ -44,7 +44,7 @@ Deliberately left out:
 
 ## Screenshots
 
-From the built-in demo (`python3 server.py --demo`).
+From dev mode (`python dev/run.py`): the demo with a fake Home Assistant, Telegram and shop devices, on a throwaway data folder.
 
 ![Desktop, night mode](media/screenshots/desktop.png)
 
@@ -60,7 +60,7 @@ From the built-in demo (`python3 server.py --demo`).
 <td width="25%"><img src="media/screenshots/mobile-settings.png" alt="Phone, settings"></td>
 </tr></table>
 
-Regenerate with `tools/screenshots.py` (on a PC with Chrome or Edge).
+Regenerate with `tools/screenshots.py` (on a PC with Chrome or Edge; its first lines say how to start dev mode for it).
 
 ## How it works
 
@@ -90,7 +90,7 @@ Raspberry Pi
 
 Runtime files (not in git): `settings.json` (includes tokens/passwords,
 mode 600), `logs/`, `timelapses/`, `tuning.json`, `surfacing_*.json`, `history/`, `maintenance.json`,
-`gcode_cache/`.
+`gcode_cache/`, `demo-data/` (what `--demo` saves).
 
 For development without a machine: `python dev/run.py` (fake TNG, Home
 Assistant and Telegram), see [dev/README.md](dev/README.md).
@@ -110,7 +110,7 @@ git, and ffmpeg for the camera.
 sudo apt install git ffmpeg
 git clone https://github.com/Benoit-LdL/PlanetCNC_Observatory ~/PlanetCNC_Observatory
 cd ~/PlanetCNC_Observatory
-python3 server.py --demo      # prints the address to open; Ctrl+C to stop
+python3 server.py --demo      # prints the address to open; Ctrl+C to stop; saves in demo-data/, not in your real files
 ```
 
 </details>
@@ -280,6 +280,7 @@ where listed. Settings made in the page take precedence.
 | `--camera-cmd` | `PCNC_CAMERA_CMD` | – | Command writing MJPEG to stdout, e.g. `rpicam-vid -t 0 -n --codec mjpeg -o -`. |
 | `--more-camera-cmd` | | – | The same for camera 2 (then 3...); may be given several times. |
 | `--files-dir` | `PCNC_FILES_DIR` | ~/Desktop | `none` hides the Files tab. |
+| `--allow-host` | | – | Another DNS name you open the page by (a name from your router, Tailscale...); may be given several times. IP numbers, `localhost`, the Pi's name and `*.local` always work; any other name gets a 421 that says so. |
 | `--line-offset` | | 0 | Fix a G-code highlight that's always off by one. |
 | `--log-dir` | `PCNC_LOG_DIR` | logs/ | `none` logs to the journal only. |
 | `--log-max-mb` | | 50 | |

@@ -268,6 +268,12 @@ CAD/
 # Dev mode's own settings, logs, files and timelapses (dev/run.py), never the real ones
 dev/data/
 
+# The data of `server.py --demo` (observatory/app.py): its fake jobs stay away from the real files
+demo-data/
+
+# A data file the server could not read, kept aside instead of being overwritten (observatory/util.py)
+*.corrupt-*
+
 # Job history and statistics (observatory/history.py), saved on the Pi
 history/
 

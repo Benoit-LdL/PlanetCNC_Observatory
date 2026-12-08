@@ -311,7 +311,7 @@ const fmtDur = (s) => {
 };
 
 function changedValues(op) {
-  return (op.values || []).filter((v) => !sameVal(v.fusion, v.now));
+  return (Array.isArray(op.values) ? op.values : []).filter((v) => v && !sameVal(v.fusion, v.now));
 }
 
 function valueText(v) {
@@ -351,10 +351,10 @@ function renderLog() {
       ? `<li class="ok">Ran to the end ${fmtWhen(r.end)} (${fmtDur(r.end - r.start)})</li>`
       : `<li class="warn">Stopped at line ${r.line} of ${r.lines} ${fmtWhen(r.end)} (${fmtDur(r.end - r.start)})</li>`).join('');
     const ops = (e.ops || []).map((op) => {
-      if (op.skipped) return `<li class="muted">Op ${op.op} · ${esc(op.name)}: left out</li>`;
+      if (op.skipped) return `<li class="muted">Op ${esc(op.op)} · ${esc(op.name)}: left out</li>`;
       const ch = changedValues(op);
       if (!ch.length) return '';
-      return `<li><b>Op ${op.op} · ${esc(op.name)}</b> <span class="muted">${esc(op.tool)}</span>
+      return `<li><b>Op ${esc(op.op)} · ${esc(op.name)}</b> <span class="muted">${esc(op.tool)}</span>
         <ul>${ch.map((v) => `<li>${valueText(v)}</li>`).join('')}</ul></li>`;
     }).join('');
     html += `<div class="tune-card ${e.status}${isLoaded ? ' loaded' : ''}" data-id="${esc(e.id)}">

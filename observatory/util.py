@@ -3,6 +3,7 @@ numbers from the bridge, the address on the local network."""
 
 import os
 import socket
+import time
 
 
 def to_float(v, default=0.0):
@@ -20,6 +21,27 @@ def read_text(path, default=""):
             return f.read().strip()
     except OSError:
         return default
+
+
+def set_aside_corrupt(path, error, outcome):
+    """A data file that cannot be read: rename it to <name>.corrupt-<date and time>, so that the next save
+    doesn't overwrite it, and say so in the log and the dashboard's console. `outcome` tells what happens
+    now ("starting an empty feeds log"). Returns the new path, or None when it could not be renamed."""
+    from observatory import app
+    from observatory.logs import LOG   # here: logs.py imports this module
+    new = "%s.corrupt-%s" % (path, time.strftime("%Y%m%d-%H%M%S"))
+    name = os.path.basename(path)
+    try:
+        os.replace(path, new)
+        text = "%s cannot be read (%s): kept as %s, %s" % (name, error, os.path.basename(new), outcome)
+    except OSError as e:
+        new = None
+        text = "%s cannot be read (%s) and cannot be renamed aside (%s): %s" % (name, error, e, outcome)
+    if app.HUB:
+        app.HUB.log("err", text)   # the console, and the log at ERROR
+    else:
+        LOG.error(text)
+    return new
 
 
 def html_escape(text):

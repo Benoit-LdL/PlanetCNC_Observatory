@@ -21,6 +21,7 @@ import time
 
 from observatory import app, routes
 from observatory.logs import LOG
+from observatory.util import set_aside_corrupt
 
 log_maint = LOG.getChild("maintenance")
 
@@ -83,19 +84,23 @@ class Maintenance:
     # ----- the file -----
 
     def _load(self):
+        write_defaults = True   # not when the file that can't be read is still in place: it isn't overwritten
         try:
             with open(self.path, encoding="utf-8") as f:
                 data = json.load(f)
+            if not isinstance(data, dict):
+                raise ValueError("not a JSON object")
         except FileNotFoundError:
             data = None
         except (OSError, ValueError) as e:
-            log_maint.error("could not read %s (%s): starting from the defaults", self.path, e)
+            write_defaults = set_aside_corrupt(self.path, e, "starting from the default tasks and zero counters") is not None
             data = None
-        if not isinstance(data, dict):
+        if data is None:
             now = time.time()
             self.tasks = [self._new_task(name, kind, interval, notes, now=now)
                           for name, kind, interval, notes in DEFAULT_TASKS]
-            self.save()
+            if write_defaults:
+                self.save()
             return
         c = data.get("counters") or {}
         for key in ("running_s", "job_s", "spindle_s"):
@@ -401,23 +406,12 @@ def fmt_amount(value, kind, tool=None):
 
 # ----- the API (observatory/routes.py) -----
 
-def _body(handler):
-    try:
-        data = json.loads(handler._read_body() or b"{}")
-    except ValueError:
-        data = None
-    if not isinstance(data, dict):
-        handler._json(400, {"ok": False, "error": "invalid json"})
-        return None
-    return data
-
-
 def api_get(handler):
     handler._json(200, app.MAINTENANCE.view())
 
 
 def api_task(handler):
-    data = _body(handler)
+    data = handler.json_body()
     if data is None:
         return
     task_id, error = app.MAINTENANCE.put_task(data)
@@ -425,21 +419,21 @@ def api_task(handler):
 
 
 def api_delete(handler):
-    data = _body(handler)
+    data = handler.json_body()
     if data is not None:
         ok = app.MAINTENANCE.delete_task(data.get("id"))
         handler._json(200 if ok else 404, {"ok": ok} if ok else {"ok": False, "error": "no such task"})
 
 
 def api_done(handler):
-    data = _body(handler)
+    data = handler.json_body()
     if data is not None:
         ok = app.MAINTENANCE.mark_done(data.get("id"), data.get("note"))
         handler._json(200 if ok else 404, {"ok": ok} if ok else {"ok": False, "error": "no such task"})
 
 
 def api_counter(handler):
-    data = _body(handler)
+    data = handler.json_body()
     if data is None:
         return
     error = app.MAINTENANCE.set_counter(data)

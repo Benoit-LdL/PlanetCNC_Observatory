@@ -8,6 +8,7 @@ import threading
 
 from observatory.app import DATA_DIR
 from observatory.logs import log_files
+from observatory.util import set_aside_corrupt
 
 
 PRESETS_FILE = os.path.join(DATA_DIR, "surfacing_presets.json")   # material presets of the /surfacing page
@@ -47,7 +48,7 @@ class SurfacingPresets:
         except FileNotFoundError:
             pass
         except (OSError, ValueError, AttributeError) as e:
-            log_files.warning("cannot read %s: %s - starting without surfacing %s", path, e, what_plural)
+            set_aside_corrupt(path, e, "starting without surfacing %s" % what_plural)
 
     def list(self):
         with self.lock:
@@ -113,7 +114,7 @@ class SurfacingDefaults:
         except FileNotFoundError:
             pass
         except (OSError, ValueError, AttributeError) as e:
-            log_files.warning("cannot read %s: %s - starting from the page's own defaults", path, e)
+            set_aside_corrupt(path, e, "starting from the page's own defaults")
 
     def get(self):
         with self.lock:
@@ -175,7 +176,7 @@ class SurfacingLast:
         except FileNotFoundError:
             pass
         except (OSError, ValueError) as e:
-            log_files.warning("cannot read %s: %s - Surface more starts from the next program loaded", path, e)
+            set_aside_corrupt(path, e, "Surface more starts from the next program loaded")
 
     def get(self):
         with self.lock:

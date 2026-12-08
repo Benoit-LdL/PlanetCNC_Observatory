@@ -1,10 +1,14 @@
-"""Retake the README screenshots (media/screenshots/) from the demo.
+"""Retake the README screenshots (media/screenshots/) from dev mode.
 
 Not needed on the Pi. On a PC with Google Chrome (or Edge: --browser msedge):
 
     pip install playwright
-    python server.py --demo --port 8097 --log-dir none     # in one terminal
-    python tools/screenshots.py                             # in another
+    python dev/run.py --port 8097 --data <a new throwaway folder> --reset   # in one terminal
+    python tools/screenshots.py                                              # in another
+
+Dev mode runs the demo with a fake Home Assistant, Telegram and shop devices on a throwaway data folder
+(--reset deletes it first: never give it a folder you want to keep), so the shots never show your own
+settings and don't depend on who runs the script. The screenshots are public.
 
 Takes a phone (iPhone 14 size) and a desktop (1920x1080) set in night mode: the dashboard, the 3D
 view on the phone, the Console and Settings tabs, the Surfacing and System pages; and the desktop
@@ -48,9 +52,9 @@ with sync_playwright() as p:
         route.fulfill(response=r, json=d)
 
     def open_page(path="/", theme="dark", **context):
-        ctx = browser.new_context(**context)
+        # The page follows the device's colour scheme (web/theme-boot.js), so ask the browser for it
+        ctx = browser.new_context(color_scheme=theme, **context)
         ctx.route("**/api/system*", pi_host)
-        ctx.add_init_script(f"try {{ localStorage.setItem('theme', '{theme}') }} catch (e) {{}}")
         page = ctx.new_page()
         page.goto(args.url + path, wait_until="domcontentloaded")
         page.wait_for_timeout(7000)  # demo job running, 3D view drawn

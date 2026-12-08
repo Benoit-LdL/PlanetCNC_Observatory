@@ -2,6 +2,7 @@
 the data folder), and reading a program's operations as that window does."""
 
 import json
+import math
 import os
 import re
 import threading
@@ -10,7 +11,7 @@ import time
 from observatory.app import DATA_DIR
 from observatory.logs import log_files
 from observatory.settings import norm_path
-from observatory.util import job_finished
+from observatory.util import job_finished, set_aside_corrupt
 
 
 TUNING_FILE = os.path.join(DATA_DIR, "tuning.json")   # the feeds log, see TuningLog
@@ -95,7 +96,30 @@ class TuningLog:
         except FileNotFoundError:
             pass
         except (OSError, ValueError, AttributeError) as e:
-            log_files.warning("cannot read %s: %s - starting an empty feeds log", path, e)
+            set_aside_corrupt(path, e, "starting an empty feeds log")
+
+    @staticmethod
+    def clean_ops(ops):
+        """The operations of an 'add' request cut down to what the Feeds tab shows, each field checked
+        for its type (the page builds HTML from them): [{op, name, tool, skipped, values: [{what,
+        unit, fusion, now}]}]."""
+        def num(v):
+            return v if isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v) else 0
+
+        def text(v, n):
+            return v[:n] if isinstance(v, str) else ""
+
+        out = []
+        for op in ops:
+            if not isinstance(op, dict):
+                continue
+            values = op.get("values")
+            out.append({"op": int(num(op.get("op"))), "name": text(op.get("name"), 200), "tool": text(op.get("tool"), 200),
+                        "skipped": op.get("skipped") is True,
+                        "values": [{"what": text(v.get("what"), 100), "unit": text(v.get("unit"), 20),
+                                    "fusion": num(v.get("fusion")), "now": num(v.get("now"))}
+                                   for v in (values if isinstance(values, list) else []) if isinstance(v, dict)]})
+        return out
 
     def _save(self):
         tmp = self.path + ".tmp"

@@ -20,6 +20,7 @@ import math
 import os
 import queue
 import re
+import tempfile
 import threading
 import time
 from datetime import date, datetime, timedelta
@@ -29,7 +30,7 @@ from observatory.outline import is_trace
 from observatory.app import DATA_DIR
 from observatory.logs import LOG
 from observatory.settings import files_rel
-from observatory.util import job_finished, job_name
+from observatory.util import job_finished, job_name, set_aside_corrupt
 
 
 HISTORY_DIR = os.path.join(DATA_DIR, "history")
@@ -49,12 +50,24 @@ TIMELAPSE_WAIT = 3600     # a job's timelapse is looked for until this long afte
 META_KEYS = ("size", "mtime", "lines", "units", "tools", "extents", "est_seconds")
 
 
+def _write_text(path, text):
+    """Write atomically: a crash leaves the old file or the new one, never half of one. Each write has its own
+    temporary file, so two writers of the same path can't mix their bytes."""
+    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path), prefix=os.path.basename(path) + ".", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(text)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, path)
+    except BaseException:
+        _remove(tmp)
+        raise
+
+
 def _write_json(path, obj):
-    """Write atomically: a crash leaves the old file or the new one, never half of one."""
-    tmp = path + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as f:
-        json.dump(obj, f, separators=(",", ":"))
-    os.replace(tmp, path)
+    # dumps, not dump: the C encoder, about 5 times faster than json.dump's
+    _write_text(path, json.dumps(obj, separators=(",", ":")))
 
 
 def _read_json(path, default=None):
@@ -93,6 +106,7 @@ def _meta(path):
 class History:
     def __init__(self):
         self.lock = threading.Lock()   # self.cur, self.jobs
+        self.save_lock = threading.Lock()   # one write of jobs.json at a time (taken before self.lock)
         self.q = queue.Queue()         # work for the worker: ("start", path), ("end", job)
         self.cur = None                # the running job (see _begin)
         self.jobs = []                 # the summaries, oldest first
@@ -100,12 +114,28 @@ class History:
         self.meta_wait = []            # [(job id, path, tries)] waiting for gcode_meta
         try:
             os.makedirs(HISTORY_DIR, exist_ok=True)
+            for name in os.listdir(HISTORY_DIR):   # a write cut short by a crash or a power cut
+                if name.endswith(".tmp"):
+                    _remove(os.path.join(HISTORY_DIR, name))
         except OSError as e:
             LOG.warning("history: cannot create %s: %s", HISTORY_DIR, e)
-        data = _read_json(INDEX_FILE, {})
-        self.jobs = [j for j in (data.get("jobs") or []) if isinstance(j, dict) and j.get("id")] if isinstance(data, dict) else []
+        self.jobs = self._load_index()
         self._recover()
         threading.Thread(target=self._work, name="history", daemon=True).start()
+
+    def _load_index(self):
+        """The saved jobs. A jobs.json that can't be read is renamed aside, not overwritten by the next save."""
+        try:
+            with open(INDEX_FILE, encoding="utf-8") as f:
+                data = json.load(f)
+            if not isinstance(data, dict):
+                raise ValueError("not a JSON object")
+        except FileNotFoundError:
+            return []
+        except (OSError, ValueError) as e:
+            set_aside_corrupt(INDEX_FILE, e, "starting with an empty job history")
+            return []
+        return [j for j in (data.get("jobs") or []) if isinstance(j, dict) and j.get("id")]
 
     # ----- the state hook: with the hub's lock held, so only memory -----
 
@@ -278,13 +308,15 @@ class History:
             _remove(CURRENT_FILE)
 
     def _save_index(self):
-        with self.lock:
-            data = {"version": 1, "jobs": list(self.jobs)}
-            self.seq += 1
-        try:
-            _write_json(INDEX_FILE, data)
-        except OSError as e:
-            LOG.error("history: cannot save %s: %s", INDEX_FILE, e)
+        with self.save_lock:   # so the newest list is also the last one written
+            with self.lock:
+                # Serialized here: request threads add keys to these dicts (link_timelapses, set_note)
+                text = json.dumps({"version": 1, "jobs": self.jobs}, separators=(",", ":"))
+                self.seq += 1
+            try:
+                _write_text(INDEX_FILE, text)
+            except OSError as e:
+                LOG.error("history: cannot save %s: %s", INDEX_FILE, e)
 
     # ----- what the API shows -----
 
@@ -466,17 +498,6 @@ def _stats(jobs, weeks=12, months=12):
 
 # ----- the API (observatory/routes.py) -----
 
-def _body(h):
-    try:
-        data = json.loads(h._read_body() or b"{}")
-    except ValueError:
-        data = None
-    if not isinstance(data, dict):
-        h._json(400, {"ok": False, "message": "expected a JSON object"})
-        return None
-    return data
-
-
 def _int_query(h, name, default, lo, hi):
     try:
         return max(lo, min(hi, int(h._query(name) or default)))
@@ -557,7 +578,7 @@ def api_stats(h):
 
 
 def api_note(h):
-    data = _body(h)
+    data = h.json_body()
     if data is None:
         return
     note = str(data.get("note") or "").strip()[:2000]
@@ -568,7 +589,7 @@ def api_note(h):
 
 
 def api_delete(h):
-    data = _body(h)
+    data = h.json_body()
     if data is None:
         return
     if not app.HISTORY.delete(str(data.get("id") or "")):
