@@ -279,6 +279,38 @@ export function analyze(text) {
            base: header?.base || '' };
 }
 
+/**
+ * What the window shows and edits of an analysis: the operations without their moves, the tools and
+ * the units. Small, and plain data, so it can be handed to the page from a worker; the lines and
+ * the per-line records stay where analyze() ran (apply() needs them).
+ */
+export function lightAnalysis(a) {
+  return { units: a.units, tools: a.tools, header: a.header, base: a.base,
+           ops: a.ops.map(({ moves, feeds, ...op }) => op) };
+}
+
+/**
+ * One program read, for tune-worker.js (or for the page, when no worker can start): analyze() keeps
+ * the heavy analysis here and returns the light one; apply() builds the new program from it and
+ * returns it as a Blob (the page uploads that as it is, without copying megabytes of text; its
+ * text() is the program for a preview) instead of apply()'s text.
+ */
+export function session() {
+  let a = null;
+  return {
+    analyze(text) {
+      a = null;   // the previous program's analysis can go before the next one is made
+      a = analyze(text);
+      return lightAnalysis(a);
+    },
+    apply(edits, info) {
+      if (!a) throw new Error('no program has been read');
+      const { text, summary, opLines } = apply(a, edits, info);
+      return { blob: new Blob([text]), summary, opLines };
+    },
+  };
+}
+
 function addFeed(op, f, kind, len) {
   let e = op.feeds.get(f);
   if (!e) { e = { value: f, lens: {}, count: 0 }; op.feeds.set(f, e); }
@@ -443,15 +475,16 @@ export function apply(a, edits, info) {
   // What the new program has set so far, to know when a moved or copied line needs its own G/F.
   let outFeed = null, outMotion = 0;
 
+  // The index in a.ops (and so in edits) of each operation of allOps; -1: an empty operation, not shown
+  const editIndex = a.allOps.map((op) => a.ops.indexOf(op));
   const feedFor = (rec) => {
     if (rec.feed === null) return null;
-    const op = a.allOps[rec.op];
-    const k = a.ops.indexOf(op);
+    const k = editIndex[rec.op];
     const m = k >= 0 ? edits[k]?.feeds : null;
     return m && m.has(rec.feed) ? m.get(rec.feed) : rec.feed;
   };
   const editFor = (rec) => {
-    const k = a.ops.indexOf(a.allOps[rec.op]);
+    const k = editIndex[rec.op];
     return k >= 0 ? edits[k] : null;
   };
 
@@ -462,23 +495,29 @@ export function apply(a, edits, info) {
     if (!rec) { out.push(line); return; }
     const e = editFor(rec);
     const newFeed = feedFor(rec);
-    const words = readWords(splitLine(line).code);
-    const has = (l) => words.some(([x]) => x === l);
-    const hasAxis = has('X') || has('Y') || has('Z');
-    line = replaceWords(line, (l, v) => {
-      if (l === 'F' && newFeed !== null && !sameNum(v, newFeed)) return fmtNum(newFeed);
-      if (l === 'S' && e?.speeds?.has(v)) return fmtNum(e.speeds.get(v), 0);
-      if (l === 'Q' && e?.pecks?.has(v)) return fmtNum(e.pecks.get(v), 4);
-      if (l === 'Z' && dz && v < zCap - EPS) return fmtNum(Math.min(v + dz, zCap), 4);
-      return null;
-    });
+    // Only F, S and Q (and Z in a copied pass) are ever rewritten: a line without those letters
+    // (most of them) is neither parsed nor changed, and has no F word.
+    const parse = dz !== 0 || /[FSQ]/i.test(line);
+    let hasF = false;
+    if (parse) {
+      const words = readWords(splitLine(line).code);
+      hasF = words.some(([x]) => x === 'F');
+      line = replaceWords(line, (l, v) => {
+        if (l === 'F' && newFeed !== null && !sameNum(v, newFeed)) return fmtNum(newFeed);
+        if (l === 'S' && e?.speeds?.has(v)) return fmtNum(e.speeds.get(v), 0);
+        if (l === 'Q' && e?.pecks?.has(v)) return fmtNum(e.pecks.get(v), 4);
+        if (l === 'Z' && dz && v < zCap - EPS) return fmtNum(Math.min(v + dz, zCap), 4);
+        return null;
+      });
+    }
+    const hasAxis = rec.hasAxis;   // X, Y or Z on the line (the same words as read here)
     // After a moved or copied block the modal motion or feed may differ from what this line
     // was written for: say it explicitly.
     if (hasAxis && rec.motion <= 3 && rec.moveG === null && outMotion !== rec.motion) {
       line = `G${rec.motion} ` + line;
     }
     outMotion = rec.motion;
-    if (newFeed !== null && has('F')) outFeed = newFeed;
+    if (newFeed !== null && hasF) outFeed = newFeed;
     else if (newFeed !== null && hasAxis && rec.motion >= 1 && !sameNum(outFeed ?? NaN, newFeed)) {
       line = line.replace(/\s*$/, '') + ` F${fmtNum(newFeed)}`;
       outFeed = newFeed;

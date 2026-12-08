@@ -1,7 +1,9 @@
 // "Feeds & steps" window (change feeds, spindle speed, peck depth and step height of a program on
 // the Pi, saved as a new file) and the Feeds tab (what was changed, and what worked).
 // Nothing here talks to TNG: the new file is loaded in TNG at the machine.
-import { analyze, apply, fmtNum, splitPlan, defaultTop, summarize } from './tune.js';
+// Reading the program and building the new one run in a worker (tune-worker.js), which keeps the
+// heavy analysis (every line of the program) while the window is open and is ended when it closes.
+import { fmtNum, splitPlan, defaultTop, summarize, session } from './tune.js';
 import { ask } from './dialog.js';
 import { log } from './log.js';
 import { sentence, fetchJson, UNREACHABLE } from './msg.js';
@@ -12,31 +14,92 @@ const writeHeaders = { 'X-CNC-Control': '1', 'Content-Type': 'application/json' 
 const STEPS = [-20, -10, 10, 20];
 
 let hooks = {};
-let cur = null;      // {path, name, folder, a, edits, stoppedLine}
+let cur = null;      // {path, name, folder, a, edits, stoppedLine}; a: lightAnalysis() (the rest stays in the worker)
+let openSeq = 0;     // counts openTune calls and window closings: an answer that comes after either is dropped
 
 export function initTune(h) {
   hooks = h;
   $('tuneClose').addEventListener('click', () => $('tuneDlg').close());
+  // Closed (Close, Preview or Esc): let go of the program and its analysis
+  $('tuneDlg').addEventListener('close', () => { openSeq++; cur = null; stopWorker(); });
   $('tuneSave').addEventListener('click', save);
   // Enter in the name saves, as in every other form
   $('tuneName').addEventListener('keydown', (e) => { if (e.key === 'Enter' && !$('tuneSave').disabled) save(); });
-  $('tunePreview').addEventListener('click', () => {
-    if (!cur) return;
-    hooks.openPreview($('tuneName').value || cur.name, build().text);
-    $('tuneDlg').close();
-  });
+  $('tunePreview').addEventListener('click', preview);
   $('tuneOps').addEventListener('input', onInput);
   $('tuneOps').addEventListener('click', onClick);
   $('tuneList').addEventListener('click', onLogClick);
   $('tuneList').addEventListener('change', onLogChange);
 }
 
+// ---------------------------------------------------------------- the worker
+
+let worker = null;   // module worker with the analysis of the open program (tune-worker.js)
+let local = null;    // the same on this thread, when no worker can be started
+const waiting = new Map();   // call id -> {cmd, args, resolve, reject}
+let callSeq = 0;
+
+function startWorker() {
+  if (worker || local) return;
+  try {
+    worker = new Worker(new URL('./tune-worker.js', import.meta.url), { type: 'module' });
+  } catch (e) {
+    log.warn('feeds: no module worker, reading the program on the main thread:', e);
+    local = session();
+    return;
+  }
+  worker.onmessage = (e) => {
+    const w = waiting.get(e.data.id);
+    if (!w) return;
+    waiting.delete(e.data.id);
+    if (e.data.error) w.reject(new Error(e.data.error)); else w.resolve(e.data.result);
+  };
+  worker.onerror = (e) => {
+    // The worker couldn't start (old browser): do what it was asked here instead.
+    log.warn(`feeds: the worker failed (${e.message || 'no details'}), reading the program on the main thread`);
+    worker.terminate();
+    worker = null;
+    local = session();
+    for (const w of [...waiting.values()]) runLocal(w);
+    waiting.clear();
+  };
+}
+
+/** Ends the worker (and with it the analysis it holds); calls still waiting for it fail. */
+function stopWorker() {
+  worker?.terminate();
+  worker = null;
+  local = null;
+  for (const w of waiting.values()) w.reject(new Error('closed'));
+  waiting.clear();
+}
+
+function runLocal(w) {
+  setTimeout(() => {   // after the window has been painted
+    try { w.resolve(local[w.cmd](...w.args)); } catch (e) { w.reject(e); }
+  });
+}
+
+/** Run 'analyze' (text) or 'apply' (edits, info) of tune.js session() in the worker. */
+function call(cmd, ...args) {
+  startWorker();
+  return new Promise((resolve, reject) => {
+    const w = { cmd, args, resolve, reject };
+    if (!worker) { runLocal(w); return; }
+    const id = ++callSeq;
+    waiting.set(id, w);
+    worker.postMessage({ id, cmd, args });
+  });
+}
+
 // ---------------------------------------------------------------- the window
 
 /** Open the window for a file in the Files folder (path relative to it). */
 export async function openTune(path, stoppedLine = 0) {
+  const my = ++openSeq;
   const name = path.split('/').pop();
   const folder = path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : '';
+  cur = null;
   $('tuneTitle').textContent = name;
   $('tuneOps').innerHTML = '<p class="muted">Reading the program…</p>';
   $('tuneMsg').textContent = '';
@@ -50,18 +113,24 @@ export async function openTune(path, stoppedLine = 0) {
     if (!r.ok) throw new Error(`HTTP ${r.status}`);
     text = await r.text();
   } catch (e) {
+    if (my !== openSeq) return;
     $('tuneOps').innerHTML = `<p class="tune-err">Cannot read ${esc(name)}: ${esc(e.message)}</p>`;
     return;
   }
+  if (my !== openSeq) return;
   let a;
   try {
-    a = analyze(text);
+    a = await call('analyze', text);
   } catch (e) {
+    if (my !== openSeq) return;
     log.error('feeds: cannot read the program:', e);
+    stopWorker();
     $('tuneOps').innerHTML = `<p class="tune-err">Cannot read this program: ${esc(e.message)}</p>`;
     return;
   }
+  if (my !== openSeq) return;
   if (!a.ops.length) {
+    stopWorker();
     $('tuneOps').innerHTML = '<p class="tune-err">No feed moves found in this file.</p>';
     return;
   }
@@ -69,7 +138,9 @@ export async function openTune(path, stoppedLine = 0) {
                                      top: defaultTop(op) }));
   cur = { path, name, folder, a, edits, stoppedLine };
   render();
-  $('tuneName').value = await freeName(folder, name);
+  const free = await freeName(folder, name);
+  if (my !== openSeq) return;
+  $('tuneName').value = free;
   $('tuneSave').disabled = false;
   $('tunePreview').disabled = false;
 }
@@ -80,10 +151,10 @@ const tone = (op) => {
   return `T${t.num} · Ø${fmtNum(t.d)} ${cur.a.units} ${t.kind}`.trim();
 };
 
-function stoppedOp() {
-  if (!cur.stoppedLine) return -1;
-  const i = cur.stoppedLine - 1;   // 1-based line -> index
-  return cur.a.ops.findIndex((op) => i >= op.start && i <= op.end);
+function stoppedOp(c = cur) {
+  if (!c.stoppedLine) return -1;
+  const i = c.stoppedLine - 1;   // 1-based line -> index
+  return c.a.ops.findIndex((op) => i >= op.start && i <= op.end);
 }
 
 function render() {
@@ -207,8 +278,42 @@ function onClick(ev) {
   render();
 }
 
-function build() {
-  return apply(cur.a, cur.edits, { source: cur.name, date: new Date() });
+/**
+ * The new program for the window `c`, built in the worker: {blob, summary, opLines}. null when it
+ * couldn't be built (the window says why) or when the window was closed meanwhile.
+ */
+async function build(c) {
+  $('tuneSave').disabled = true;
+  $('tunePreview').disabled = true;
+  message('Building the new program…');
+  try {
+    const result = await call('apply', c.edits, { source: c.name, date: new Date() });
+    if (cur !== c) return null;
+    message('');
+    return result;
+  } catch (e) {
+    if (cur !== c) return null;
+    log.error('feeds: building the new program failed:', e);
+    message(`Could not build the new program: ${esc(e.message)}`, 'err');
+    return null;
+  } finally {
+    if (cur === c) {
+      $('tuneSave').disabled = false;
+      $('tunePreview').disabled = false;
+    }
+  }
+}
+
+async function preview() {
+  const c = cur;
+  if (!c) return;
+  const name = $('tuneName').value || c.name;
+  const result = await build(c);
+  if (!result) return;
+  const text = await result.blob.text();
+  if (cur !== c) return;
+  hooks.openPreview(name, text);
+  $('tuneDlg').close();
 }
 
 /** name.nc -> name_adj1.nc, or the next number not in the folder yet. */
@@ -233,28 +338,24 @@ function message(text, kind = '') {
 }
 
 async function save() {
-  if (!cur) return;
+  const c = cur;   // the window can be closed (cur = null) while this waits for the worker or the Pi
+  if (!c) return;
   const name = $('tuneName').value.trim();
   if (!name || /[\\/<>:"|?*]/.test(name) || name.startsWith('.')) { message('Enter a valid file name.', 'err'); return; }
-  if (name.toLowerCase() === cur.name.toLowerCase()) { message('Choose a new name: the original file is kept as it is.', 'err'); return; }
-  if (cur.edits.every((e) => e.skip)) { message('Every operation is left out: include at least one.', 'err'); return; }
-  const sum = summarize(cur.a, cur.edits);
+  if (name.toLowerCase() === c.name.toLowerCase()) { message('Choose a new name: the original file is kept as it is.', 'err'); return; }
+  if (c.edits.every((e) => e.skip)) { message('Every operation is left out: include at least one.', 'err'); return; }
+  const sum = summarize(c.a, c.edits);
   const changes = sum.some((s) => s.skipped || s.values.some((v) => !sameVal(v.before, v.now)));
   if (!changes && !await ask({ title: 'Nothing was changed', text: 'Save a copy anyway?', ok: 'Save a copy' })) return;
-  let result;
-  try {
-    result = build();
-  } catch (e) {
-    log.error('feeds: building the new program failed:', e);
-    message(`Could not build the new program: ${esc(e.message)}`, 'err');
-    return;
-  }
+  if (cur !== c) return;
+  const result = await build(c);
+  if (!result) return;
   $('tuneSave').disabled = true;
   message('Saving…');
   try {
-    const upload = (overwrite) => fetchJson(`/api/files/upload?path=${encodeURIComponent(cur.folder)}&name=${encodeURIComponent(name)}`
+    const upload = (overwrite) => fetchJson(`/api/files/upload?path=${encodeURIComponent(c.folder)}&name=${encodeURIComponent(name)}`
       + (overwrite ? '&overwrite=1' : ''),
-      { method: 'POST', headers: { 'X-CNC-Control': '1', 'Content-Type': 'application/octet-stream' }, body: result.text });
+      { method: 'POST', headers: { 'X-CNC-Control': '1', 'Content-Type': 'application/octet-stream' }, body: result.blob });
     let res = await upload(false);
     if (!res.ok && res.exists) {
       if (!await ask({ title: 'Replace the file?', text: `${name} already exists in this folder.`, ok: 'Replace', danger: true })) {
@@ -264,23 +365,24 @@ async function save() {
       res = await upload(true);
     }
     if (!res.ok) throw new Error(res.message || 'failed');
-    const path = (cur.folder ? cur.folder + '/' : '') + name;
+    const path = (c.folder ? c.folder + '/' : '') + name;
     const ops = result.summary.map((s) => ({ ...s, startLine: result.opLines[s.op - 1] || 0 }));
     const r2 = await fetch('/api/tuning', { method: 'POST', headers: writeHeaders, body: JSON.stringify({
-      action: 'add', path, source: cur.name, base: cur.a.base || cur.name, units: cur.a.units, ops }) });
+      action: 'add', path, source: c.name, base: c.a.base || c.name, units: c.a.units, ops }) });
     const res2 = await r2.json().catch(() => ({ ok: false }));
-    const stopped = stoppedOp();
-    const startHint = stopped >= 0 && !cur.edits[stopped].skip && result.opLines[stopped]
+    const stopped = stoppedOp(c);
+    const startHint = stopped >= 0 && !c.edits[stopped].skip && result.opLines[stopped]
       ? ` Op ${stopped + 1} starts at line ${result.opLines[stopped]} of the new file.` : '';
     message(`Saved <b>${esc(name)}</b>. Load it into the machine to run it.${startHint}` +
       (res2.ok ? '' : ' (It could not be added to the Feeds log.)'), 'ok');
-    log.info(`feeds: saved ${path} from ${cur.name}`);
+    log.info(`feeds: saved ${path} from ${c.name}`);
     hooks.filesReload?.();
-    $('tuneName').value = await freeName(cur.folder, cur.name);
+    const free = await freeName(c.folder, c.name);
+    if (cur === c) $('tuneName').value = free;
   } catch (e) {
     message(`Could not save: ${esc(e.message)}`, 'err');
   } finally {
-    $('tuneSave').disabled = false;
+    if (cur === c) $('tuneSave').disabled = false;
   }
 }
 
