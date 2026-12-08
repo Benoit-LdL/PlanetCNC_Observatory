@@ -25,6 +25,8 @@ from observatory.util import read_text
 CAMERA_IDLE_STOP = 10.0   # stop ffmpeg this many seconds after the last viewer leaves
 CAMERA_STALL = 10.0       # restart ffmpeg if it produces no data for this long
 CAMERA_KEEPALIVE = 2.0    # resend a frame this often so dead viewer connections get noticed
+CAMERA_RETRY = 2.0        # wait this long before ffmpeg is started again after it gave no picture (grows to...)
+CAMERA_RETRY_MAX = 30.0   # ...this, when it keeps failing
 # 16x9 dark JPEG sent while there is no camera image
 NO_SIGNAL_JPEG = base64.b64decode(
     "/9j/4AAQSkZJRgABAgAAAQABAAD//gAQTGF2YzYyLjI4LjEwMQD/2wBDAAgUFBcUFxsbGxsbGyAeICEhISAgICAhISEkJCQq"
@@ -219,6 +221,7 @@ class Camera:
         self.clients = 0
         self.transcode = False       # current capture mode for a V4L2 device
         self.mode_confirmed = False  # a mode has produced frames: stop alternating
+        self.failures = 0            # ffmpeg runs in a row that gave no picture
         self.proc = None
         self.stop_reason = ""
         self.generation = 0          # bumped when the device changes
@@ -264,6 +267,7 @@ class Camera:
             self.choice, self.size, self.fps = choice, size, fps
             self._resolved = (0.0, None)
             self.transcode = self.mode_confirmed = False
+            self.failures = 0
             self.generation += 1
             self._reported.clear()
             if self.proc:
@@ -322,6 +326,8 @@ class Camera:
     def _run(self):
         while True:
             with self.cond:
+                if self.clients <= 0:
+                    self.failures = 0  # nobody watched for a while: the next viewer starts afresh
                 self.cond.wait_for(lambda: self.clients > 0 or self.closed)
                 if self.closed:
                     return
@@ -331,15 +337,26 @@ class Camera:
                     self.cond.wait(2.0)  # nothing to open; woken early when the choice changes
                 continue
             gen = self.generation
+            if not self.command and not os.path.exists(device):
+                # A chosen camera that is unplugged: look for it every 2 s (a stat), don't start ffmpeg for it
+                self._report("%s is not there (camera unplugged?), waiting for it" % device)
+                with self.cond:
+                    self.cond.wait_for(lambda: self.closed or self.generation != gen, timeout=CAMERA_RETRY)
+                continue
             got = self._capture(device, gen)
             if gen != self.generation:
                 continue  # switched to another device meanwhile: start fresh
             if got:
+                self.failures = 0
                 self.mode_confirmed = True
             else:
+                self.failures += 1
                 if not self.command and not self.mode_confirmed:
                     self.transcode = not self.transcode  # try the other capture mode next
-                time.sleep(2.0)
+                # 2 s, then longer (4, 8, 16, 30 s) while ffmpeg keeps failing; Settings changes end the wait
+                delay = min(CAMERA_RETRY * 2 ** max(self.failures - 2, 0), CAMERA_RETRY_MAX)
+                with self.cond:
+                    self.cond.wait_for(lambda: self.closed or self.generation != gen, timeout=delay)
 
     def _capture(self, device, gen):
         """Run one ffmpeg process until it dies, stalls or nobody watches. True if it produced frames."""
@@ -351,7 +368,9 @@ class Camera:
             self._report("cannot start %s: %s" % (cmd[0], e))
             return False
         started = time.time()
-        log_camera.info("camera %d: starting capture (pid %d): %s", self.number, proc.pid, " ".join(cmd))
+        # INFO for the first start after a good capture, DEBUG for the retries of one that keeps failing
+        (log_camera.info if not self.failures else log_camera.debug)(
+            "camera %d: starting capture (pid %d): %s", self.number, proc.pid, " ".join(cmd))
         with self.cond:
             self.proc = proc
             self.stop_reason = ""
