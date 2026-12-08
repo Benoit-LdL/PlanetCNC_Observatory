@@ -104,9 +104,13 @@ def main():
     ap.add_argument("--log-max-mb", type=int, default=50, help="most disk space the log files may use (MB)")
     ap.add_argument("--log-keep-days", type=int, default=30, help="delete log files older than this")
     ap.add_argument("--debug", action="store_true", help="detailed logging (also switchable in Settings)")
+    ap.add_argument("--allow-host", action="append", default=[], metavar="NAME",
+                    help="another name this server is opened by (DNS name, not an IP number); may be given several "
+                         "times. Names other than IP numbers, localhost, this computer's name and *.local are refused")
     args = ap.parse_args()
     sys.stdout.reconfigure(line_buffering=True)  # show messages in journalctl right away, not when a buffer fills
     CONFIG.token = args.token
+    CONFIG.allow_hosts = tuple(h.strip().lower().rstrip(".") for h in args.allow_host)
     load_settings()
     load_shop_devices()
     LOGS.setup(args.log_dir, args.log_max_mb, args.log_keep_days, args.debug or SETTINGS["log_debug"])

@@ -2,7 +2,10 @@
 (/api/...), the live streams (state, camera), files, settings, updates and logs. Every route is in
 Handler.do_GET / do_POST; what they do is in the methods below them, grouped by subject."""
 
+import functools
+import gzip
 import hmac
+import ipaddress
 import json
 import logging
 import math
@@ -16,6 +19,7 @@ import tempfile
 import threading
 import time
 import zipfile
+import zlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, quote, urlparse
 
@@ -44,17 +48,54 @@ from observatory.viewers import VIEWERS
 
 GCODE_EXTS = (".nc", ".ngc", ".gcode", ".gc", ".tap", ".cnc", ".txt")  # as the Files tab and the bridge
 MAX_UPLOAD_BYTES = 200 * 1024 * 1024
+MAX_BODY_BYTES = 1 * 2**20     # a JSON request body (the pages send a few KB); a bigger one gets a 413 unread
+MAX_BRIDGE_STATE_BYTES = 8 * 2**20      # the bridge's /api/state: values, log lines, command results
+MAX_BRIDGE_PROGRAM_BYTES = 101 * 2**20  # its /api/program: the bridge's 50 MB limit (MAX_PROGRAM_BYTES), as JSON
 SLOW_REQUEST = 3.0             # requests taking longer than this are logged as warnings
+IDLE_TIMEOUT = 60.0            # a connection that sends nothing for this long is closed (see Handler.timeout)
 STREAM_WRITE_TIMEOUT = 20.0    # a browser that stops reading a live stream for this long is dropped
+SEND_CHUNK = 1 << 20           # _send writes this much at a time: IDLE_TIMEOUT applies to each write
+GZIP_MIN_BYTES = 600           # smaller files are sent as they are
+GZIP_TYPES = ("text/", "application/json", "application/javascript", "image/svg+xml")  # worth compressing
+STATIC_GZIP = {}               # file path -> (mtime_ns, size, gzip of it): the pages are compressed once
+# The names this server answers to (the Host header): its own address (an IP number), localhost, the computer's
+# name and anything.local, and what --allow-host adds. Another name pointing here is DNS rebinding.
+ALLOWED_HOSTS = {"localhost", socket.gethostname().lower(), socket.gethostname().lower().split(".")[0]}
+REFUSED_HOSTS = set()          # Host names already reported
+BRIDGE_PATHS = ("/api/state", "/api/program")   # the bridge's posts: it may use any name for this server
 CLIENT_LOG_LIMIT = 120         # lines per minute a browser may send to the log
 REJECTED_BRIDGES = set()  # addresses already reported for a wrong token
 CLIENT_LOG_RATE = {}      # browser address -> (minute started, lines received), for CLIENT_LOG_LIMIT
 CLIENT_LOG_LOCK = threading.Lock()
 
 
+def answers_errors(method):
+    """A bug in a route becomes a JSON 500, and a traceback in the log, instead of a dropped connection (the page
+    would call that 'server unreachable'), as long as nothing was sent yet."""
+    @functools.wraps(method)
+    def guarded(self):
+        try:
+            method(self)
+        except OSError:
+            raise   # a closed or timed out connection: Server.handle_error knows these
+        except Exception:
+            if self._responded:
+                raise
+            log_http.error("error while answering %s %s from %s", self.command, self.path, self.client_address[0],
+                           exc_info=True)
+            self.close_connection = True
+            self._json(500, {"ok": False, "message": "server error: see the log"})
+    return guarded
+
+
 class Handler(BaseHTTPRequestHandler):
     server_version = "PlanetCNCWeb/1.0"
     protocol_version = "HTTP/1.1"
+    # The stdlib default (None) waits for ever: a phone that left the Wi-Fi without closing its connection would hold
+    # a thread for good, and so would an upload cut off half way. This covers the wait for the next request, the
+    # request body, and each write of a response (not the live streams: they set STREAM_WRITE_TIMEOUT).
+    timeout = IDLE_TIMEOUT
+    _responded = False   # the response headers are out (set by end_headers)
 
     def log_request(self, code="-", size="-"):
         if self.command == "POST" and self.path == "/api/state":
@@ -62,14 +103,60 @@ class Handler(BaseHTTPRequestHandler):
         log_http.debug("%s %s -> %s", self.client_address[0], self.requestline, code)
 
     def log_error(self, fmt, *args):
+        if fmt.startswith("Request timed out"):   # an idle keep-alive connection ended: nothing to warn about
+            log_http.debug("%s: %s", self.client_address[0], fmt % args)
+            return
         log_http.warning("%s: %s", self.client_address[0], fmt % args)
 
     def parse_request(self):
         self._started = time.time()
-        return super().parse_request()
+        if not super().parse_request():
+            return False
+        name = self._refused_host()
+        if name:
+            self.close_connection = True
+            self._send(421, "This server does not answer to the name %s. Open it by its IP number, localhost or the "
+                            "computer's name, or start server.py with --allow-host %s\n" % (name, name),
+                       "text/plain; charset=utf-8")
+            return False
+        return True
+
+    def _refused_host(self):
+        """The Host name of this request if this server doesn't answer to it, else "". A page on another site
+        can point its own name at this server's address (DNS rebinding) and then read the server as if it were
+        its own, with the browser's checks gone: refuse names that are not an IP number, localhost, this
+        computer's name, *.local, or one of --allow-host. The bridge's posts are not from a browser, and have
+        the token: any name will do for them."""
+        host = (self.headers.get("Host") or "").strip().lower()
+        if not host or (self.command == "POST" and urlparse(self.path).path in BRIDGE_PATHS):
+            return ""
+        name = host[1:].split("]")[0] if host.startswith("[") else host.rsplit(":", 1)[0] if host.count(":") == 1 else host
+        name = name.rstrip(".")
+        try:
+            ipaddress.ip_address(name.split("%")[0])
+            return ""
+        except ValueError:
+            pass
+        if name in ALLOWED_HOSTS or name.endswith(".local") or name in CONFIG.allow_hosts:
+            return ""
+        if name not in REFUSED_HOSTS:
+            REFUSED_HOSTS.add(name)
+            log_http.warning("refused %s: Host %s is not this server's address, localhost, the computer's name or "
+                             "*.local (to allow it, start server.py with --allow-host %s)",
+                             self.client_address[0], host, name)
+        return name or host
+
+    def end_headers(self):
+        # No page of this app may be shown in a frame on another site: the framed page's own scripts would send
+        # X-CNC-Control for a visitor's click (clickjacking)
+        self.send_header("X-Frame-Options", "DENY")
+        self.send_header("Content-Security-Policy", "frame-ancestors 'none'")
+        self._responded = True
+        super().end_headers()
 
     def handle_one_request(self):
         self._started = None
+        self._responded = False
         super().handle_one_request()
         if self._started:
             took = time.time() - self._started
@@ -94,16 +181,48 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Cache-Control", extra.pop("Cache-Control", "no-store"))
         for k, v in extra.items():
             self.send_header(k, v)
+        if self.close_connection:
+            self.send_header("Connection", "close")   # so the client doesn't send its next request on this one
         self.end_headers()
         if self.command != "HEAD":
-            self.wfile.write(body)
+            # In pieces, because IDLE_TIMEOUT is for a whole write: a big file for a slow phone takes a while
+            view = memoryview(body)
+            for start in range(0, len(view), SEND_CHUNK):
+                self.wfile.write(view[start:start + SEND_CHUNK])
 
     def _json(self, code, obj):
-        self._send(code, json.dumps(obj))
+        self._send(code, json.dumps(obj, separators=(",", ":")))
 
-    def _read_body(self):
-        length = int(self.headers.get("Content-Length") or 0)
-        return self.rfile.read(length) if length > 0 else b""
+    def _read_body(self, max_bytes=MAX_BODY_BYTES):
+        """The request body (b"" if there is none), or None after answering 400 for a Content-Length that is not
+        a number, or 413 for a body over max_bytes (which is then not read)."""
+        try:
+            length = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            length = -1
+        if length < 0 or length > max_bytes:
+            self.close_connection = True   # the body stays unread
+            if length < 0:
+                self._json(400, {"ok": False, "message": "invalid Content-Length"})
+            else:
+                self._json(413, {"ok": False, "message": "request larger than %.3g MB" % (max_bytes / 2**20)})
+            return None
+        return self.rfile.read(length) if length else b""
+
+    def json_body(self, max_bytes=MAX_BODY_BYTES):
+        """The request body as a dict (a missing body is {}), or None after answering 400 (not a JSON object) or
+        413 (over max_bytes) itself: the caller just returns."""
+        raw = self._read_body(max_bytes)
+        if raw is None:
+            return None
+        try:
+            data = json.loads(raw or b"{}")
+        except (ValueError, RecursionError):   # ValueError also covers a UnicodeDecodeError
+            data = None
+        if not isinstance(data, dict):
+            self._json(400, {"ok": False, "message": "expected a JSON object"})
+            return None
+        return data
 
     def _bridge_authorized(self):
         if not CONFIG.token:
@@ -116,6 +235,7 @@ class Handler(BaseHTTPRequestHandler):
     def do_HEAD(self):
         self.do_GET()
 
+    @answers_errors
     def do_GET(self):
         path = urlparse(self.path).path
         if path == "/api/state":
@@ -191,6 +311,7 @@ class Handler(BaseHTTPRequestHandler):
         else:
             self._static(path)
 
+    @answers_errors
     def do_POST(self):
         path = urlparse(self.path).path
         if path in routes.POST:   # what the features add (observatory/routes.py)
@@ -280,10 +401,8 @@ class Handler(BaseHTTPRequestHandler):
             self.close_connection = True  # the request body was not read
             self._json(403, {"error": "bad token"})
             return
-        try:
-            data = json.loads(self._read_body() or b"{}")
-        except ValueError:
-            self._json(400, {"error": "invalid json"})
+        data = self.json_body(MAX_BRIDGE_PROGRAM_BYTES if path == "/api/program" else MAX_BRIDGE_STATE_BYTES)
+        if data is None:
             return
         if path == "/api/state":
             self._bridge_log(data.pop("log", None) or [])
@@ -344,10 +463,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def _client_log(self):
         """Errors and events from a dashboard in a browser."""
-        try:
-            data = json.loads(self._read_body() or b"{}")
-        except ValueError:
-            self._json(400, {"ok": False})
+        data = self.json_body()
+        if data is None:
             return
         ip = self.client_address[0]
         now = time.time()
@@ -406,11 +523,10 @@ class Handler(BaseHTTPRequestHandler):
                        {"Content-Disposition": "attachment; filename*=UTF-8''%s" % quote(os.path.basename(full))})
 
     def _logs_level(self):
-        try:
-            debug = bool(json.loads(self._read_body() or b"{}").get("debug"))
-        except ValueError:
-            self._json(400, {"ok": False, "message": "invalid json"})
+        data = self.json_body()
+        if data is None:
             return
+        debug = bool(data.get("debug"))
         LOGS.set_debug(debug)
         try:
             save_settings({"log_debug": debug})
@@ -468,11 +584,10 @@ class Handler(BaseHTTPRequestHandler):
 
         Loading only: the program is never started, and the bridge refuses while the machine runs.
         """
-        try:
-            rel = str(json.loads(self._read_body() or b"{}").get("path") or "")
-        except (ValueError, AttributeError):
-            self._json(400, {"ok": False, "message": "expected JSON with a path"})
+        data = self.json_body()
+        if data is None:
             return
+        rel = str(data.get("path") or "")
         full = self._files_path(rel) if rel else None
         if not full or not os.path.isfile(full):
             self._json(409, {"ok": False, "message": "file not found in the Files folder"})
@@ -484,10 +599,12 @@ class Handler(BaseHTTPRequestHandler):
         """Dev mode only: what the operator would do at the machine. {"action": "stop" | "start" | "demo" |
         "zero", "z": mm}: stop the job and wait; start the loaded program; back to the demo part in a loop;
         move the Z zero by z mm (as if Z were set again: to try Surface more's check)."""
+        data = self.json_body()
+        if data is None:
+            return
         try:
-            data = json.loads(self._read_body() or b"{}")
             action, z = str(data.get("action") or ""), float(data.get("z") or 0)
-        except (ValueError, TypeError, AttributeError):
+        except (ValueError, TypeError):
             self._json(400, {"ok": False, "message": "expected {action, z}"})
             return
         if action == "stop":
@@ -519,14 +636,12 @@ class Handler(BaseHTTPRequestHandler):
         The text goes to a working file in SENT_DIR (only the latest one is kept), which TNG opens.
         Loading only, as /api/tng/open.
         """
-        try:
-            data = json.loads(self._read_body() or b"{}")
-            text = str(data.get("text") or "")
-            name = os.path.basename(str(data.get("name") or "").replace("\\", "/")).strip()
-            surf = data.get("surfacing")
-        except (ValueError, AttributeError):
-            self._json(400, {"ok": False, "message": "expected JSON with a name and a text"})
+        data = self.json_body(2 * MAX_SEND_BYTES)   # the limit below is for the text; JSON escapes some of it
+        if data is None:
             return
+        text = str(data.get("text") or "")
+        name = os.path.basename(str(data.get("name") or "").replace("\\", "/")).strip()
+        surf = data.get("surfacing")
         # From the /surfacing page: what the program was made from, kept for Surface more
         if surf is not None:
             try:
@@ -639,10 +754,9 @@ class Handler(BaseHTTPRequestHandler):
     # ---------- System window: OS packages, reboot / shut down ----------
 
     def _system_action(self, action):
-        try:
-            data = json.loads(self._read_body() or b"{}")
-        except ValueError:
-            data = {}
+        data = self.json_body()
+        if data is None:
+            return
         if not app.OS_PACKAGES:
             self._json(409, {"ok": False, "message": "only available on a Linux computer with apt"})
             return
@@ -707,10 +821,8 @@ class Handler(BaseHTTPRequestHandler):
             self._json(502, {"ok": False, "message": str(e)})
 
     def _shop_switch(self):
-        try:
-            data = json.loads(self._read_body() or b"{}")
-        except ValueError:
-            self._json(400, {"ok": False, "message": "invalid json"})
+        data = self.json_body()
+        if data is None:
             return
         entity, on = str(data.get("entity") or ""), bool(data.get("on"))
         try:
@@ -727,10 +839,8 @@ class Handler(BaseHTTPRequestHandler):
         self._json(200, {"ok": True, "message": "%s turned %s" % (name, "on" if on else "off")})
 
     def _shop_preset(self):
-        try:
-            data = json.loads(self._read_body() or b"{}")
-        except ValueError:
-            self._json(400, {"ok": False, "message": "invalid json"})
+        data = self.json_body()
+        if data is None:
             return
         entity, preset = str(data.get("entity") or ""), str(data.get("preset") or "")
         try:
@@ -771,10 +881,8 @@ class Handler(BaseHTTPRequestHandler):
                 "shop_devices": SETTINGS["shop_devices"], "shop_max": SHOP_MAX}
 
     def _settings_change(self):
-        try:
-            data = json.loads(self._read_body() or b"{}")
-        except ValueError:
-            self._json(400, {"ok": False, "message": "invalid json"})
+        data = self.json_body()
+        if data is None:
             return
         changes = {}
         if "name" in data:
@@ -1138,7 +1246,13 @@ class Handler(BaseHTTPRequestHandler):
         if not name or name.startswith(".") or any(c in name for c in '<>:"|?*\0'):
             self._json(400, {"ok": False, "message": "invalid file name"})
             return
-        length = int(self.headers.get("Content-Length") or 0)
+        try:
+            length = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            length = -1
+        if length < 0:
+            self._json(400, {"ok": False, "message": "invalid Content-Length"})
+            return
         if length > MAX_UPLOAD_BYTES:
             self._json(413, {"ok": False, "message": "file larger than %d MB" % (MAX_UPLOAD_BYTES // 2**20)})
             return
@@ -1170,11 +1284,10 @@ class Handler(BaseHTTPRequestHandler):
         self._json(200, {"ok": True, "message": "uploaded %s" % name})
 
     def _files_delete(self):
-        try:
-            rel = str(json.loads(self._read_body() or b"{}").get("path", ""))
-        except ValueError:
-            rel = ""
-        full = self._files_path(rel)
+        data = self.json_body()
+        if data is None:
+            return
+        full = self._files_path(str(data.get("path", "")))
         if not full or full == os.path.realpath(CONFIG.files_dir) or not os.path.isfile(full):
             self._json(404, {"ok": False, "message": "file not found (only files can be deleted)"})
             return
@@ -1189,12 +1302,10 @@ class Handler(BaseHTTPRequestHandler):
 
     def _files_mkdir(self):
         """Make a new folder inside a folder of the files folder (New folder in the Files tab)."""
-        try:
-            data = json.loads(self._read_body() or b"{}")
-            rel, name = str(data.get("path", "")), str(data.get("name", "")).strip()
-        except (ValueError, AttributeError):
-            self._json(400, {"ok": False, "message": "invalid json"})
+        data = self.json_body()
+        if data is None:
             return
+        rel, name = str(data.get("path", "")), str(data.get("name", "")).strip()
         parent = self._files_path(rel)
         if not parent or not os.path.isdir(parent):
             self._json(404, {"ok": False, "message": "folder not found"})
@@ -1219,12 +1330,10 @@ class Handler(BaseHTTPRequestHandler):
     def _files_rename(self):
         """Rename a folder of the files folder (the pencil in the Files tab). Not one holding the
         file loaded in TNG: TNG would lose it."""
-        try:
-            data = json.loads(self._read_body() or b"{}")
-            rel, name = str(data.get("path", "")), str(data.get("name", "")).strip()
-        except (ValueError, AttributeError):
-            self._json(400, {"ok": False, "message": "invalid json"})
+        data = self.json_body()
+        if data is None:
             return
+        rel, name = str(data.get("path", "")), str(data.get("name", "")).strip()
         full = self._files_path(rel)
         if not full or full == os.path.realpath(CONFIG.files_dir) or not os.path.isdir(full):
             self._json(404, {"ok": False, "message": "folder not found"})
@@ -1258,13 +1367,11 @@ class Handler(BaseHTTPRequestHandler):
     def _files_move(self):
         """Move a file into another folder of the files folder (drag and drop in the Files tab).
         Never the file loaded in TNG: TNG would lose it."""
-        try:
-            data = json.loads(self._read_body() or b"{}")
-            rel, to = str(data.get("path", "")), str(data.get("to", ""))
-            overwrite = bool(data.get("overwrite"))
-        except (ValueError, AttributeError):
-            self._json(400, {"ok": False, "message": "invalid json"})
+        data = self.json_body()
+        if data is None:
             return
+        rel, to = str(data.get("path", "")), str(data.get("to", ""))
+        overwrite = bool(data.get("overwrite"))
         full = self._files_path(rel)
         folder = self._files_path(to)
         if not full or full == os.path.realpath(CONFIG.files_dir) or not os.path.isfile(full):
@@ -1299,12 +1406,10 @@ class Handler(BaseHTTPRequestHandler):
     # ---------- feeds log (Feeds & steps window, Feeds tab) ----------
 
     def _tuning_change(self):
-        try:
-            data = json.loads(self._read_body() or b"{}")
-            action = data.get("action")
-        except (ValueError, AttributeError):
-            self._json(400, {"ok": False, "message": "invalid json"})
+        data = self.json_body()
+        if data is None:
             return
+        action = data.get("action")
         try:
             if action == "add":
                 rel = str(data.get("path", ""))
@@ -1318,7 +1423,7 @@ class Handler(BaseHTTPRequestHandler):
                     return
                 entry = app.TUNING.add({"time": time.time(), "name": os.path.basename(full), "path": rel, "abs": full,
                                     "source": str(data.get("source", ""))[:300], "base": str(data.get("base", ""))[:300],
-                                    "units": "in" if data.get("units") == "in" else "mm", "ops": ops,
+                                    "units": "in" if data.get("units") == "in" else "mm", "ops": TuningLog.clean_ops(ops),
                                     "status": "", "note": str(data.get("note", ""))[:1000], "runs": []})
                 log_files.info("feeds log: %s adjusted from %s (from %s)", rel, entry["source"], self.client_address[0])
                 result = (200, {"ok": True, "entry": entry})
@@ -1352,11 +1457,13 @@ class Handler(BaseHTTPRequestHandler):
 
     def _surf_defaults_change(self):
         """Save the /surfacing page's "More settings": {"values": {key: value, ...}}, any of them."""
+        data = self.json_body()
+        if data is None:
+            return
         try:
-            data = json.loads(self._read_body() or b"{}")
             values = app.SURF_DEFAULTS.clean(data.get("values"))
         except (ValueError, AttributeError) as e:
-            self._json(400, {"ok": False, "message": str(e) if isinstance(e, ValueError) else "invalid json"})
+            self._json(400, {"ok": False, "message": str(e) if isinstance(e, ValueError) else "invalid values"})
             return
         try:
             saved = app.SURF_DEFAULTS.update(values)
@@ -1369,12 +1476,10 @@ class Handler(BaseHTTPRequestHandler):
 
     def _presets_change(self, store):
         """Save or delete a material or a bit (store: PRESETS or BITS)."""
-        try:
-            data = json.loads(self._read_body() or b"{}")
-            action = data.get("action")
-        except (ValueError, AttributeError):
-            self._json(400, {"ok": False, "message": "invalid json"})
+        data = self.json_body()
+        if data is None:
             return
+        action = data.get("action")
         try:
             if action == "save":
                 name, values = store.clean(data.get("name"), data.get("values"))
@@ -1428,22 +1533,46 @@ class Handler(BaseHTTPRequestHandler):
         ctype = mimetypes.guess_type(full)[0] or "application/octet-stream"
         if full.endswith(".js"):
             ctype = "text/javascript"
-        cache = None
         if full.endswith(".glb"):
-            # The machine model is big and rarely changes: browsers keep it, but ask each time
-            # whether it changed (after an update it may have), and get "304 Not Modified" if not
             ctype = "model/gltf-binary"
-            st = os.stat(full)
-            etag = '"%x-%x"' % (int(st.st_mtime), st.st_size)
-            if self.headers.get("If-None-Match") == etag:
-                self.send_response(304)
-                self.send_header("ETag", etag)
-                self.send_header("Cache-Control", "no-cache")
-                self.end_headers()
-                return
-            cache = {"Cache-Control": "no-cache", "ETag": etag}
-        with open(full, "rb") as f:
-            self._send(200, f.read(), ctype, cache)
+        # Browsers keep every file but ask each time whether it changed (an update changes the files' dates), and
+        # get "304 Not Modified" if not. Text files go out gzipped to those that accept it, compressed once.
+        st = os.stat(full)
+        packed = ctype.startswith(GZIP_TYPES)
+        use_gzip = packed and st.st_size >= GZIP_MIN_BYTES and self._accepts_gzip()
+        etag = '"%x-%x%s"' % (st.st_mtime_ns, st.st_size, "-gz" if use_gzip else "")
+        headers = {"Cache-Control": "no-cache", "ETag": etag}
+        if packed:
+            headers["Vary"] = "Accept-Encoding"
+        if use_gzip:
+            headers["Content-Encoding"] = "gzip"
+        asked = [t.strip() for t in self.headers.get("If-None-Match", "").split(",")]
+        if etag in asked or "W/" + etag in asked or "*" in asked:
+            self.send_response(304)
+            for k, v in headers.items():
+                if k != "Content-Encoding":
+                    self.send_header(k, v)
+            self.end_headers()
+            return
+        body = None
+        cached = STATIC_GZIP.get(full) if use_gzip else None
+        if cached and cached[:2] == (st.st_mtime_ns, st.st_size):
+            body = cached[2]
+        if body is None:
+            with open(full, "rb") as f:
+                body = f.read()
+            if use_gzip:
+                body = gzip.compress(body, 6, mtime=0)
+                STATIC_GZIP[full] = (st.st_mtime_ns, st.st_size, body)
+        self._send(200, body, ctype, headers)
+
+    def _accepts_gzip(self):
+        """Does the browser take gzip (Accept-Encoding)?"""
+        for part in self.headers.get("Accept-Encoding", "").split(","):
+            coding, _, params = part.partition(";")
+            if coding.strip().lower() == "gzip":
+                return params.replace(" ", "").rstrip("0.") != "q="   # gzip;q=0: not wanted
+        return False
 
     def _viewer(self, page=None):
         """Count this browser as active (see viewers.py): ?v=<its id>&p=<page>."""
@@ -1451,11 +1580,17 @@ class Handler(BaseHTTPRequestHandler):
                       page or self._query("p"))
 
     def _sse(self):
+        # Consecutive snapshots are nearly the same, so a gzip stream (one compressor for the whole connection,
+        # flushed after each message) is about 5% of their size
+        packer = zlib.compressobj(6, zlib.DEFLATED, 31) if self._accepts_gzip() else None
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream")
         self.send_header("Cache-Control", "no-store")
         self.send_header("Connection", "keep-alive")
         self.send_header("X-Accel-Buffering", "no")
+        self.send_header("Vary", "Accept-Encoding")
+        if packer:
+            self.send_header("Content-Encoding", "gzip")
         self.end_headers()
         self.close_connection = True
         # Without a timeout, a browser that vanished without closing the connection (Wi-Fi dropped,
@@ -1473,7 +1608,10 @@ class Handler(BaseHTTPRequestHandler):
                 self._viewer("dashboard")
                 seq, snap = app.HUB.snapshot()
                 last_seq = seq
-                self.wfile.write(("data: " + json.dumps(snap) + "\n\n").encode("utf-8"))
+                message = ("data: " + json.dumps(snap, separators=(",", ":")) + "\n\n").encode("utf-8")
+                if packer:
+                    message = packer.compress(message) + packer.flush(zlib.Z_SYNC_FLUSH)
+                self.wfile.write(message)
                 self.wfile.flush()
                 sent += 1
         except socket.timeout:

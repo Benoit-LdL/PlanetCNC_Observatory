@@ -84,11 +84,10 @@ def _state():
 
 def _api_load(h):
     global _last
-    try:
-        text = str(json.loads(h._read_body() or b"{}").get("text") or "")
-    except (ValueError, AttributeError):
-        h._json(400, {"ok": False, "message": "expected JSON with a text"})
+    data = h.json_body(2 * MAX_BYTES)   # the limit below is for the text; JSON escapes some of it
+    if data is None:
         return
+    text = str(data.get("text") or "")
     if not text.strip():
         h._json(400, {"ok": False, "message": "empty program"})
         return
@@ -143,7 +142,8 @@ def _api_load(h):
 
 
 def _api_back(h):
-    h._read_body()
+    if h._read_body() is None:   # the body isn't used; this answers a bad Content-Length or a huge body
+        return
     last = _last
     if not last:
         h._json(409, {"ok": False, "message": "no outline was loaded: no job to go back to"})
