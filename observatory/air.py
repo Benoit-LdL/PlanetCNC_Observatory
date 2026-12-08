@@ -59,6 +59,8 @@ class AirQuality:
         self.error = ""
         self.down_since = 0.0  # since when nothing is measured: Home Assistant unreachable, or the sensor offline
         self.resolved = 0.0    # time of the last search for the entities
+        self.lost = False      # a sensor answered 404 (renamed or removed): search again
+        self.settled = False   # the last two searches found the same sensors: no need to keep looking for more
         self.gen = 0           # +1 on each settings change, so a poll that was running then is dropped
         self.high = {}         # "pm25" -> True while it's high (until it went back below AIR_ALERT_CLEAR)
         self.alerted = {}      # "pm25" -> time of its last warning
@@ -74,6 +76,7 @@ class AirQuality:
         """The URL, token or prefix changed: start over."""
         self.gen += 1
         self.entities, self.values, self.updated, self.error, self.resolved = {}, {}, 0.0, "", 0.0
+        self.lost, self.settled = False, False
         self.reported = 0.0
         self.down_since = 0.0
         self.wake.set()
@@ -82,7 +85,18 @@ class AirQuality:
     def _get(path):
         return ha_request(path)
 
-    def _resolve(self):
+    def _resolve_due(self):
+        """Time to search the entities again? When none are known; soon after one answered 404 (renamed or
+        removed); and while some are missing (a SEN54 has no NOx), every AIR_RESOLVE_EVERY s until a search
+        brings the same set twice in a row, so the whole state list isn't downloaded for ever."""
+        if not self.entities:
+            return True
+        age = time.time() - self.resolved
+        if self.lost:
+            return age > AIR_RETRY
+        return len(self.entities) < len(AIR_MATCH) and not self.settled and age > AIR_RESOLVE_EVERY
+
+    def _resolve(self, gen):
         prefix = SETTINGS["air_prefix"] + "_"
         states = self._get("/api/states")
         if not isinstance(states, list):
@@ -95,10 +109,13 @@ class AirQuality:
                     if key not in found and re.match(pattern, rest):
                         found[key] = eid
                         break
-        self.resolved = time.time()
+        if gen != self.gen:   # the settings changed meanwhile: this is for the old prefix
+            return
+        self.resolved, self.lost = time.time(), False
         if not found:
             raise RuntimeError("no sensors whose id starts with %s" % prefix)
-        if found != self.entities:
+        self.settled = found == self.entities
+        if not self.settled:
             log_air.info("sensors: %s", ", ".join("%s=%s" % kv for kv in sorted(found.items())))
         self.entities = found
 
@@ -131,16 +148,15 @@ class AirQuality:
                 self.values, self.error, self.down_since = {}, "", 0.0
                 return False
             try:
-                if not self.entities or (len(self.entities) < len(AIR_MATCH)
-                                         and time.time() - self.resolved > AIR_RESOLVE_EVERY):
-                    self._resolve()
+                if self._resolve_due():
+                    self._resolve(gen)
                 values, reported = {}, 0.0
                 for key, eid in self.entities.items():
                     try:
                         st = self._get("/api/states/" + quote(eid))
                     except RuntimeError as e:
-                        if "HTTP 404" in str(e):   # renamed or removed: search again next time
-                            self.resolved = 0.0
+                        if "HTTP 404" in str(e):   # renamed or removed: search again soon
+                            self.lost = True
                             continue
                         raise
                     try:
