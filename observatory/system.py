@@ -20,7 +20,7 @@ from observatory import app
 from observatory.app import APP_DIR, DATA_DIR, DEV_MODE
 from observatory.bridge import BRIDGE_PROTOCOL
 from observatory.logs import log_notify, log_update
-from observatory.settings import SETTINGS
+from observatory.settings import SETTINGS, TNG_PROFILE
 from observatory.util import html_escape, lan_address, read_text
 
 
@@ -177,7 +177,7 @@ class OsPackages:
     def _auto_check(self):
         time.sleep(30)
         while True:
-            if not app.HUB.snapshot()[1].get("running") and not (self.job and self.job["running"]):
+            if not app.HUB.machine().get("running") and not (self.job and self.job["running"]):
                 try:
                     self.check()
                 except Exception:
@@ -260,7 +260,6 @@ def power_action(action, who):
     return {"ok": True, "message": "%s in a moment" % word}
 
 
-TNG_PROFILE = os.environ.get("PCNC_PROFILE", os.path.expanduser("~/PlanetCNC/Profiles/Default"))
 SERVER_STARTED = time.time()
 
 
@@ -282,7 +281,7 @@ def os_release():
 
 def system_view():
     """Everything the System window shows."""
-    state = app.HUB.snapshot()[1]
+    state = app.HUB.machine()
     installed = os.path.join(TNG_PROFILE, "Scripts", "planetcnc_bridge.py")
     ours, theirs = _file_digest(os.path.join(APP_DIR, "bridge", "planetcnc_bridge.py")), _file_digest(installed)
     return {

@@ -5,11 +5,13 @@ import json
 import os
 import threading
 
-from observatory.app import CONFIG, DATA_DIR
+from observatory.app import APP_DIR, CONFIG, DATA_DIR
 from observatory.logs import LOG, log_files
 
 
 SETTINGS_FILE = os.path.join(DATA_DIR, "settings.json")
+TNG_PROFILE = os.environ.get("PCNC_PROFILE", os.path.expanduser("~/PlanetCNC/Profiles/Default"))   # the bridge TNG runs
+FILES_DIR_ROOTS = ("~", "/media", "/mnt", "/run/media")   # where Settings may put the Files folder (besides --files-dir)
 DEFAULT_NAME = "PlanetCNC"
 OLD_DEFAULT_NAMES = ("CNC Monitor",)   # earlier defaults, saved in settings.json: shown as the new one
 MAX_NAME_LENGTH = 40
@@ -97,14 +99,61 @@ def save_settings(changes):
         os.replace(tmp, SETTINGS_FILE)
 
 
+def _real(p):
+    return os.path.normcase(os.path.realpath(os.path.expanduser(p)))
+
+
+def _within(path, root):
+    """Is `path` the folder `root` or inside it? (both from _real)"""
+    return path == root or path.startswith(root.rstrip(os.sep) + os.sep)
+
+
+def files_dir_refusal(folder):
+    """Why `folder` may not be the Files folder chosen in Settings, or "" if it may. Anyone who can open the dashboard
+    can read, replace and zip what is in that folder, so it must not hold this app's passwords (settings.json) or the
+    bridge TNG runs, nor be the home folder or a hidden one (.ssh). Allowed: the --files-dir folder and what is below
+    it, and what is below the home folder or a drive (FILES_DIR_ROOTS)."""
+    path = _real(folder)
+    default = _real(CONFIG.files_default) if CONFIG.files_default else ""
+    in_default = bool(default) and _within(path, default)
+    for what, root in (("the app's folder", APP_DIR), ("its data folder", DATA_DIR), ("TNG's profile folder", TNG_PROFILE)):
+        root = _real(root)
+        # --files-dir may itself be in one of them (dev mode keeps it in the data folder): then it is the owner's choice
+        if (_within(path, root) and not (in_default and _within(default, root))) or (_within(root, path) and path != default):
+            return "that folder is inside or holds %s, which has passwords and scripts: choose a folder just for G-code" % what
+    below = os.path.relpath(path, default) if in_default else path
+    if any(part.startswith(".") and part != "." for part in below.split(os.sep)):
+        return "that is a hidden folder: choose a folder just for G-code"
+    if not in_default and (path == _real("~") or not any(_within(path, _real(r)) for r in FILES_DIR_ROOTS)):
+        return ("choose a folder below the home folder or on a USB drive, not the home folder itself or the system's "
+                "folders (to use any other, start server.py with --files-dir)")
+    return ""
+
+
+def files_path(rel):
+    """Absolute path for `rel` inside the Files folder, or None if it would leave it or reach a hidden file or folder
+    (.ssh...): the Files tab never lists those either."""
+    if not CONFIG.files_dir:
+        return None
+    root = os.path.realpath(CONFIG.files_dir)
+    full = os.path.realpath(os.path.join(root, rel.strip("/\\")))
+    if full != root and not full.startswith(root + os.sep):
+        return None  # "..", absolute paths or links pointing outside
+    if full != root and any(part.startswith(".") for part in os.path.relpath(full, root).split(os.sep)):
+        return None
+    return full
+
+
 def apply_files_dir():
-    """Use the folder chosen in Settings, or --files-dir if none is chosen or it is gone."""
+    """Use the folder chosen in Settings, or --files-dir if none is chosen, it is gone or it is not allowed."""
     choice = SETTINGS["files_dir"]
-    if choice and os.path.isdir(choice):
+    refused = files_dir_refusal(choice) if choice and os.path.isdir(choice) else ""
+    if choice and os.path.isdir(choice) and not refused:
         CONFIG.files_dir = os.path.realpath(choice)
     else:
         if choice:
-            log_files.warning("folder %s (from Settings) not found, using %s", choice, CONFIG.files_default or "none")
+            log_files.warning("folder %s (from Settings) %s, using %s", choice, refused or "not found",
+                              CONFIG.files_default or "none")
         CONFIG.files_dir = CONFIG.files_default
     if CONFIG.files_dir:
         log_files.info("folder %s", CONFIG.files_dir)

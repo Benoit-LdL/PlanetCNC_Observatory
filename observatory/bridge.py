@@ -6,6 +6,7 @@ BRIDGE_SPEC."""
 import hashlib
 import json
 import logging
+import queue
 import threading
 import time
 from collections import deque
@@ -131,6 +132,8 @@ class Hub:
         self.run_since = None        # time.time() when _hw_run last went on (a job, or homing, a jog, MDI...)
         self.run_low_line = None     # lowest program line seen since then
         self.run_late = False        # that run was already going when the server first heard from TNG
+        self._hook_failed = {}       # hook name -> when its failure was last logged (see _run_hook)
+        self._tuning_q = None        # feeds-log updates for the worker thread, started with the first (see _tuning_later)
 
     # ----- machine commands: browser -> server -> bridge (in its /api/state reply) -----
 
@@ -202,6 +205,7 @@ class Hub:
         with self.cond:
             self.console_seq += 1
             self.console.append({"seq": self.console_seq, "t": time.time(), "kind": kind, "text": text})
+            self.state_seq += 1   # console_seq is in the dashboard's state: the live streams send it now
             self.cond.notify_all()
 
     def console_since(self, after):
@@ -220,16 +224,15 @@ class Hub:
             if new.get("job"):
                 self.log("info", "Job started: %s" % (new.get("file") or "program"))
                 if app.TUNING:
-                    app.TUNING.job_started(new.get("file"))
+                    self._tuning_later(app.TUNING.job_started, new.get("file"))
             else:
                 took = ""
                 if self.job_started:
                     secs = int(time.time() - self.job_started)
                     took = " after %d:%02d:%02d" % (secs // 3600, secs // 60 % 60, secs % 60)
                 self.log("info", "Job ended at line %s of %s%s" % (new.get("line", "?"), new.get("line_count", "?"), took))
-                name = app.TUNING.job_ended(int(old.get("line") or 0), int(old.get("line_count") or 0)) if app.TUNING else None
-                if name is not None:
-                    self.log("ok", "%s has adjusted feeds: mark in the Feeds tab whether they worked" % name)
+                if app.TUNING:
+                    self._tuning_later(self._tuning_job_ended, int(old.get("line") or 0), int(old.get("line_count") or 0))
         if changed("paused"):
             self.log("warn" if new.get("paused") else "info", "Paused" if new.get("paused") else "Resumed")
         # Only in the log: useful when reconstructing what happened.
@@ -240,6 +243,39 @@ class Hub:
             log_machine.info("units %s, coordinate system %s", new.get("units"), new.get("coordsys") or "-")
         if changed("idle"):
             log_machine.debug("machine %s", "idle" if new.get("idle") else "busy")
+
+    def _run_hook(self, hook, *args):
+        """Call something that reacts to a state update (Telegram, the console lines, a feature's hook). Whatever it
+        raises is logged, at most once a minute per hook, and never stops the update: a frozen state would make the
+        bridge offline for the dashboard, and the E-stop is refused then."""
+        try:
+            hook(*args)
+        except Exception:
+            name, now = getattr(hook, "__qualname__", repr(hook)), time.time()
+            if now - self._hook_failed.get(name, 0.0) >= 60:
+                self._hook_failed[name] = now
+                log_bridge.exception("state hook %s failed (logged once a minute while it keeps failing)", name)
+
+    def _tuning_later(self, fn, *args):
+        """Run a feeds-log update on a worker thread (in order): at a job's end it writes tuning.json, and the hub's
+        lock, which every dashboard and the bridge's posts wait for, must not wait for the disk."""
+        if self._tuning_q is None:
+            self._tuning_q = queue.Queue()
+            threading.Thread(target=self._tuning_work, name="tuning-log", daemon=True).start()
+        self._tuning_q.put((fn, args))
+
+    def _tuning_work(self):
+        while True:
+            fn, args = self._tuning_q.get()
+            try:
+                fn(*args)
+            except Exception:
+                log_bridge.exception("feeds log update failed")
+
+    def _tuning_job_ended(self, line, line_count):
+        name = app.TUNING.job_ended(line, line_count) if app.TUNING else None
+        if name is not None:
+            self.log("ok", "%s has adjusted feeds: mark in the Feeds tab whether they worked" % name)
 
     def _mark_job(self, state):
         """Set state["job"]: is the machine running the loaded program, not just moving?
@@ -275,6 +311,7 @@ class Hub:
                 log_machine.debug("_hw_run %s at line %s of %s", "on" if state.get("running") else "off",
                                   state.get("line"), state.get("line_count"))
             gap = time.time() - self.last_state_time
+            was_online = time.time() - self.last_update < BRIDGE_TIMEOUT
             if source and gap >= BRIDGE_TIMEOUT:
                 if self.offline_since:
                     log_bridge.info("connected from %s (protocol %s) after %.0f s offline",
@@ -287,18 +324,18 @@ class Hub:
                 if source and gap > BRIDGE_GAP_WARN:
                     log_bridge.warning("no update from the bridge for %.1f s (TNG busy, or the Pi overloaded?)", gap)
                 if self.state:
-                    self._log_changes(self.state, state)
+                    self._run_hook(self._log_changes, self.state, state)
             if app.NOTIFY:  # also after a reconnect, so a job that ended meanwhile is noticed
-                app.NOTIFY.on_state(self.state, state)
+                self._run_hook(app.NOTIFY.on_state, self.state, state)
             for hook in routes.STATE_HOOKS:   # history, maintenance... (observatory/routes.py)
-                try:
-                    hook(self.state, state)
-                except Exception:
-                    log_bridge.exception("state hook %s failed", getattr(hook, "__qualname__", hook))
+                self._run_hook(hook, self.state, state)
             self.bridge_updates += 1
             self.last_state_time = time.time()
+            # The live streams only need waking when what they send changed (the bridge posts 5 times a second,
+            # mostly the same); they also look every second, which catches the bridge going offline
+            if state != self.state or not was_online:
+                self.state_seq += 1
             self.state = state
-            self.state_seq += 1
             self.last_update = time.time()
             self.cond.notify_all()
 
@@ -307,8 +344,17 @@ class Hub:
         with self.cond:
             self.program = {"id": pid, "name": name, "text": text}
             self.last_update = time.time()
+            self.state_seq += 1   # program_id is in the dashboard's state: the live streams send it now
             self.cond.notify_all()
         return pid
+
+    def machine(self):
+        """The machine state alone (a copy) with bridge_online, for requests that need a few of its fields.
+        snapshot() also builds every feature's fields: it is for /api/state, the live streams, MQTT and the log."""
+        with self.cond:
+            s = dict(self.state)
+            s["bridge_online"] = (time.time() - self.last_update) < BRIDGE_TIMEOUT
+            return s
 
     def snapshot(self):
         with self.cond:

@@ -34,6 +34,7 @@ import time
 from collections import OrderedDict
 
 from observatory import app, routes
+from observatory.settings import files_path as _files_path   # the Files folder's paths, as handler.py
 
 GCODE_EXTS = (".nc", ".ngc", ".gcode", ".gc", ".tap", ".cnc", ".txt")   # as handler.py: what the Files tab runs
 CACHE_FORMAT = 2                 # bump when the facts or the picture change: older entries are read again
@@ -271,17 +272,6 @@ def meta_for(full_path):
 
 
 # ---------------------------------------------------------------- the API
-
-def _files_path(rel):
-    """Absolute path for `rel` inside the Files folder, or None if it would leave it (as handler.py)."""
-    if not app.CONFIG.files_dir:
-        return None
-    root = os.path.realpath(app.CONFIG.files_dir)
-    full = os.path.realpath(os.path.join(root, rel.strip("/\\")))
-    if full != root and not full.startswith(root + os.sep):
-        return None   # "..", absolute paths or links pointing outside
-    return full
-
 
 def _program(h):
     """The G-code file a request names, or None after answering it with an error."""

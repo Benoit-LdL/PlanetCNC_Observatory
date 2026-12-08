@@ -36,12 +36,12 @@ from observatory.logs import (LOG, LOGS, LOG_FILE, STREAMS, log_bridge, log_came
 from observatory.mqtt import MQTT_EVERY
 from observatory.settings import (AIR_DEFAULT_PREFIX, DEFAULT_NAME, MAX_NAME_LENGTH, NOTIFY_EVENTS, NOTIFY_MINUTES,
                                   NOTIFY_PROGRESS_STEPS, SETTINGS, TIMELAPSE_INTERVALS, TOOL_CAMS, apply_files_dir,
-                                  norm_path, notify_rule, save_settings)
+                                  files_dir_refusal, files_path, norm_path, notify_rule, save_settings)
 from observatory.shop import SHOP_MAX, mdi_path, shop_devices_clean
 from observatory.surfacing import MAX_SEND_BYTES, SENT_DIR, SURF_LAST_FILE, work_z_offset
 from observatory.system import power_action, system_view
 from observatory.tuning import TuningLog
-from observatory.util import fmt_duration, to_float
+from observatory.util import fmt_duration, html_escape, to_float
 from observatory.viewers import VIEWERS
 
 
@@ -53,10 +53,16 @@ MAX_BRIDGE_PROGRAM_BYTES = 101 * 2**20  # its /api/program: the bridge's 50 MB l
 SLOW_REQUEST = 3.0             # requests taking longer than this are logged as warnings
 IDLE_TIMEOUT = 60.0            # a connection that sends nothing for this long is closed (see Handler.timeout)
 STREAM_WRITE_TIMEOUT = 20.0    # a browser that stops reading a live stream for this long is dropped
+SSE_TOUCH_EVERY = 5.0          # a live connection tells VIEWERS it is there this often (they expire after 15 s)
+SSE_FEED = {"key": None, "entry": None}   # the last state built for the live streams: see sse_entry
+AIR_AGES = ("age", "reading_age", "down_for")   # the air quality's fields that change with the clock (air.py view)
+SSE_FEED_LOCK = threading.Lock()
 SEND_CHUNK = 1 << 20           # _send writes this much at a time: IDLE_TIMEOUT applies to each write
 GZIP_MIN_BYTES = 600           # smaller files are sent as they are
 GZIP_TYPES = ("text/", "application/json", "application/javascript", "image/svg+xml")  # worth compressing
 STATIC_GZIP = {}               # file path -> (mtime_ns, size, gzip of it): the pages are compressed once
+PROGRAM_GZIP = {"id": None, "body": None}   # the loaded program's JSON, gzipped once per program id (_program)
+PROGRAM_GZIP_LOCK = threading.Lock()
 # The names this server answers to (the Host header): an IP number, a name without a dot (pi, localhost, the
 # computer's name: nobody else can own one), a name ending in one of PRIVATE_SUFFIXES (not for sale on the
 # internet), and what --allow-host adds. A public name pointing here is DNS rebinding.
@@ -88,6 +94,43 @@ def answers_errors(method):
             self.close_connection = True
             self._json(500, {"ok": False, "message": "server error: see the log"})
     return guarded
+
+
+def sse_entry(fresh=False):
+    """The dashboard's state for the live streams: (state_seq, its JSON without what the clock changes, the SSE
+    message, each key's JSON for sse_delta, server_time). Every connected dashboard needs the same one, so it is
+    built (the snapshot and its JSON) once per state update and second, not once per connection and message;
+    `fresh` builds it again."""
+    with SSE_FEED_LOCK:
+        key = (app.HUB.state_seq, int(time.time()))
+        if fresh or SSE_FEED["key"] != key:
+            seq, snap = app.HUB.snapshot()
+            now = snap.pop("server_time", None) or time.time()
+            air = snap.pop("air", None)   # its ages grow with every message: not news either
+            rest = json.dumps(snap, separators=(",", ":"))
+            news = rest + json.dumps({k: v for k, v in air.items() if k not in AIR_AGES} if air else air)
+            message = 'data: %s,"air":%s,"server_time":%s}\n\n' % (rest[:-1], json.dumps(air, separators=(",", ":")),
+                                                                    json.dumps(now))
+            # What a delta stream compares key by key: with the air's ages in whole seconds, so it differs once a second
+            air_s = dict(air, **{k: int(air[k]) for k in AIR_AGES if air.get(k) is not None}) if air else air
+            parts = {k: json.dumps(v, separators=(",", ":")) for k, v in dict(snap, air=air_s).items()}
+            SSE_FEED["key"], SSE_FEED["entry"] = (seq, int(now)), (seq, news, message.encode("utf-8"), parts, now)
+        return SSE_FEED["entry"]
+
+
+def sse_delta(parts, now, sent):
+    """The message of a delta stream (/api/events?delta=1): the keys of `parts` (key -> JSON) that differ from `sent`,
+    what this connection got last (updated here; empty: the first message, with every key), "gone" for the keys that
+    left, and server_time. The page merges it into the state it has (web/app.js mergeState)."""
+    items = ["%s:%s" % (json.dumps(k), v) for k, v in parts.items() if sent.get(k) != v]
+    gone = [k for k in sent if k not in parts]
+    sent.update(parts)
+    for k in gone:
+        del sent[k]
+    if gone:
+        items.append('"gone":%s' % json.dumps(gone))
+    items.append('"server_time":%s' % json.dumps(now))
+    return ("data: {%s}\n\n" % ",".join(items)).encode("utf-8")
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -245,9 +288,7 @@ class Handler(BaseHTTPRequestHandler):
             self._viewer()
             self._json(200, app.HUB.snapshot()[1])
         elif path == "/api/program":
-            with app.HUB.cond:
-                prog = dict(app.HUB.program)
-            self._json(200, prog)
+            self._program()
         elif path == "/api/events":
             self._sse()
         elif path == "/api/camera.mjpg":
@@ -289,7 +330,7 @@ class Handler(BaseHTTPRequestHandler):
             except OSError:
                 self._send(404, "dev/machine.html not found", "text/plain")
         elif path == "/api/surfacing/last":
-            state = app.HUB.snapshot()[1]
+            state = app.HUB.machine()
             self._json(200, {"ok": True, "last": app.SURF_LAST.get(),
                              "now": {"zOffset": work_z_offset(state), "tool": state.get("tool"),
                                      "online": state["bridge_online"]}})
@@ -545,7 +586,7 @@ class Handler(BaseHTTPRequestHandler):
     def _estop(self):
         """Switch TNG's E-stop on. The bridge only ever engages it; releasing happens at the machine."""
         who = "%s %s" % (self.client_address[0], short_agent(self.headers.get("User-Agent", "")))
-        state = app.HUB.snapshot()[1]
+        state = app.HUB.machine()
         if not state["bridge_online"]:
             result = {"ok": False, "message": "TNG bridge is offline - the dashboard cannot reach the machine"}
         elif (state.get("bridge_protocol") or 1) < ESTOP_PROTOCOL:
@@ -641,7 +682,7 @@ class Handler(BaseHTTPRequestHandler):
         name = re.sub(r'[<>:"|?*\x00-\x1f]', "_", name).lstrip(".") or "program.nc"
         if not name.lower().endswith(GCODE_EXTS):
             name += ".nc"
-        state = app.HUB.snapshot()[1]
+        state = app.HUB.machine()
         if state.get("running"):
             # Never touch the file of a program that may be running
             self._json(409, {"ok": False, "message": "the machine is running - send it when it has stopped"})
@@ -698,7 +739,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def _open_in_tng(self, full):
         """Ask TNG to load `full` (a G-code file on this machine); the result for the page."""
-        state = app.HUB.snapshot()[1]
+        state = app.HUB.machine()
         if not full.lower().endswith(GCODE_EXTS):
             result = {"ok": False, "message": "not a G-code file"}
         elif not state["bridge_online"]:
@@ -724,7 +765,7 @@ class Handler(BaseHTTPRequestHandler):
         """True once TNG reports `full` as its loaded program (TNG may open it a moment later)."""
         end = time.time() + timeout
         while True:
-            if norm_path(app.HUB.snapshot()[1].get("file")) == norm_path(full):
+            if norm_path(app.HUB.machine().get("file")) == norm_path(full):
                 return True
             if time.time() >= end:
                 return False
@@ -742,7 +783,7 @@ class Handler(BaseHTTPRequestHandler):
         if action == "check":
             self._json(200, dict(app.OS_PACKAGES.check(), ok=True))
             return
-        if app.HUB.snapshot()[1].get("running"):
+        if app.HUB.machine().get("running"):
             self._json(409, {"ok": False, "message": "A program is running - do this afterwards"})
             return
         who = "%s %s" % (self.client_address[0], short_agent(self.headers.get("User-Agent", "")))
@@ -763,7 +804,7 @@ class Handler(BaseHTTPRequestHandler):
         if action == "check":
             self._json(200, app.UPDATER.check())
             return
-        if app.HUB.snapshot()[1].get("running"):
+        if app.HUB.machine().get("running"):
             self._json(409, {"ok": False, "message": "A program is running - update afterwards"})
             return
         app.HUB.log("cmd", "software %s" % action)
@@ -879,6 +920,12 @@ class Handler(BaseHTTPRequestHandler):
                 if not os.path.isdir(folder):
                     self._json(400, {"ok": False, "message": "folder not found: %s" % folder})
                     return
+                refused = files_dir_refusal(folder)
+                if refused:
+                    log_files.warning("refused %s as the Files folder (asked by %s): %s", folder, self.client_address[0],
+                                      refused)
+                    self._json(400, {"ok": False, "message": "%s: %s" % (folder, refused)})
+                    return
             changes["files_dir"] = folder or None  # empty: back to --files-dir
         if "tool_shape" in data:
             changes["tool_shape"] = bool(data["tool_shape"])
@@ -990,13 +1037,38 @@ class Handler(BaseHTTPRequestHandler):
             for kind, rule in asked.items():
                 events.setdefault(kind, {}).update({f: bool(rule[f]) for f in ("send", "silent") if f in rule})
             changes["notify_events"] = events
+        # A saved secret must not follow a changed address: it would be sent to whatever answers there now (anyone
+        # on the network could point it at their own computer). Type it again with the new address.
+        removed = []
+        if ("ha_url" in changes and changes["ha_url"].lower() != SETTINGS["ha_url"].lower() and SETTINGS["ha_token"]
+                and "ha_token" not in changes):
+            changes["ha_token"] = ""
+            removed.append("Home Assistant token")
+        if ("mqtt_host" in changes and changes["mqtt_host"].lower() != SETTINGS["mqtt_host"].lower()
+                and SETTINGS["mqtt_password"] and "mqtt_password" not in changes):
+            changes["mqtt_password"] = ""
+            removed.append("MQTT password")
+        # Where the app sends its secrets, and who it answers to: logged as a warning, and the Telegram chat that
+        # was in use hears of it (sent now: it needs the bot and chat that are saved now)
+        moved = [k for k in ("ha_url", "mqtt_host", "telegram_chat", "telegram_token")
+                 if k in changes and changes[k] != SETTINGS[k]]
+        if app.NOTIFY and app.NOTIFY.configured() and {"telegram_chat", "telegram_token"} & set(moved):
+            app.NOTIFY.send("\U000026a0 <b>The Telegram settings were changed</b> from %s (%s): %s. If this was not you, "
+                            "someone on your network changed them." % (
+                                html_escape(self.client_address[0]), html_escape(short_agent(self.headers.get("User-Agent"))),
+                                " and ".join({"telegram_chat": "the chat", "telegram_token": "the bot token"}[k]
+                                             for k in moved if k.startswith("telegram_"))),
+                            timeout=5)
         try:
             save_settings(changes)
         except OSError as e:
             self._json(500, {"ok": False, "message": "could not save settings: %s" % e})
             return
-        LOG.info("settings changed from %s: %s", self.client_address[0],
-                 {k: ("***" if k in ("telegram_token", "mqtt_password", "ha_token") and v else v) for k, v in changes.items()})
+        (LOG.warning if moved else LOG.info)(
+            "settings changed from %s: %s", self.client_address[0],
+            {k: ("***" if k in ("telegram_token", "mqtt_password", "ha_token") and v else v) for k, v in changes.items()})
+        if removed:
+            LOG.warning("the %s was removed: its address changed", " and ".join(removed))
         if "telegram_token" in changes and app.NOTIFY:
             app.NOTIFY.connect()
             v = app.NOTIFY.view()
@@ -1029,7 +1101,8 @@ class Handler(BaseHTTPRequestHandler):
         with app.HUB.cond:
             app.HUB.state_seq += 1  # push the change to every open dashboard
             app.HUB.cond.notify_all()
-        self._json(200, dict(self._settings_view(), message="Saved"))
+        self._json(200, dict(self._settings_view(), message="Saved" if not removed else
+                             "Saved. The address changed, so the saved %s was removed: enter it again." % " and ".join(removed)))
 
     # ---------- cameras (Settings → Camera) ----------
 
@@ -1101,14 +1174,8 @@ class Handler(BaseHTTPRequestHandler):
         return parse_qs(urlparse(self.path).query).get(name, [""])[0]
 
     def _files_path(self, rel):
-        """Absolute path for `rel` inside the files folder, or None if it would leave it."""
-        if not CONFIG.files_dir:
-            return None
-        root = os.path.realpath(CONFIG.files_dir)
-        full = os.path.realpath(os.path.join(root, rel.strip("/\\")))
-        if full != root and not full.startswith(root + os.sep):
-            return None  # "..", absolute paths or links pointing outside
-        return full
+        """Absolute path for `rel` inside the files folder, or None if it would leave it or reach a hidden entry."""
+        return files_path(rel)
 
     def _folders(self):
         """The folders (names only, never files) in a folder anywhere on the Pi: the folder
@@ -1165,9 +1232,45 @@ class Handler(BaseHTTPRequestHandler):
             return
         name = os.path.basename(full)
         disposition = "inline" if self._query("inline") else "attachment"
+        # Streamed, not read whole: a file can be up to MAX_UPLOAD_BYTES. G-code goes out gzipped (in chunks: its
+        # compressed size isn't known beforehand) to browsers that take it: it shrinks to about a third.
         with open(full, "rb") as f:
-            self._send(200, f.read(), "application/octet-stream",
-                       {"Content-Disposition": "%s; filename*=UTF-8''%s" % (disposition, quote(name))})
+            st = os.fstat(f.fileno())
+            zipped = (name.lower().endswith(GCODE_EXTS) and st.st_size >= GZIP_MIN_BYTES
+                      and self.request_version == "HTTP/1.1" and self._accepts_gzip())
+            self.send_response(200)
+            self.send_header("Content-Type", "application/octet-stream")
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Last-Modified", self.date_time_string(st.st_mtime))
+            self.send_header("Content-Disposition", "%s; filename*=UTF-8''%s" % (disposition, quote(name)))
+            if zipped:
+                self.send_header("Vary", "Accept-Encoding")
+                self.send_header("Content-Encoding", "gzip")
+                self.send_header("Transfer-Encoding", "chunked")
+            else:
+                self.send_header("Content-Length", str(st.st_size))
+            self.end_headers()
+            if self.command == "HEAD":
+                return
+            if zipped:
+                packer = zlib.compressobj(6, zlib.DEFLATED, 31)
+                while True:
+                    chunk = f.read(SEND_CHUNK)
+                    out = packer.compress(chunk) if chunk else packer.flush()
+                    if out:   # (an empty chunk would end the body)
+                        self.wfile.write(b"%x\r\n%s\r\n" % (len(out), out))
+                    if not chunk:
+                        break
+                self.wfile.write(b"0\r\n\r\n")
+                return
+            left = st.st_size
+            while left > 0:
+                chunk = f.read(min(SEND_CHUNK, left))
+                if not chunk:   # the file got shorter while it was sent: the length promised can't be kept
+                    self.close_connection = True
+                    break
+                self.wfile.write(chunk)
+                left -= len(chunk)
 
     def _files_zip(self):
         """A folder of the files folder, with everything in it, as one zip (built in a temporary
@@ -1319,7 +1422,7 @@ class Handler(BaseHTTPRequestHandler):
         if name == old:
             self._json(200, {"ok": True, "message": "%s keeps its name" % old})
             return
-        loaded = app.HUB.snapshot()[1].get("file")
+        loaded = app.HUB.machine().get("file")
         if loaded and norm_path(loaded).startswith(norm_path(full) + os.sep):
             self._json(409, {"ok": False, "message": "%s holds the file loaded in TNG: it cannot be renamed" % old})
             return
@@ -1357,7 +1460,7 @@ class Handler(BaseHTTPRequestHandler):
         if os.path.dirname(full) == folder:
             self._json(200, {"ok": True, "message": "%s is already there" % name})
             return
-        loaded = app.HUB.snapshot()[1].get("file")
+        loaded = app.HUB.machine().get("file")
         if loaded and norm_path(loaded) == norm_path(full):
             self._json(409, {"ok": False, "message": "%s is loaded in TNG: it cannot be moved" % name})
             return
@@ -1539,6 +1642,35 @@ class Handler(BaseHTTPRequestHandler):
                 STATIC_GZIP[full] = (st.st_mtime_ns, st.st_size, body)
         self._send(200, body, ctype, headers)
 
+    def _program(self):
+        """GET /api/program: the loaded program as {"id", "name", "text"}. Every browser that opens a page wants the
+        same JSON, which for a big program takes a while to make and send, so it is gzipped once per program id
+        (not rebuilt for each request), and the id is its ETag: a browser that already has it gets a 304."""
+        with app.HUB.cond:
+            prog = app.HUB.program   # set_program replaces it as a whole and never changes it
+        zipped = len(prog["text"]) >= GZIP_MIN_BYTES and self._accepts_gzip()
+        etag = '"%s%s"' % (prog["id"], "-gz" if zipped else "")
+        headers = {"Cache-Control": "no-cache", "ETag": etag, "Vary": "Accept-Encoding"}
+        asked = [t.strip() for t in self.headers.get("If-None-Match", "").split(",")]
+        if etag in asked or "W/" + etag in asked:
+            self.send_response(304)
+            for k, v in headers.items():
+                self.send_header(k, v)
+            self.end_headers()
+            return
+        if zipped:
+            headers["Content-Encoding"] = "gzip"
+            with PROGRAM_GZIP_LOCK:
+                if PROGRAM_GZIP["id"] != prog["id"]:
+                    PROGRAM_GZIP["id"] = PROGRAM_GZIP["body"] = None   # the old one goes before the new one is made
+                    PROGRAM_GZIP["body"] = gzip.compress(
+                        json.dumps(prog, separators=(",", ":")).encode("utf-8"), 6, mtime=0)
+                    PROGRAM_GZIP["id"] = prog["id"]
+                body = PROGRAM_GZIP["body"]
+        else:
+            body = json.dumps(prog, separators=(",", ":"))
+        self._send(200, body, "application/json", headers)
+
     def _accepts_gzip(self):
         """Does the browser take gzip (Accept-Encoding)?"""
         for part in self.headers.get("Accept-Encoding", "").split(","):
@@ -1572,16 +1704,24 @@ class Handler(BaseHTTPRequestHandler):
         who = "%s %s" % (self.client_address[0], short_agent(self.headers.get("User-Agent")))
         log_http.info("dashboard connected: %s (%d open)", who, STREAMS.change("dashboard", 1))
         started, sent, reason = time.time(), 0, "?"
-        last_seq = -1
+        last_seq, last_stable, last_sent, last_touch = -1, None, 0.0, 0.0
+        delta = {} if self._query("delta") == "1" else None   # a page that merges (older pages get the whole state)
         try:
             while True:
                 with app.HUB.cond:
                     # Wake on change, or every second so 'bridge offline' gets noticed.
                     app.HUB.cond.wait_for(lambda: app.HUB.state_seq != last_seq, timeout=1.0)
-                self._viewer("dashboard")
-                seq, snap = app.HUB.snapshot()
-                last_seq = seq
-                message = ("data: " + json.dumps(snap, separators=(",", ":")) + "\n\n").encode("utf-8")
+                now = time.time()
+                if now - last_touch >= SSE_TOUCH_EVERY:
+                    self._viewer("dashboard")
+                    last_touch = now
+                # The first message is built fresh, so it already lists this browser among the viewers
+                last_seq, stable, message, parts, at = sse_entry(fresh=not sent)
+                if stable == last_stable and now - last_sent < 0.9:
+                    continue   # only the clock changed: once a second is enough
+                last_stable, last_sent = stable, now
+                if delta is not None:
+                    message = sse_delta(parts, at, delta)
                 if packer:
                     message = packer.compress(message) + packer.flush(zlib.Z_SYNC_FLUSH)
                 self.wfile.write(message)
@@ -1620,11 +1760,21 @@ class Handler(BaseHTTPRequestHandler):
         who = "%s %s" % (self.client_address[0], short_agent(self.headers.get("User-Agent")))
         log_camera.info("camera %d viewer connected: %s (%d open)", cam.number, who, STREAMS.change("camera", 1))
         started, sent, reason = time.time(), 0, "?"
+        # ?fps=N: at most N frames a second to this viewer (a small panel or a phone needs fewer than the
+        # camera makes). The pause comes before taking the latest frame, so nothing is re-encoded or queued.
+        try:
+            fps = int(self._query("fps"))
+        except ValueError:
+            fps = 0
+        gap = 1.0 / min(fps, 60) if fps > 0 else 0.0   # no or a wrong ?fps=: every frame
         cam.add_client()
         try:
-            seq = -1
+            seq, next_at = -1, 0.0
             while not cam.closed:
+                if gap:
+                    time.sleep(max(0.0, next_at - time.monotonic()))
                 jpeg, seq = cam.wait_frame(seq, CAMERA_KEEPALIVE)
+                next_at = time.monotonic() + gap
                 self.wfile.write(b"--frame\r\nContent-Type: image/jpeg\r\nContent-Length: %d\r\n\r\n"
                                  % len(jpeg) + jpeg + b"\r\n")
                 sent += 1

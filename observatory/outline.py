@@ -94,7 +94,7 @@ def _api_load(h):
     if len(text) > MAX_BYTES:
         h._json(413, {"ok": False, "message": "a trace program larger than %d MB" % (MAX_BYTES // 2**20)})
         return
-    state = app.HUB.snapshot()[1]
+    state = app.HUB.machine()
     job = state.get("file") or ""
     if state.get("running"):
         h._json(409, {"ok": False, "message": "the machine is running - trace it when it has stopped"})
