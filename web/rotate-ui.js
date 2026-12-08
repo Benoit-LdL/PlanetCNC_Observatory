@@ -94,7 +94,6 @@ function open() {
   bar.hidden = false;
   $('rotateBtn').hidden = true;
   $('rotName').textContent = s.name;
-  $('rotName').title = s.name;
   $('rotAngle').value = '0';
   $('rotSlider').value = '0';
   $('rotCancel').textContent = 'Cancel';

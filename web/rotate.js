@@ -395,7 +395,7 @@ export function rotateProgram(a, deg, name = 'program.nc') {
   const angle = normAngle(deg);
   if (a.problems.length) {
     const p = a.problems[0];
-    return { error: `Line ${p.line} (${p.text.slice(0, 60)}): ${p.why}` + (a.problems.length > 1 ? ` – and ${a.problems.length - 1} more` : '') };
+    return { error: `Line ${p.line} (${p.text}): ${p.why}` + (a.problems.length > 1 ? ` – and ${a.problems.length - 1} more` : '') };
   }
   const pts = a.cut.length ? a.cut : a.all;
   if (!pts.length) return { error: 'The program has no moves in X and Y.' };
@@ -424,7 +424,7 @@ export function rotateProgram(a, deg, name = 'program.nc') {
       const toKnown = op.to[0] != null && op.to[1] != null;
       if (op.abs) {
         if (!toKnown) {
-          return { error: `Line ${i + 1} (${a.lines[i].trim().slice(0, 60)}) gives only ${op.hasX ? 'X' : 'Y'}, `
+          return { error: `Line ${i + 1} (${a.lines[i].trim()}) gives only ${op.hasX ? 'X' : 'Y'}, `
             + `and the program never said where ${op.hasX ? 'Y' : 'X'} is.` };
         }
         const n = T(op.to);

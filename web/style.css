@@ -1853,7 +1853,7 @@ table.mt.narrow .acts { width: auto; }   /* a 1% cell would stretch the table to
 .rotate-bar { display: flex; flex-direction: column; gap: 8px; margin: 0 8px 8px; padding: 8px 8px 8px 16px; border-radius: 12px;
               background: var(--md-tertiary-container); color: var(--md-on-tertiary-container); }
 .rot-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
-.rot-title { flex: 1 1 160px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rot-title { flex: 1 1 160px; min-width: 0; overflow-wrap: anywhere; line-height: 18px; }
 .rotate-bar .vbtn:not(.primary) { color: inherit; }
 .rotate-bar .seg { height: 32px; border-color: currentColor; }
 .rotate-bar .seg > .vbtn { height: 30px; padding: 0 12px; }
@@ -1862,7 +1862,7 @@ table.mt.narrow .acts { width: auto; }   /* a 1% cell would stretch the table to
 .rot-angle .field { width: 84px; height: 32px; padding: 0 8px; text-align: right; color: inherit; border-color: currentColor;
                     font-family: var(--mono); }
 #rotSlider { flex: 1 1 160px; min-width: 120px; accent-color: var(--md-tertiary); }
-.rot-msg { flex: 1 1 240px; min-width: 0; font-size: 13px; line-height: 18px; }
+.rot-msg { flex: 1 1 240px; min-width: 0; font-size: 13px; line-height: 18px; overflow-wrap: anywhere; }
 .rot-msg.ok { font-weight: 500; }
 .rot-msg.err { color: var(--md-error); font-weight: 500; }
 .rotate-bar.done :is(.seg, .rot-angle, #rotSlider) { display: none; }
