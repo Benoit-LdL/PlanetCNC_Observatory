@@ -2,6 +2,7 @@
 quality (reading only, air.py) and the shop devices (reading, and switching the devices chosen in Settings,
 shop.py). Home Assistant over MQTT is in mqtt.py."""
 
+import http.client
 import json
 import urllib.error
 import urllib.request
@@ -27,7 +28,7 @@ def ha_request(path, body=None):
         if e.code == 401:
             raise RuntimeError("Home Assistant refused the token (401)")
         raise RuntimeError("Home Assistant answered HTTP %d" % e.code) from e
-    except (urllib.error.URLError, OSError) as e:
+    except (urllib.error.URLError, OSError, http.client.HTTPException) as e:  # e.g. a reply cut off half way
         raise RuntimeError("cannot reach Home Assistant: %s" % getattr(e, "reason", e))
     except ValueError:
         raise RuntimeError("Home Assistant sent something that isn't JSON - is the address right?")

@@ -3,6 +3,7 @@ and /photo in the configured chat. It can't control the machine; /devices switch
 (Home Assistant, see shop.py), only from the configured chat. It only makes outgoing connections to
 Telegram (long polling), so nothing on the Pi is opened to the internet."""
 
+import http.client
 import json
 import os
 import queue
@@ -25,6 +26,7 @@ from observatory.util import fmt_duration, html_escape, job_finished, job_name
 
 TELEGRAM_API = os.environ.get("PCNC_TELEGRAM_API", "https://api.telegram.org")  # changeable for testing
 TELEGRAM_POLL = 50              # seconds a getUpdates long poll waits for messages
+TELEGRAM_BATCH = 100            # most updates one getUpdates answers with (Telegram's default limit)
 TELEGRAM_MAX_UPLOAD = 49 * 2**20
 TELEGRAM_OLD_MESSAGE = 120      # commands older than this (s) when they arrive are ignored
 
@@ -33,8 +35,8 @@ class Notifier:
     """Follows the machine state, runs the timelapse, and reports to Telegram.
 
     on_state() is called with every state change (under the hub's lock), so it only decides
-    what happened and queues it; one worker thread takes photos, makes the timelapse and
-    talks to Telegram. A second thread long-polls Telegram for /status, /photo and /devices, and
+    what happened and queues it; one worker thread takes photos and talks to Telegram, and another
+    makes the timelapse videos (slow) and sends them. A third thread long-polls Telegram for /status, /photo and /devices, and
     the shop devices' buttons.
     """
 
@@ -43,16 +45,20 @@ class Notifier:
 
     def __init__(self):
         self.q = queue.Queue()
+        self.q_videos = queue.Queue()   # finished jobs waiting for their timelapse video (see _work_videos)
         self.lock = threading.Lock()
         self.bot = ""             # @username of the bot, once getMe worked
         self.error = ""
         self.chats = {}           # chats that wrote to the bot lately: id -> {"name", "t"}, for Settings
         self.offset = 0
-        self.job = None           # {"file", "started", "bucket", "estop"} while a job runs
+        self.draining = True      # the next getUpdates fetches what piled up while we weren't listening (see _poll_once)
+        self.bot_tried = 0.0      # when getMe was last asked
+        self.job = None         # {"file", "started", "bucket", "estop"} while a job runs
         self.progress_msg = None  # id of the job's latest progress message (worker thread only), to replace it
         self.pause_line = None    # program line the job paused at, until it really goes on (see _pause)
         self.poll_wake = threading.Event()
         threading.Thread(target=self._work, name="notify", daemon=True).start()
+        threading.Thread(target=self._work_videos, name="notify-timelapse", daemon=True).start()
         threading.Thread(target=self._poll, name="telegram-poll", daemon=True).start()
 
     # ----- what happened (called with the hub's lock held: only queue) -----
@@ -135,14 +141,33 @@ class Notifier:
         while True:
             kind, data = self.q.get()
             try:
+                configured = self.configured()
                 # The timelapse only goes to Telegram: none without a bot and a chat
-                if kind == "job_start" and app.TIMELAPSE and self.configured():
+                if kind == "job_start" and app.TIMELAPSE and configured:
                     app.TIMELAPSE.start(data.get("file"))
-                video = app.TIMELAPSE.stop() if kind == "job_end" and app.TIMELAPSE else None
-                if self.configured():
-                    self._report(kind, data, video)
+                if kind in ("job_start", "job_end") and configured:
+                    self._drop_progress()  # a leftover from the last job, or this job's last one: the end says it all
+                rec = app.TIMELAPSE.take() if kind == "job_end" and app.TIMELAPSE else None
+                if rec:
+                    # The video takes minutes (ffmpeg, then the upload): in its own thread, so that the alerts
+                    # and the next job's start, queued meanwhile, aren't held up. The recording is already
+                    # detached, so the next job can record at once.
+                    self.q_videos.put((data, rec))
+                elif configured:
+                    self._report(kind, data)
             except Exception:
                 log_notify.exception("%s notification failed", kind)
+
+    def _work_videos(self):
+        """Makes the timelapse of each finished job and sends its "Job finished" message, one job at a time."""
+        while True:
+            data, rec = self.q_videos.get()
+            try:
+                video = app.TIMELAPSE.finish(rec)
+                if self.configured():
+                    self._report("job_end", data, video)
+            except Exception:
+                log_notify.exception("job_end notification failed")
 
     def _drop_progress(self):
         """Delete the job's last progress message (when Settings say to replace them)."""
@@ -156,8 +181,6 @@ class Notifier:
     def _report(self, kind, d, video=None):
         name = html_escape(job_name(d.get("file")))
         photo = SETTINGS["notify_photos"]
-        if kind in ("job_start", "job_end"):
-            self._drop_progress()  # a leftover from the last job, or this job's last one: the end says it all
         send, quiet = notify_rule(kind)  # Settings: whether to send it, and whether with sound
         if not send:
             return
@@ -246,10 +269,14 @@ class Notifier:
         except urllib.error.HTTPError as e:
             try:
                 reply = json.loads(e.read() or b"{}")
-            except ValueError:
+            except (ValueError, http.client.HTTPException):
                 raise RuntimeError("Telegram answered HTTP %d" % e.code)
-        except (urllib.error.URLError, OSError) as e:  # never shows the URL, which holds the token
+        except (urllib.error.URLError, OSError, http.client.HTTPException) as e:  # never shows the URL, which holds the token
             raise RuntimeError("cannot reach Telegram (%s)" % getattr(e, "reason", e))
+        except ValueError:  # a 200 that isn't JSON: a proxy or a captive portal
+            raise RuntimeError("Telegram sent something that isn't JSON")
+        if not isinstance(reply, dict):
+            raise RuntimeError("Telegram sent something unexpected")
         if not reply.get("ok"):
             raise RuntimeError(reply.get("description") or "Telegram refused the request")
         return reply.get("result")
@@ -320,6 +347,12 @@ class Notifier:
         if not SETTINGS["telegram_token"]:
             self.bot, self.error = "", ""
             return
+        self._check_bot()
+        self.offset, self.draining = 0, True
+        self.poll_wake.set()
+
+    def _check_bot(self):
+        self.bot_tried = time.time()
         try:
             me = self.api("getMe")
             self.bot, self.error = me.get("username", ""), ""
@@ -328,8 +361,6 @@ class Notifier:
         except RuntimeError as e:
             self.bot, self.error = "", str(e)
             log_notify.warning("Telegram: %s", e)
-        self.offset = 0
-        self.poll_wake.set()
 
     def view(self):
         with self.lock:
@@ -351,34 +382,54 @@ class Notifier:
 
     def _poll(self):
         while True:
-            if not SETTINGS["telegram_token"]:
-                self.poll_wake.wait(60)
-                self.poll_wake.clear()
-                continue
-            if not self.bot and not self.error:
-                self.connect()
             try:
-                updates = self.api("getUpdates", {"offset": self.offset, "timeout": TELEGRAM_POLL,
-                                                  "allowed_updates": ["message", "callback_query"]},
-                                   timeout=TELEGRAM_POLL + 15)
-            except RuntimeError as e:
-                if str(e) != self.error:
-                    log_notify.warning("Telegram: %s", e)
-                self.error = str(e)
+                self._poll_once()
+            except Exception:  # a reply nobody expected must not end the polling for good
+                log_notify.exception("Telegram polling failed")
+                self.draining = True
                 self.poll_wake.wait(30)
                 self.poll_wake.clear()
-                continue
-            if self.error and self.bot:
-                self.error = ""
-            for u in updates or []:
-                self.offset = max(self.offset, u.get("update_id", 0) + 1)
-                try:
-                    if "callback_query" in u:
-                        self._button(u["callback_query"])
+
+    def _poll_once(self):
+        if not SETTINGS["telegram_token"]:
+            self.poll_wake.wait(60)
+            self.poll_wake.clear()
+            return
+        if not self.bot and not self.error:
+            self.connect()
+        # What piled up at Telegram while we weren't listening (server down, network out) is fetched first,
+        # without waiting: its messages are judged by their age (see _command), its button taps are ignored.
+        backlog = self.draining
+        wait = 0 if backlog else TELEGRAM_POLL
+        try:
+            updates = self.api("getUpdates", {"offset": self.offset, "timeout": wait,
+                                              "allowed_updates": ["message", "callback_query"]},
+                               timeout=wait + 15)
+        except RuntimeError as e:
+            if str(e) != self.error:
+                log_notify.warning("Telegram: %s", e)
+            self.error = str(e)
+            self.draining = True  # taps made during the outage arrive with the next answer: old by then
+            self.poll_wake.wait(30)
+            self.poll_wake.clear()
+            return
+        self.draining = backlog and len(updates or []) >= TELEGRAM_BATCH  # more waiting?
+        if not self.bot and time.time() - self.bot_tried > 20:
+            self._check_bot()  # getMe failed (the network is often not up yet at boot): Telegram answers now
+        elif self.error and self.bot:
+            self.error = ""
+        for u in updates or []:
+            self.offset = max(self.offset, u.get("update_id", 0) + 1)
+            try:
+                if "callback_query" in u:
+                    if backlog:
+                        log_notify.info("ignored a button tap made before the server was listening")
                     else:
-                        self._command(u.get("message") or {})
-                except Exception:
-                    log_notify.exception("answering a Telegram message failed")
+                        self._button(u["callback_query"])
+                else:
+                    self._command(u.get("message") or {})
+            except Exception:
+                log_notify.exception("answering a Telegram message failed")
 
     def _devices_message(self, note=""):
         """The /devices message: the devices' state as buttons, a tap switches one. (text, reply_markup)"""

@@ -183,13 +183,22 @@ class Timelapse:
         finally:
             cam.remove_client()
 
-    def stop(self):
-        """End the recording and make the video. Returns its path, or None (no camera, too short)."""
+    def take(self):
+        """End the recording (a job that starts next can record at once) and return it for finish(), or None."""
         with self.lock:
             rec, self.rec = self.rec, None
+        if rec:
+            rec["stop"].set()
+        return rec
+
+    def stop(self):
+        """End the recording and make the video. Returns its path, or None (no camera, too short)."""
+        return self.finish(self.take())
+
+    def finish(self, rec):
+        """Make the video of a recording from take(): slow (the recorder's last photo, then ffmpeg)."""
         if not rec:
             return None
-        rec["stop"].set()
         rec["thread"].join(30)
         try:
             return self._encode(rec)
