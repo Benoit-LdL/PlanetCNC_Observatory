@@ -6,13 +6,26 @@
 const nav = document.getElementById('pagenav');
 const GB = 1024 ** 3;
 
-/** Remember part of the top bar for the next page (see topbar-boot.js). */
-export function saveTopbar(patch) {
+/** Remember part of the top bar for the next page (see topbar-boot.js). This is called many times per state
+ *  message, so the patches are collected and written to sessionStorage once a second, and when the page is left. */
+let pendingTopbar = null, topbarTimer = 0;
+function flushTopbar() {
+  clearTimeout(topbarTimer);
+  topbarTimer = 0;
+  if (!pendingTopbar) return;
+  const patch = pendingTopbar;
+  pendingTopbar = null;
   try {
     const c = JSON.parse(sessionStorage.getItem('topbar') || '{}');
     sessionStorage.setItem('topbar', JSON.stringify(Object.assign(c, patch)));
   } catch { /* no storage: the next page just starts plain */ }
 }
+export function saveTopbar(patch) {
+  pendingTopbar = Object.assign(pendingTopbar || {}, patch);
+  if (!topbarTimer) topbarTimer = setTimeout(flushTopbar, 1000);
+}
+addEventListener('pagehide', flushTopbar);
+document.addEventListener('visibilitychange', () => { if (document.hidden) flushTopbar(); });
 
 /** For counting the browsers that have the app open (observatory/viewers.py): this browser's id (kept in
  *  localStorage, so its tabs count once) and the page, as a query string for /api/state and /api/events. */
@@ -168,12 +181,21 @@ function renderAir(air) {
 
 /** Show on the System item whether updates are waiting, the machine's name and the Pi's health
  *  (from /api/state). */
+let lastSystem;   // the Pi's health as last drawn: it changes every few seconds, the messages come 5-10 times a second
+const setHidden = (el, hidden) => { if (el.hidden !== hidden) el.hidden = hidden; };   // not on every message: a same-value write still counts as a change
 export function navOnState(s) {
   if (s?.machine_name) {
     const el = document.getElementById('machineName');
-    if (el) el.textContent = s.machine_name;
+    if (el && el.textContent !== s.machine_name) el.textContent = s.machine_name;
   }
-  if (s && 'system' in s) renderPi(piHealth(s.system));
+  if (s && 'system' in s) {
+    const pi = piHealth(s.system);   // not state.system itself: its uptime changes with every message
+    const key = JSON.stringify(pi);
+    if (key !== lastSystem) {
+      lastSystem = key;
+      renderPi(pi);
+    }
+  }
   if (s && 'air' in s) renderAir(airHealth(s.air));
   if (s?.viewers) {   // left of the status in the top bar (topbar-boot.js)
     const viewers = { list: s.viewers, now: s.server_time };
@@ -188,18 +210,20 @@ export function navOnState(s) {
   const hist = nav?.querySelector('[data-nav=history]');
   if (hist && s && 'maintenance' in s) {
     const due = s.maintenance?.due || 0;
-    hist.querySelector('.nav-dot').hidden = !due;
-    hist.title = 'Jobs, statistics and maintenance' + (due ? ` – ${due} maintenance task${due === 1 ? '' : 's'} due` : '');
+    setHidden(hist.querySelector('.nav-dot'), !due);
+    const title = 'Jobs, statistics and maintenance' + (due ? ` – ${due} maintenance task${due === 1 ? '' : 's'} due` : '');
+    if (hist.title !== title) hist.title = title;
     saveTopbar({ maint: !!due });
   }
   const link = nav?.querySelector('[data-nav=system]');
   if (!link || !s) return;
   const appN = s.update?.behind || 0, osN = s.os_updates || 0;
-  link.querySelector('.nav-dot').hidden = !(appN || osN);
+  setHidden(link.querySelector('.nav-dot'), !(appN || osN));
   const parts = [];
   if (appN) parts.push(`app update available (${appN} change${appN === 1 ? '' : 's'})`);
   if (osN) parts.push(`${osN} OS package update${osN === 1 ? '' : 's'}`);
-  link.title = 'Versions, updates, the Raspberry Pi' + (parts.length ? ' – ' + parts.join(', ') : '');
+  const linkTitle = 'Versions, updates, the Raspberry Pi' + (parts.length ? ' – ' + parts.join(', ') : '');
+  if (link.title !== linkTitle) link.title = linkTitle;
   saveTopbar({ dot: !!(appN || osN), ...(s.machine_name ? { name: s.machine_name } : {}) });
 }
 
@@ -207,15 +231,39 @@ export function navOnState(s) {
  *  (every 5 s while the page is hidden) and pass it on; an empty state when the server is
  *  unreachable, so the status shows Offline and the E-stop can't be pressed from here. */
 export function followState(onState, page) {
+  let timer = null;
+  let busy = false;
+  // A poll that gets no answer is given up after a few seconds and counts as offline (a dropped Wi-Fi
+  // or a stalled server can leave a request waiting for minutes)
+  const load = async () => {
+    const ctl = new AbortController();
+    const giveUp = setTimeout(() => ctl.abort(), 4000);
+    try {
+      const r = await fetch('/api/state?' + viewerQuery(), { cache: 'no-store', signal: ctl.signal });
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      return await r.json();
+    } finally {
+      clearTimeout(giveUp);
+    }
+  };
   const tick = async () => {
+    if (busy) return;
+    busy = true;
+    clearTimeout(timer);
     let s = {};
     try {
-      s = await (await fetch('/api/state?' + viewerQuery(), { cache: 'no-store' })).json();
+      s = await load();
       navOnState(s);
       if (s.machine_name) document.title = (page ? page + ' – ' : '') + s.machine_name;
     } catch { /* offline */ }
-    onState(s);
-    setTimeout(tick, document.hidden ? 5000 : 1000);
+    try {
+      onState(s);
+    } finally {
+      busy = false;
+      timer = setTimeout(tick, document.hidden ? 5000 : 1000);
+    }
   };
+  // Coming back to the page: show the current state now, not after the 5 s wait of a hidden page
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) tick(); });
   tick();
 }

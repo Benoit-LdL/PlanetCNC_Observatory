@@ -63,8 +63,11 @@ export function initHelp(root = document) {
   }
   document.addEventListener('click', (e) => { if (open && !open.pop.contains(e.target)) hide(); });
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && open) { open.btn.focus(); hide(); } });
-  // The settings scroll: a popup left behind would point at nothing
-  document.addEventListener('scroll', (e) => { if (open && !open.pop.contains(e.target)) hide(); }, true);
+  // The page (or what holds the "?") scrolls: a popup left behind would point at nothing. Other things
+  // scrolling on their own (an update log) leave it.
+  document.addEventListener('scroll', (e) => {
+    if (open && (e.target === document || e.target.contains?.(open.btn))) hide();
+  }, true);
   window.addEventListener('resize', hide);
 }
 

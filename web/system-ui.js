@@ -31,13 +31,15 @@ const fmtUp = (sec) => {
   return d ? `${d} d ${h} h` : h ? `${h} h ${m} min` : `${m} min`;
 };
 
-const post = (path, body = {}) => fetchJson(path, { method: 'POST', headers: writeHeaders, body: JSON.stringify(body) });
+const post = (path, body = {}, timeoutMs = 0) =>
+  fetchJson(path, { method: 'POST', headers: writeHeaders, body: JSON.stringify(body) }, timeoutMs);
 
 // ---------------------------------------------------------------- E-stop
 
 let estopBusy = false;
 let estopSentAt = 0;        // when the dashboard's E-stop was accepted: the popup stays while TNG catches up
 const ESTOP_GRACE = 4000;   // ms
+const ESTOP_WAIT = 12000;   // ms the E-stop request is waited for: the server gives up after 10 s (bridge.py COMMAND_WAIT) plus a margin
 
 // The E-stop popup: shown while the E-stop is on (from this button, another screen or the
 // machine itself), on every page, with a red and white hazard-stripe border. It closes by itself
@@ -78,6 +80,7 @@ function estopPopup() {
     ? 'Waiting for the release at the machine…' : 'Waiting for TNG to confirm…';
 }
 
+let estopShown = '';   // what the E-stop buttons show now
 function renderEstop() {
   const online = !!state.bridge_online;
   const proto = state.bridge_protocol || 0;
@@ -87,13 +90,18 @@ function renderEstop() {
   else if (online && state.estop) [label, title, disabled] = ['ENGAGED', 'E-stop is active – release it at the machine', true];
   else if (!online) [title, disabled] = ['TNG is not connected – use the E-stop at the machine', true];
   else if (proto < ESTOP_PROTOCOL) [title, disabled] = ['The bridge in TNG is too old for this – see the System page', true];
-  for (const b of document.querySelectorAll('[data-estop]')) {
-    b.querySelector('.estop-label').textContent = label;
-    b.title = title;
-    b.disabled = disabled;
-    b.classList.toggle('on', online && !!state.estop);
+  const on = online && !!state.estop;
+  const shown = [label, title, disabled, on].join('\n');
+  if (shown !== estopShown) {   // every state message gets here: the buttons are only touched when what they show changes
+    estopShown = shown;
+    for (const b of document.querySelectorAll('[data-estop]')) {
+      b.querySelector('.estop-label').textContent = label;
+      b.title = title;
+      b.disabled = disabled;
+      b.classList.toggle('on', on);
+    }
   }
-  if (!estopBusy) saveTopbar({ estop: { label, title, disabled, on: online && !!state.estop } });
+  if (!estopBusy) saveTopbar({ estop: { label, title, disabled, on } });
   estopPopup();
 }
 
@@ -101,7 +109,7 @@ async function estop() {
   if (estopBusy) return;
   estopBusy = true;
   renderEstop();
-  const res = await post('/api/estop');
+  const res = await post('/api/estop', {}, ESTOP_WAIT);
   estopBusy = false;
   if (res.ok) {
     estopSentAt = Date.now();
@@ -168,7 +176,8 @@ function setVersion(id, html, isNew = false, title = '') {
 }
 
 function kv(label, value, title = '') {
-  return `<div class="kv"><span>${esc(label)}</span><b title="${esc(title || value)}">${esc(value)}</b></div>`;
+  // The value is shown in full (it wraps): a title only for what it adds (a commit's subject, a path)
+  return `<div class="kv"><span>${esc(label)}</span><b${title ? ` title="${esc(title)}"` : ''}>${esc(value)}</b></div>`;
 }
 
 function renderHost(h) {
@@ -242,7 +251,7 @@ function renderBridge(b) {
   } else {
     setVersion('bridgeVer', `version ${p} › ${b.expected}`, true);
     setBadge('bridgeAct', 'warn', 'Old');
-    msg = p >= 2 ? 'It reloads itself after the app update.' : 'Restart TNG once after the app update.';
+    msg = 'It reloads itself after the app update.';
   }
   if (b.installed === 'different') [msg, msgKind] = ['The copy in TNG differs from this version: install the update, or run update.sh.', 'warn'];
   else if (b.installed === 'missing') [msg, msgKind] = ["Not found in TNG's profile – see README.", 'warn'];
@@ -371,10 +380,9 @@ async function waitForServer(statusId, message, first, tries) {
   setStatus(statusId, message);
   await sleep(first);
   for (let i = 0; i < tries; i++) {
-    try {
-      const r = await fetch('/api/system', { cache: 'no-store' });
-      if (r.ok) { location.reload(); return; }
-    } catch { /* still restarting */ }
+    // 3 s per probe: one that hangs (the Pi half up) must not stretch the wait far past `tries` seconds
+    const r = await fetchJson('/api/system', { cache: 'no-store' }, 3000);
+    if (r.ok !== false) { location.reload(); return; }   // still restarting: {ok: false, ...}
     await sleep(1000);
   }
   restarting = false;
@@ -450,8 +458,8 @@ function renderStatus() {
     else if (state.running) [st, label] = ['running', 'Running'];
     else [st, label] = ['idle', 'Idle'];
   }
-  el.dataset.state = st;
-  el.textContent = label;
+  if (el.dataset.state !== st) el.dataset.state = st;
+  if (el.textContent !== label) el.textContent = label;
   saveTopbar({ status: [st, label] });
 }
 

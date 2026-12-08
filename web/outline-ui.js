@@ -238,7 +238,7 @@ function followNote() {
 
 function factsHtml() {
   const u = unitName();
-  const kv = (label, value, cls = '') => `<div class="kv ${cls}"><span>${label}</span><b title="${value}">${value}</b></div>`;
+  const kv = (label, value, cls = '') => `<div class="kv ${cls}"><span>${label}</span><b>${value}</b></div>`;
   const rows = [];
   if (!trace.loops.length) {
     return '<p class="gdet-note warn">Nothing left to trace with these choices.</p>';

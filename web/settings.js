@@ -469,7 +469,7 @@ function renderAir(a) {
   $('airEntsSum').textContent = `${found} of ${a.keys.length} sensors found`;
   $('airEntities').innerHTML = !showEnts ? ''
     : a.keys.map((k) => `<li><span>${AIR_NAMES[k]}</span>` + (a.entities[k]
-      ? `<code title="${esc(a.entities[k])}">${esc(a.entities[k])}</code><b>found</b>`
+      ? `<code>${esc(a.entities[k])}</code><b>found</b>`
       : '<code>–</code><span class="muted">not found</span>') + '</li>').join('');
   const [text, kind] = !a.url ? ['Off: no Home Assistant address.', '']
     : !a.token_set ? ['Off: no token.', '']
@@ -598,7 +598,7 @@ function renderShop(d) {
       + `<input class="shop-set-name" value="${esc(x.name)}" placeholder="${esc(shopName(x.entity) || x.entity)}" maxlength="40" spellcheck="false" aria-label="Name on the dashboard">`
       + `<button class="icon-btn" type="button" data-act="up" title="Move up"${i ? '' : ' disabled'}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6"/></svg></button>`
       + `<button class="icon-btn" type="button" data-act="remove" title="Remove from the dashboard"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button>`
-      + `<code title="${esc(x.entity)}">${esc(x.entity)}</code>`
+      + `<code>${esc(x.entity)}</code>`
       + `<div class="shop-job">${jobHtml(x)}</div></li>`).join('');
   }
   renderShopAdd();
@@ -689,7 +689,7 @@ function shopDraftSet(draft) {
     + `<input class="shop-set-name" value="${esc(draft.name)}" placeholder="${esc(draft.entity)}" maxlength="40" spellcheck="false" aria-label="Name on the dashboard">`
     + `<button class="vbtn" type="button" data-act="add">Add</button>`
     + `<button class="icon-btn" type="button" data-act="cancel" title="Don't add it"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button>`
-    + `<code title="${esc(draft.entity)}">${esc(draft.entity)}</code></li>`;
+    + `<code>${esc(draft.entity)}</code></li>`;
 }
 function shopDraftIcon(icon) {
   shopDraft.icon = icon;

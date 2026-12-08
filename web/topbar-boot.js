@@ -75,6 +75,11 @@
   // on a phone). pi = {gauges: [{key, label, value, unit, frac, level, tip}], power: {level, text}}
   // as nav.js makes it, or null to hide them. Shared with nav.js through window.
   function esc(t) { return String(t).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
+  // The top bar is refreshed on every state message (5-10 a second): these write to the page only what changed
+  function setAttr(el, name, value) { value = String(value); if (el.getAttribute(name) !== value) el.setAttribute(name, value); }
+  function setText(el, text) { if (el.textContent !== text) el.textContent = text; }
+  function setHtml(el, html) { if (el.lastHtml !== html) { el.lastHtml = html; el.innerHTML = html; } }
+  function setHidden(el, hidden) { if (el.hidden !== hidden) el.hidden = hidden; }
   function ringHtml(g) {
     return '<span class="gauge" data-g="' + g.key + '"><svg viewBox="0 0 40 40" aria-hidden="true">'
       + '<circle class="g-track" cx="20" cy="20" r="16"/><circle class="g-val" cx="20" cy="20" r="16" pathLength="100"/></svg>'
@@ -90,31 +95,29 @@
     }
     for (var k = 0; k < gauges.length; k++) {
       var g = gauges[k], el = box.querySelector('[data-g="' + g.key + '"]');
-      el.setAttribute('data-level', g.level);
-      el.title = g.tip;
-      el.querySelector('.g-val').setAttribute('stroke-dasharray', Math.round(Math.max(0, Math.min(1, g.frac)) * 100) + ' 100');
-      el.querySelector('b').innerHTML = esc(g.value) + '<small>' + esc(g.unit) + '</small>';
+      setAttr(el, 'data-level', g.level);
+      setAttr(el.querySelector('.g-val'), 'stroke-dasharray', Math.round(Math.max(0, Math.min(1, g.frac)) * 100) + ' 100');
+      setHtml(el.querySelector('b'), esc(g.value) + '<small>' + esc(g.unit) + '</small>');
     }
   }
   window.piGauges = function (pi) {
     var boxes = document.querySelectorAll('.pi-gauges');
     for (var i = 0; i < boxes.length; i++) {
       var box = boxes[i];
-      box.hidden = !pi || !pi.gauges.length;
+      setHidden(box, !pi || !pi.gauges.length);
       if (box.hidden) continue;
       fillRings(box, pi.gauges, '<span class="air-cap pi-cap"><i></i>Pi</span>', '<span class="pi-power" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13 2 4 14h7l-1 8 9-12h-7z"/></svg></span>');
       var pw = box.querySelector('.pi-power');
-      pw.hidden = !pi.power || !pi.power.level;
+      setHidden(pw, !pi.power || !pi.power.level);
       // The dot before "Pi", as before "Air": green when the power is fine, amber or red on a power
       // problem, grey when the Pi doesn't say (no vcgencmd)
-      box.querySelector('.pi-cap').setAttribute('data-level', pi.power ? pi.power.level : 'off');
-      if (pi.power) pw.setAttribute('data-level', pi.power.level);
+      setAttr(box.querySelector('.pi-cap'), 'data-level', pi.power ? pi.power.level : 'off');
+      if (pi.power) setAttr(pw, 'data-level', pi.power.level);
       // The rings and "Pi" speak for themselves: no popup, no tooltip, nothing to click or focus. Only the
       // power sign (a problem) explains itself, in the same popup as the air rings (below).
       for (var k = 0; k < pi.gauges.length; k++) {
         var g = pi.gauges[k], el = box.querySelector('[data-g="' + g.key + '"]');
-        el.removeAttribute('title');
-        el.setAttribute('aria-label', g.tip);
+        setAttr(el, 'aria-label', g.tip);
       }
       piSummaryOn(pw, pi);
       if (gaugePop && !gaugePop.box.hidden && gaugePop.el.isConnected && box.contains(gaugePop.el)) showGaugePop(gaugePop.el);
@@ -127,9 +130,8 @@
     }
   };
   function piSummaryOn(el, pi) {
-    el.removeAttribute('title');
-    el.tabIndex = 0;
-    el.setAttribute('aria-label', 'Raspberry Pi' + (pi.up ? ', ' + pi.up : '') + (pi.power ? ', ' + pi.power.text : ''));
+    if (el.tabIndex !== 0) el.tabIndex = 0;
+    setAttr(el, 'aria-label', 'Raspberry Pi' + (pi.up ? ', ' + pi.up : '') + (pi.power ? ', ' + pi.power.text : ''));
     el.piSummary = pi;
   }
 
@@ -151,9 +153,8 @@
   }
   /** Make `el` open the air summary popup (status, last update, temperature, humidity) on hover, focus or a tap. */
   function airSummaryOn(el, air) {
-    el.removeAttribute('title');
-    el.tabIndex = 0;
-    el.setAttribute('aria-label', 'Air quality: ' + air.status.text + (air.at != null ? ', ' + airUpdated(air) : ''));
+    if (el.tabIndex !== 0) el.tabIndex = 0;
+    setAttr(el, 'aria-label', 'Air quality: ' + air.status.text + (air.at != null ? ', ' + airUpdated(air) : ''));
     el.airSummary = air;
   }
   window.airGauges = function (air) {
@@ -161,14 +162,14 @@
     var boxes = document.querySelectorAll('.air-gauges');
     for (var i = 0; i < boxes.length; i++) {
       var box = boxes[i];
-      box.hidden = !air;
+      setHidden(box, !air);
       if (!air) continue;
       fillRings(box, air.gauges, '<span class="air-cap"><i></i>Air</span>', '<span class="air-climate"></span>');
       box.classList.toggle('down', !!air.down);   // the rings greyed: what they show isn't measured now
       var cap = box.querySelector('.air-cap');
-      cap.setAttribute('data-level', air.status.level);
+      setAttr(cap, 'data-level', air.status.level);
       var clim = box.querySelector('.air-climate');
-      clim.innerHTML = climateHtml(air, ' ');   // side by side, on one line
+      setHtml(clim, climateHtml(air, ' '));   // side by side, on one line
       // "Air": the status and the last update in the same popup as the rings (below), not a browser tooltip.
       // The temperature and humidity have none: they speak for themselves.
       airSummaryOn(cap, air);
@@ -176,9 +177,8 @@
       for (var k = 0; k < air.gauges.length; k++) {
         var g = air.gauges[k], el = box.querySelector('[data-g="' + g.key + '"]');
         if (!AIR_INFO[g.key]) continue;
-        el.removeAttribute('title');
-        el.tabIndex = 0;
-        el.setAttribute('aria-label', g.tip);
+        if (el.tabIndex !== 0) el.tabIndex = 0;
+        setAttr(el, 'aria-label', g.tip);
         el.airGauge = g;
       }
       // New values while its popup is open: update it (only then: a closed popup stays closed)
@@ -196,6 +196,8 @@
   // in a steady red frame: the air isn't being watched, so no alert would come.
   var ALERT_PAGES = { dashboard: true, surfacing: true };
   var alertEl = null;
+  var alertHtml = '';        // what the box says now: a live region announces what is put into it, so it is only rewritten when this changes
+  var alertOffPage = false;  // hidden because this page is none of ALERT_PAGES (on a computer): nothing to place until the window is resized
   function alertPage() {
     var nav = document.getElementById('pagenav');
     return !!nav && !!ALERT_PAGES[nav.getAttribute('data-page')];
@@ -213,39 +215,48 @@
       airBtn.classList.toggle('down', !!down);
     }
     if (!on) {
-      if (alertEl) alertEl.hidden = true;
+      if (alertEl) setHidden(alertEl, true);
+      alertHtml = '';
+      alertOffPage = false;
       return;
     }
     if (!alertEl) {
       alertEl = document.createElement('div');
       alertEl.className = 'air-alert';
-      alertEl.setAttribute('role', 'alert');
     }
     alertEl.classList.toggle('high', high && !down);
     alertEl.classList.toggle('down', !!down);
-    if (down) {
-      alertEl.innerHTML = '<div class="air-alert-in"><b class="air-alert-head">⚠ ' + esc(down.head) + '</b>'
-        + '<p>' + esc(down.text) + '</p><p class="air-alert-foot">The air isn\'t being watched: no alert would come.</p></div>';
-      alertEl.hidden = false;
-      placeAirAlert();
-      return;
+    // Assertive for what is bad (a high value, nothing measured), polite for "raised"
+    var role = high || down ? 'alert' : 'status';
+    if (alertEl.getAttribute('role') !== role) alertEl.setAttribute('role', role);
+    var html = down
+      ? '<div class="air-alert-in"><b class="air-alert-head">⚠ ' + esc(down.head) + '</b>'
+        + '<p>' + esc(down.text) + '</p><p class="air-alert-foot">The air isn\'t being watched: no alert would come.</p></div>'
+      : '<div class="air-alert-in"><b class="air-alert-head">⚠ Air quality ' + (high ? 'high' : 'raised')
+        + '</b><ul>'
+        + over.map(function (g) {
+          var unit = AIR_INFO[g.key] && AIR_INFO[g.key].unit;
+          return '<li class="' + g.level + '"><b>' + esc(g.label) + '</b> ' + esc(g.value) + (unit ? ' ' + unit : '')
+            + ' <span>' + (g.level === 'err' ? 'high' : 'raised') + '</span></li>';
+        }).join('') + '</ul></div>';
+    // This runs on every state message: only rewrite and place the box when what it says changed
+    var changed = html !== alertHtml;
+    if (changed) {
+      alertHtml = html;
+      alertEl.innerHTML = html;
     }
-    alertEl.innerHTML = '<div class="air-alert-in"><b class="air-alert-head">⚠ Air quality ' + (high ? 'high' : 'raised')
-      + '</b><ul>'
-      + over.map(function (g) {
-        var unit = AIR_INFO[g.key] && AIR_INFO[g.key].unit;
-        return '<li class="' + g.level + '"><b>' + esc(g.label) + '</b> ' + esc(g.value) + (unit ? ' ' + unit : '')
-          + ' <span>' + (g.level === 'err' ? 'high' : 'raised') + '</span></li>';
-      }).join('') + '</ul></div>';
-    alertEl.hidden = false;
-    placeAirAlert();
+    if (changed || (alertEl.hidden && !alertOffPage)) {
+      alertEl.hidden = false;
+      alertOffPage = false;
+      placeAirAlert();
+    }
   }
   // Beside the menu's air rings; on a phone (no rings in the menu) in the air button's panel, under its rings
   function placeAirAlert() {
     if (!alertEl || alertEl.hidden) return;
     var rail = document.querySelector('.rail .air-gauges');
     if (rail && rail.offsetParent) {
-      if (!alertPage()) { alertEl.hidden = true; return; }   // on a computer: the dashboard and Surfacing only
+      if (!alertPage()) { alertEl.hidden = true; alertOffPage = true; return; }   // on a computer: the dashboard and Surfacing only
       if (alertEl.parentNode !== document.body) document.body.appendChild(alertEl);
       alertEl.classList.remove('inline');
       var r = rail.getBoundingClientRect();
@@ -257,7 +268,7 @@
       alertEl.style.left = alertEl.style.top = '';
     }
   }
-  addEventListener('resize', placeAirAlert);
+  addEventListener('resize', function () { alertOffPage = false; placeAirAlert(); });
 
   // ---- The air button in the top bar, on a phone (the menu there is a bottom bar, without the air rings).
   // Its colour is the worst reading's (as the dot next to Air); the alert's frame around it while the air
@@ -289,22 +300,22 @@
       });
       document.addEventListener('keydown', function (e) { if (e.key === 'Escape') openAirPanel(false); });
     }
-    airBtn.hidden = !air;
+    setHidden(airBtn, !air);
     if (!air) { openAirPanel(false); return; }
-    airBtn.setAttribute('data-level', air.status.level);
+    setAttr(airBtn, 'data-level', air.status.level);
     var upd = airUpdated(air);
-    airBtn.title = 'Air quality: ' + air.status.text;
-    airBtn.setAttribute('aria-label', airBtn.title + (upd ? ', ' + upd : ''));
+    var airTitle = 'Air quality: ' + air.status.text;
+    if (airBtn.title !== airTitle) airBtn.title = airTitle;
+    setAttr(airBtn, 'aria-label', airTitle + (upd ? ', ' + upd : ''));
     // How old the readings are, next to the title; a tap shows the summary popup, with the time itself
     var age = airPanel.querySelector('.air-age');
-    age.textContent = air.at == null ? '' : airAgo(air);
+    setText(age, air.at == null ? '' : airAgo(air));
     airSummaryOn(age, air);
     if (gaugePop && !gaugePop.box.hidden && gaugePop.el === age) showGaugePop(age);
     var st = airPanel.querySelector('.air-panel-status');
-    st.setAttribute('data-level', air.status.level);
-    st.textContent = air.status.text.split(':')[0];
-    st.title = air.status.text;
-    airPanel.querySelector('.air-panel-clim').innerHTML = climateHtml(air, ' · ');
+    setAttr(st, 'data-level', air.status.level);
+    setText(st, air.status.text);   // in full: it wraps (a title never shows on a phone)
+    setHtml(airPanel.querySelector('.air-panel-clim'), climateHtml(air, ' · '));
   }
   function openAirPanel(open) {
     if (!airPanel) return;
@@ -338,6 +349,8 @@
   var SHOP_PENDING_FOR = 8000;   // after a switch, wait this long for Home Assistant to show the new state
   var shopBar = null, shopMore = null, shopBtn = null, shopPanel = null, shopToast = null;
   var shopLast = null, shopShape = '', shopToastTimer = 0, shopFrom = null;
+  var shopSig = '';              // the whole input of the last redraw: nothing is redrawn while it is the same
+  var shopFitSig = '', shopFitAt = 0;   // what the top bar's text said when the chips were last fitted, and when
   var shopPending = {};          // entity -> {on, until}: switched here, the new state not seen yet
   var shopPresetPending = {};    // entity -> {preset, until}: a preset chosen here, not seen yet
   var CARET = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 10l5 5 5-5"/></svg>';
@@ -436,6 +449,15 @@
       shopMore.title = 'More shop devices';
     }
   }
+  /** shopFit() on every state message would un-hide the chips and measure them each time: only when the top bar's text
+   *  (names, status, viewers, the "+N") is not what it was, and now and then for what the text doesn't tell (fonts). */
+  function shopFitIfNeeded(bar) {
+    var sig = bar.textContent, now = Date.now();
+    if (sig === shopFitSig && now - shopFitAt < 2000) return;
+    shopFit();
+    shopFitSig = bar.textContent;
+    shopFitAt = now;
+  }
   function shopSay(text, near) {
     var msg = shopPanel.querySelector('.shop-msg');
     if (!shopPanel.hidden) { msg.textContent = text; return; }
@@ -503,7 +525,8 @@
     shopBuild(bar);
     shopLast = shop;
     var none = !shop || !shop.devices.length;
-    shopBar.hidden = shopBtn.hidden = none;
+    setHidden(shopBar, none);
+    setHidden(shopBtn, none);
     if (none) { openShopPanel(false); return; }
     // A Home Assistant icon ("mdi:saw-blade") comes with its path (checked by the server: path characters
     // only); drawn filled, the inline style beating the generic svg rules (fill: none)
@@ -519,10 +542,15 @@
       var q0 = shopPresetPending[pid], e0 = shop.devices.filter(function (x) { return x.entity === pid; })[0];
       if (!e0 || now > q0.until || e0.preset === q0.preset) delete shopPresetPending[pid];
     }
+    // The same as the last time (the messages come 5-10 times a second, this changes every few seconds): only the fit
+    var sig = JSON.stringify([shop, shopPending, shopPresetPending]);
+    if (sig === shopSig) { shopFitIfNeeded(bar); return; }
+    shopSig = sig;
     var shape = JSON.stringify(shop.devices.map(function (d) { return [d.entity, d.name, d.icon, d.presets || []]; }));
     var list = shopPanel.querySelector('.shop-devs');
     if (shape !== shopShape) {
       shopShape = shape;
+      shopFitAt = 0;   // the chips are new: fit them now
       var wasOpen = !shopPanel.hidden;
       shopBar.innerHTML = shop.devices.map(function (d) {
         var chip = '<button type="button" class="shop-chip" data-entity="' + esc(d.entity) + '">' + shopIcon(d.icon)
@@ -589,7 +617,7 @@
     if (shop.error) msg.textContent = shop.error.charAt(0).toUpperCase() + shop.error.slice(1) + '.';
     else if (msg.getAttribute('data-ha')) msg.textContent = '';
     msg.setAttribute('data-ha', shop.error ? '1' : '');
-    shopFit();
+    shopFitIfNeeded(bar);
   };
 
   // ---- What an air-quality value means, in a popup on the ring (hover, focus, or a tap on a phone).
@@ -752,7 +780,11 @@
     if (hasPop(el)) showGaugePop(el); else hideGaugePop();
   });
   document.addEventListener('keydown', function (e) { if (e.key === 'Escape') hideGaugePop(); });
-  addEventListener('scroll', hideGaugePop, true);
+  // Only the scrolling of the page or of what holds the ring: the G-code list following a job and the
+  // consoles scroll all the time, elsewhere on the page (tooltip.js does the same)
+  addEventListener('scroll', function (e) {
+    if (gaugePop && (e.target === document || (e.target.contains && e.target.contains(gaugePop.el)))) hideGaugePop();
+  }, true);
   addEventListener('resize', hideGaugePop);
 
   // The temperature and humidity, each after its icon (a thermometer, a drop), joined by `sep`
@@ -914,9 +946,9 @@
     if (!viewBtn || !v || !v.list) return;
     viewLast = v;
     var n = v.list.length;
-    viewBtn.hidden = false;
-    viewBtn.querySelector('span').textContent = n;
-    viewBtn.setAttribute('aria-label', n + (n === 1 ? ' browser has' : ' browsers have') + ' the app open');
+    setHidden(viewBtn, false);
+    setText(viewBtn.querySelector('span'), String(n));
+    setAttr(viewBtn, 'aria-label', n + (n === 1 ? ' browser has' : ' browsers have') + ' the app open');
     if (!viewPanel.hidden) viewPanel.querySelector('.viewer-list').innerHTML = window.viewerRows(v);
   };
 

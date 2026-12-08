@@ -25,7 +25,18 @@ let jobStart = null;
 let wasRunning = false;
 let bedOffset = null;   // work - machine, measured while idle (see the bed in onState)
 
+/** Write text only when it differs: state updates come 5-10 times a second, mostly with the same values,
+ *  and every write makes the browser re-check styles (and tooltip.js's MutationObserver run again). */
+function setText(el, text) {
+  if (el.textContent !== text) el.textContent = text;
+}
+function setTitle(el, text) {
+  if (el.title !== text) el.title = text;
+}
+
 // ---------------------------------------------------------------- DRO
+
+let droValues = [];   // the value spans of the axes shown, in order
 
 function renderDro() {
   const vals = state[coordMode] || [];
@@ -36,10 +47,11 @@ function renderDro() {
   if (dro.childElementCount !== shown.length) {
     dro.innerHTML = shown.map((a) =>
       `<div class="axis"><span class="name">${a}</span><span class="value">0</span></div>`).join('');
+    droValues = [...dro.querySelectorAll('.value')];
   }
   shown.forEach((a, k) => {
     const v = vals[AXES.indexOf(a)] || 0;
-    dro.children[k].querySelector('.value').textContent = v.toFixed(decimals);
+    setText(droValues[k], v.toFixed(decimals));
   });
 }
 
@@ -60,27 +72,31 @@ function fmtDuration(sec) {
   return (h ? h + ':' + String(m).padStart(2, '0') : m) + ':' + String(s).padStart(2, '0');
 }
 
+// Times are formatted with these, made once (the same as toLocaleTimeString with these options)
+const fmtHourMin = new Intl.DateTimeFormat([], { hour: '2-digit', minute: '2-digit' });
+const fmtClock = new Intl.DateTimeFormat([], { hour: 'numeric', minute: 'numeric', second: 'numeric' });
+let shownBarWidth = '';   // what the job bar's width was last set to
+
 function renderInfo() {
   const s = state;
   // The status pill in the top bar is drawn by system-ui.js, as on every page
   const file = s.program_name || s.file || '';
-  $('fileName').textContent = file || 'No program loaded';
-  $('fileName').title = file;
+  setText($('fileName'), file || 'No program loaded');   // wraps in full: no title needed
 
-  $('feed').textContent = Math.round(s.feed || 0);
-  $('feedUnit').textContent = s.units === 'in' ? 'in/min' : 'mm/min';
-  $('spindle').textContent = Math.round(s.spindle || 0);
-  $('tool').textContent = s.tool ?? '–';
-  $('toolName').textContent = [s.tool_name, toolShown].filter(Boolean).join(' · ');
-  $('toolName').title = $('toolName').textContent;
-  $('coordsys').textContent = s.coordsys || '–';
+  setText($('feed'), String(Math.round(s.feed || 0)));
+  setText($('feedUnit'), s.units === 'in' ? 'in/min' : 'mm/min');
+  setText($('spindle'), String(Math.round(s.spindle || 0)));
+  setText($('tool'), String(s.tool ?? '–'));
+  updateToolShape();   // also writes the tool name, with the size drawn for it
+  setText($('coordsys'), s.coordsys || '–');
 
   const total = s.line_count || codeLines.length || 0;
   const line = s.line || 0;
   const pct = total ? Math.min(100, Math.max(0, (line / total) * 100)) : 0;
-  $('lineInfo').textContent = total ? `${line} / ${total}` : '– / –';
-  $('pctInfo').textContent = pct.toFixed(pct < 10 ? 1 : 0) + ' %';
-  $('jobBar').style.width = pct + '%';
+  setText($('lineInfo'), total ? `${line} / ${total}` : '– / –');
+  setText($('pctInfo'), pct.toFixed(pct < 10 ? 1 : 0) + ' %');
+  const barWidth = pct.toFixed(2) + '%';
+  if (barWidth !== shownBarWidth) $('jobBar').style.width = shownBarWidth = barWidth;
 
   // Remaining: TNG's own estimate when available, else extrapolate from the
   // progress made since we started watching this job.
@@ -89,17 +105,15 @@ function renderInfo() {
     const elapsed = (s.server_time ?? Date.now() / 1000) - jobStart.time;
     remain = elapsed * (100 - pct) / (pct - jobStart.pct);
   }
-  $('remainInfo').textContent = s.running ? fmtDuration(remain) : '–';
+  setText($('remainInfo'), s.running ? fmtDuration(remain) : '–');
   // Since the job started (pauses included); the server keeps the start time.
   const started = s.running && typeof s.job_started === 'number' ? s.job_started : null;
-  $('startInfo').textContent = started
-    ? new Date(started * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '–';
-  $('elapsedInfo').textContent = started ? fmtDuration((s.server_time ?? Date.now() / 1000) - started) : '–';
+  setText($('startInfo'), started ? fmtHourMin.format(new Date(started * 1000)) : '–');
+  setText($('elapsedInfo'), started ? fmtDuration((s.server_time ?? Date.now() / 1000) - started) : '–');
 
-  updateToolShape();
-  $('updateInfo').textContent = s.bridge_online
-    ? new Date((s.server_time ?? Date.now() / 1000) * 1000).toLocaleTimeString()
-    : 'bridge offline';
+  setText($('updateInfo'), s.bridge_online
+    ? fmtClock.format(new Date((s.server_time ?? Date.now() / 1000) * 1000))
+    : 'bridge offline');
 }
 
 // ---------------------------------------------------------------- G-code listing (virtualized)
@@ -133,6 +147,21 @@ function highlight(line) {
   return out + esc(line.slice(last));
 }
 
+// The highlighted text of the lines drawn lately (by index; emptied when the program changes)
+const highlighted = new Map();
+
+function highlightLine(i) {
+  let html = highlighted.get(i);
+  if (html === undefined) {
+    if (highlighted.size > 1000) highlighted.clear();
+    html = highlight(codeLines[i]);
+    highlighted.set(i, html);
+  }
+  return html;
+}
+
+const rowClass = (n) => n === activeLine ? 'row active' : n < activeLine ? 'row done' : 'row';
+
 function renderCode(force = false) {
   if (!codeLines.length) {
     rowsEl.innerHTML = `<div class="code-empty">${programLoading ? 'Loading program…' : 'No program loaded'}</div>`;
@@ -140,14 +169,26 @@ function renderCode(force = false) {
     return;
   }
   const top = codeEl.scrollTop, h = codeEl.clientHeight;
-  const first = Math.max(0, Math.floor(top / ROW_H) - OVERSCAN);
-  const last = Math.min(codeLines.length, Math.ceil((top + h) / ROW_H) + OVERSCAN);
-  if (!force && first === rendered.first && last === rendered.last && activeLine === rendered.active) return;
+  // The rows drawn stay while the visible ones are well inside them: following a running job then only
+  // changes the classes of the rows between the old and the new active line, and rebuilds every
+  // OVERSCAN / 2 lines instead of with every line.
+  const seenFirst = Math.floor(top / ROW_H), seenLast = Math.ceil((top + h) / ROW_H);
+  if (!force && rendered.first >= 0 && rowsEl.childElementCount === rendered.last - rendered.first
+      && (rendered.first === 0 || seenFirst - rendered.first >= OVERSCAN / 2)
+      && (rendered.last === codeLines.length || rendered.last - seenLast >= OVERSCAN / 2)) {
+    if (activeLine !== rendered.active) {
+      const from = Math.max(rendered.first + 1, Math.min(rendered.active, activeLine));
+      const to = Math.min(rendered.last, Math.max(rendered.active, activeLine));
+      for (let n = from; n <= to; n++) rowsEl.children[n - 1 - rendered.first].className = rowClass(n);
+      rendered.active = activeLine;
+    }
+    return;
+  }
+  const first = Math.max(0, seenFirst - OVERSCAN);
+  const last = Math.min(codeLines.length, seenLast + OVERSCAN);
   let html = '';
   for (let i = first; i < last; i++) {
-    const n = i + 1;
-    const cls = n === activeLine ? 'row active' : n < activeLine ? 'row done' : 'row';
-    html += `<div class="${cls}"><span class="ln">${n}</span><span class="code-text">${highlight(codeLines[i])}</span></div>`;
+    html += `<div class="${rowClass(i + 1)}"><span class="ln">${i + 1}</span><span class="code-text">${highlightLine(i)}</span></div>`;
   }
   rowsEl.style.transform = `translateY(${first * ROW_H}px)`;
   rowsEl.innerHTML = html;
@@ -244,7 +285,7 @@ let programToolsCam = '';
  *  standard marker. Turned off in Settings: always the standard marker. */
 function updateToolShape() {
   const view = state.tool_view || { enabled: true, cam: 'fusion' };
-  if (!view.enabled) { viewer.setToolShape(null); return; }
+  if (!view.enabled) { viewer.setToolShape(null); renderToolName(); return; }
   if (!programTools || programToolsCam !== view.cam) {
     programTools = parseTools(codeLines, view.cam);
     programToolsCam = view.cam;
@@ -271,11 +312,19 @@ function updateToolShape() {
   // Say which size is drawn and where it came from, so a wrong one can be spotted.
   const unit = viewer.programInches ? 'in' : 'mm';
   toolShown = shape?.d > 0 ? `Ø${+shape.d.toFixed(3)} ${unit} (${from})` : '';
-  $('toolName').textContent = [state.tool_name, toolShown].filter(Boolean).join(' · ');
+  renderToolName();
+}
+
+function renderToolName() {
+  const text = [state.tool_name, toolShown].filter(Boolean).join(' · ');
+  setText($('toolName'), text);
+  setTitle($('toolName'), text);
 }
 
 function showProgram(text) {
   codeLines = text ? text.replace(/\r?\n$/, '').split(/\r?\n/) : [];
+  highlighted.clear();
+  rendered = { first: -1, last: -1, active: -1 };   // the rows drawn are of the old program
   programTools = null;
   updateToolShape();
   $('codeSpacer').style.height = codeLines.length * ROW_H + 'px';
@@ -287,7 +336,7 @@ function showProgram(text) {
 async function loadProgram(id) {
   programId = id;
   const started = performance.now();
-  const req = (programLoading = fetch('/api/program', { cache: 'no-store' }).then((r) => r.json()));
+  const req = (programLoading = fetch('/api/program', { cache: 'no-cache' }).then((r) => r.json()));
   codeLines = [];
   renderCode(true);
   try {
@@ -359,6 +408,8 @@ function camShowFps(fps, idleMs) {
   if (idleMs > 10000 && camStream) { camStream(); camFailed('no frame for 10 s'); }
 }
 
+const CAM_PANEL_FPS = 5;   // the small panel needs no more frames than this; full screen gets every one
+
 function camStart() {
   clearTimeout(camRetry);
   camRetry = null;
@@ -366,7 +417,8 @@ function camStart() {
   camOpened = Date.now();
   camImg.hidden = false;
   camFps.hidden = true;
-  camStream = playMjpeg(camImg, `/api/camera.mjpg?cam=${camPick}&t=${camOpened}`,
+  const rate = document.fullscreenElement === camPanel ? '' : `&fps=${CAM_PANEL_FPS}`;
+  camStream = playMjpeg(camImg, `/api/camera.mjpg?cam=${camPick}${rate}&t=${camOpened}`,
     { onFps: camShowFps, onFail: camFailed });
 }
 
@@ -502,6 +554,7 @@ document.addEventListener('fullscreenchange', () => {
   $('camFullBtn').textContent = full ? 'Exit full screen' : 'Full';
   $('camFullBtn').title = full ? 'Back to the dashboard (Esc)' : 'Full screen';
   camToggle.hidden = full;
+  if (camStream) camStart();   // full screen asks for every frame, the panel for fewer
 });
 // Don't keep a video stream running from the Pi for a background tab.
 document.addEventListener('visibilitychange', camSync);
@@ -1401,6 +1454,7 @@ function connectionLost(why) {
 }
 
 function connect() {
+  if (resting) return;
   es?.close();
   lastMessage = Date.now();  // give the new connection time before the watchdog judges it
   es = new EventSource('/api/events?' + viewerQuery('dashboard'));
@@ -1416,8 +1470,9 @@ function connect() {
   };
   es.onopen = () => {
     log.debug('live connection open');
-    // After a server restart the old camera stream is dead: reopen it.
-    if (camShouldStream()) camStart();
+    // After a server restart the old camera stream is dead: reopen it (not one that visibilitychange
+    // has just opened as the tab came back).
+    if (camShouldStream() && !camStream) camStart();
   };
   es.onerror = () => {
     if (me !== es) return;
@@ -1436,6 +1491,41 @@ setInterval(() => {
   connect();
 }, 1000);
 
+// A tab that stays hidden doesn't need the stream (about 10 updates a second, each rendered): after a
+// while it is closed, and the tab only reports in every few seconds, so that it still counts as open
+// (observatory/viewers.py). Coming back reconnects at once; the first update carries the whole state.
+const HIDDEN_AFTER_MS = 60000;
+const RESTING_POLL_MS = 5000;
+let resting = false;       // the live connection is closed because the tab has been hidden for a while
+let restTimer = null;      // until the tab has been hidden for HIDDEN_AFTER_MS, then the polling
+let restRun = 0;           // which stretch of resting the polling belongs to
+
+function restPoll(run) {
+  if (!resting || run !== restRun) return;
+  fetch('/api/state?' + viewerQuery('dashboard'), { cache: 'no-store', signal: AbortSignal.timeout?.(4000) })
+    .then((r) => r.text())
+    .catch(() => { /* the server is away: the next one tries again */ })
+    .finally(() => { if (resting && run === restRun) restTimer = setTimeout(restPoll, RESTING_POLL_MS, run); });
+}
+
+function watchHidden() {
+  clearTimeout(restTimer);
+  if (document.visibilityState === 'hidden') {
+    restTimer = setTimeout(() => {
+      resting = true;
+      es?.close();   // (no error event follows)
+      es = null;
+      log.debug('tab hidden: live connection closed');
+      restPoll(++restRun);
+    }, HIDDEN_AFTER_MS);
+  } else if (resting) {
+    resting = false;
+    log.debug('tab visible again: live connection reopened');
+    connect();
+  }
+}
+document.addEventListener('visibilitychange', watchHidden);
+
 try {
   const tab = localStorage.getItem('cncTab');
   if (tab === 'console') setTab(tab);   // (a 'settings' tab from before: Settings is its own page now)
@@ -1445,3 +1535,4 @@ initSystem();
 renderDro();
 renderCode(true);
 connect();
+watchHidden();   // a tab opened in the background rests too

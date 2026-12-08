@@ -288,7 +288,7 @@ function drawDetail(box, j) {
   ].filter(Boolean);
   const live = j.outcome === 'running';
   box.innerHTML = `
-    <div class="hist-kvs">${rows.map(([k, v]) => `<div class="kv"><span>${esc(k)}</span><b title="${esc(v)}">${esc(v)}</b></div>`).join('')}</div>
+    <div class="hist-kvs">${rows.map(([k, v]) => `<div class="kv"><span>${esc(k)}</span><b>${esc(v)}</b></div>`).join('')}</div>
     <div class="hist-charts"></div>
     ${j.timelapse_ok ? `<div class="hist-tl"><video controls preload="none" playsinline src="/api/history/timelapse?id=${encodeURIComponent(j.id)}"></video>
       <a class="vbtn text" href="/api/history/timelapse?id=${encodeURIComponent(j.id)}" download>Download the timelapse</a></div>` : ''}
