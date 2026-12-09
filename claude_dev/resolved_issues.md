@@ -2,6 +2,14 @@
 
 Findings from `audit-2026-12-07.md` that have been fixed. Each entry was moved here from the audit file unchanged, with a resolution note added at the top.
 
+- [x] **A save's result message appears under whichever control was used last, not the one that saved** `bug` · low · effort S · verified
+  - Resolution (2026-12-09): web/settings.js: settingsSave, airCheck, tgTest, MQTT check, Telegram refresh and detailed logging take the anchor when the action starts and pass it to setMessage.
+  - Where: [web/settings.js:34](../web/settings.js#L34), [web/settings.js:87-101](../web/settings.js#L87-L101), [web/settings.js:24-32](../web/settings.js#L24-L32)
+  - Evidence: setMessage(text, kind, at = anchor) reads the module-level `anchor` when the response arrives. Document capture listeners move `anchor` on every pointerdown, change and keydown in any .set-card. If the user clicks in another card while a save is in flight (e.g. an MQTT save, or an HA save followed by airCheck), 'Saved.' or the error appears in the wrong card.
+  - Impact: Results, including errors, can be shown next to the wrong setting.
+  - Fix: Capture `const at = anchor;` at the start of settingsSave (and airCheck, tgTest, logDebug) and pass it to setMessage.
+  - Verifier: setMessage(text, kind, at = anchor) at settings.js:34 reads the module-level anchor when the call runs. The capture listeners at 24-32 move anchor on every pointerdown, change or keydown in a .set-card, and settingsSave (87-101) awaits the fetch before calling setMessage. A click in another card while a save is in flight therefore moves the result.
+  - ID: `settings-system-ui/22-message-anchor-race`
 - [x] **Rescan reports the old 'N cameras found' as OK when the server can't be reached** `bug` · low · effort S · verified
   - Resolution (2026-12-09): web/settings.js: Rescan checks settingsLoad's result and builds its message from d.cameras instead of the page text.
   - Where: [web/settings.js:108-111](../web/settings.js#L108-L111), [web/settings.js:76-85](../web/settings.js#L76-L85)
