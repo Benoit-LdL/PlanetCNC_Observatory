@@ -2,6 +2,14 @@
 
 Findings from `audit-2026-12-07.md` that have been fixed. Each entry was moved here from the audit file unchanged, with a resolution note added at the top.
 
+- [x] **Camera and shop-device lists are saved whole from the copy the page last loaded, so concurrent or fast edits overwrite each other** `standards` · low · effort M · verified
+  - Resolution (2026-12-09): web/settings.js, observatory/{settings,bridge,handler}.py: camera and shop list saves run one at a time (listSave) and Settings reloads when the state's new settings_rev shows a save from another browser.
+  - Where: [web/settings.js:177-182](../web/settings.js#L177-L182), [web/settings.js:655-661](../web/settings.js#L655-L661), [web/settings.js:744-763](../web/settings.js#L744-L763), [observatory/handler.py:942-944](../observatory/handler.py#L942-L944)
+  - Evidence: camSave and shopSave send the full camera_list or shop_devices built from camList or shopDevices as last loaded. The Settings page never reloads when another browser saves (the server bumps state_seq for that, but this page only polls /api/state for the top bar). Two quick 'Move up' clicks both start from the same pre-save list, with no in-flight guard, and the responses can come back in either order.
+  - Impact: A rename in another browser is undone by any camera or device change here; quick repeated clicks can produce an order other than the one intended.
+  - Fix: Disable the list's buttons while a save is in flight (or queue saves), and reload settings when the state shows a settings change (e.g. expose a settings_seq in state and call settingsLoad when it changes, skipping forms being typed in).
+  - Verifier: camSave (177-182) and shopSave (655-661) send whole lists built from camList and shopDevices, which change only in renderSettings after a response (134, 591). There is no in-flight guard. Two quick 'up' clicks on the same row (751-760) send the same swap twice, so one intended move is lost. handler.py:942-944 bumps state_seq, but the Settings page only uses followState(systemOnState) (928) and never reloads its settings.
+  - ID: `settings-system-ui/9-whole-list-lost-update`
 - [x] **maintenance.js builds its own copy of dialog.js's dialog, and asks for numbers with a plain text field** `cleanup` · low · effort M · verified
   - Resolution (2026-12-09): web/dialog.js: new form() (content, onOk, extra buttons), aria-labelledby on every dialog, inputmode on askText; web/maintenance.js: editTask uses form(), counter/tool prompts use inputmode decimal.
   - Where: [web/maintenance.js:186-264](../web/maintenance.js#L186-L264), [web/dialog.js:25-81](../web/dialog.js#L25-L81), [web/maintenance.js:156-178](../web/maintenance.js#L156-L178)
