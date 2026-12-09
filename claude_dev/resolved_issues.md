@@ -2,6 +2,14 @@
 
 Findings from `audit-2026-12-07.md` that have been fixed. Each entry was moved here from the audit file unchanged, with a resolution note added at the top.
 
+- [x] **The fake Telegram keeps every photo and timelapse in memory forever; 'Clear' doesn't free them** `optimization` · low · effort S · verified
+  - Resolution (2026-12-09): dev/fake_telegram.py: keeps only the last 200 messages with their files, trims UPDATES below the getUpdates offset, Clear also frees FILES.
+  - Where: [dev/fake_telegram.py:23-27](../dev/fake_telegram.py#L23-L27), [dev/fake_telegram.py:124-127](../dev/fake_telegram.py#L124-L127), [dev/fake_telegram.py:168-170](../dev/fake_telegram.py#L168-L170)
+  - Evidence: FILES[m['id']] stores the bytes of every sendPhoto and sendAnimation (the job-end timelapse is several MB; progress messages carry photos). Nothing ever removes entries. 'clear' only runs MESSAGES.clear(). MESSAGES and UPDATES also grow without limit, though /dev/chat serves only the last 200.
+  - Impact: A dev session left running with the demo job looping grows the fake's memory by megabytes per job, indefinitely.
+  - Fix: Keep only the last ~200 messages (as the page shows), drop FILES entries whose message is dropped or cleared, and trim UPDATES below the last offset requested by getUpdates, as Telegram does.
+  - Verifier: FILES (line 25) is filled at lines 124-127 for every send* that carries a file, and nothing ever deletes from it. The 'clear' branch (168-170) only runs MESSAGES.clear(). UPDATES only gets appends (line 40), and /dev/chat serves the last 200 messages (line 89). The impact is limited to dev mode. integrations/22-telegram-file-in-memory is about the real Telegram module, not this fake.
+  - ID: `repo-dev-tooling/14-fake-telegram-unbounded-memory`
 - [x] **The vcgencmd throttled bits are decoded in three places** `cleanup` · low · effort S · verified
   - Resolution (2026-12-09): observatory/pi.py, web/nav.js: new pi.power_status decodes the throttled flags once (state.system.power); nav.js reads it, power_text and the log warning reuse it.
   - Where: [observatory/pi.py:71-78](../observatory/pi.py#L71-L78), [observatory/pi.py:206-212](../observatory/pi.py#L206-L212), [web/nav.js:57-66](../web/nav.js#L57-L66)
