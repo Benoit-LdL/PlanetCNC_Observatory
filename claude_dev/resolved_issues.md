@@ -2,6 +2,14 @@
 
 Findings from `audit-2026-12-07.md` that have been fixed. Each entry was moved here from the audit file unchanged, with a resolution note added at the top.
 
+- [x] **The history chart popup (.hist-tip) has its own style instead of .help-pop, and works only with a pointer** `standards` · low · effort S · verified
+  - Resolution (2026-12-09): web/history.js + web/style.css: .hist-tip is now a .help-pop (only its placement is its own), bars with a value are focusable and show the tip on focus, the line chart reads with arrow keys, SVG roles fixed.
+  - Where: [web/history.js:178-202](../web/history.js#L178-L202), [web/history.js:361-371](../web/history.js#L361-L371), [web/style.css:1563-1566](../web/style.css#L1563-L1566), [web/style.css:936-939](../web/style.css#L936-L939)
+  - Evidence: .hist-tip: radius 8px, 12px font, fixed 180px width, a different shadow. .help-pop: radius 12px, 13px font, max-content up to 320px. Bar values appear only on pointerenter on SVG <g> elements; the line-chart readout only on pointermove over a <rect>. Nothing is focusable and there's no text/table alternative apart from aria-label.
+  - Impact: Inconsistent with the owner's rule that hover/tap info uses the app's popup style. Keyboard and screen-reader users can't read the values per week, month or sample.
+  - Fix: Give the tip the .help-pop class (keeping its absolute positioning), or share the CSS variables. Make the bars focusable (tabindex=0 with an aria-label giving the value) and show the same tip on focus.
+  - Verifier: history.js:178-202 builds a .hist-tip shown on pointerenter of SVG <g>, and 361-371 line-chart readout on pointermove over the hit rect; nothing focusable. style.css:1563-1565 .hist-tip (8px radius, 12px, 180px width, 0 2px 8px shadow) differs from .help-pop at 936-939 (12px radius, 13px, max-content up to 320px), which tooltip.js also uses. Note pointer events do fire on touch taps, so the gap is keyboard/screen reader, as the impact says.
+  - ID: `tune-outline-history-js/8-history-tip-own-popup`
 - [x] **Each camera viewer copies every frame twice to add the multipart header** `optimization` · low · effort S · verified
   - Resolution (2026-12-09): observatory/handler.py: new _send_parts() sends header, jpeg and trailer with one sendmsg (joined only where sendmsg is missing, i.e. Windows dev), so no per-viewer frame copies.
   - Where: [observatory/handler.py:1514-1518](../observatory/handler.py#L1514-L1518)
