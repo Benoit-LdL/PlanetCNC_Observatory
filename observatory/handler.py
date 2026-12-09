@@ -431,6 +431,10 @@ class Handler(BaseHTTPRequestHandler):
             if self._require_writer():
                 self._logs_level()
             return
+        if path not in BRIDGE_PATHS:   # not a route: a page's typo is a 404, not a bridge with a wrong token
+            self.close_connection = True  # the request body was not read
+            self._json(404, {"error": "not found"})
+            return
         if not self._bridge_authorized():
             client = self.client_address[0]
             if client not in REJECTED_BRIDGES:
@@ -475,8 +479,6 @@ class Handler(BaseHTTPRequestHandler):
             log_bridge.info("program received: %s (%d lines, %.0f KB, id %s)", name or "(none)",
                             text.count("\n") + (1 if text and not text.endswith("\n") else 0), len(text) / 1024, pid)
             self._json(200, {"ok": True, "program_id": pid})
-        else:
-            self._json(404, {"error": "not found"})
 
     def _require_writer(self):
         """Check for anything that changes the machine or the Pi (E-stop, uploads, settings, updates)."""
