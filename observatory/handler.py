@@ -1750,6 +1750,22 @@ class Handler(BaseHTTPRequestHandler):
                        "text/plain")
         return cam
 
+    def _send_parts(self, parts):
+        """Send byte strings as one write without joining them: a camera frame is shared by every viewer,
+        and joining would copy it twice per viewer and frame. sendmsg() is missing on Windows (dev): there
+        the parts are joined."""
+        if not hasattr(self.connection, "sendmsg"):
+            self.wfile.write(b"".join(parts))
+            return
+        views = [memoryview(p) for p in parts]
+        while views:
+            sent = self.connection.sendmsg(views)
+            while views and sent >= len(views[0]):
+                sent -= len(views[0])
+                views.pop(0)
+            if views and sent:
+                views[0] = views[0][sent:]
+
     def _camera_stream(self):
         cam = self._camera()
         if cam is None:
@@ -1781,8 +1797,8 @@ class Handler(BaseHTTPRequestHandler):
                     time.sleep(max(0.0, next_at - time.monotonic()))
                 jpeg, seq = cam.wait_frame(seq, CAMERA_KEEPALIVE)
                 next_at = time.monotonic() + gap
-                self.wfile.write(b"--frame\r\nContent-Type: image/jpeg\r\nContent-Length: %d\r\n\r\n"
-                                 % len(jpeg) + jpeg + b"\r\n")
+                self._send_parts((b"--frame\r\nContent-Type: image/jpeg\r\nContent-Length: %d\r\n\r\n" % len(jpeg),
+                                  jpeg, b"\r\n"))
                 sent += 1
             reason = "the camera was removed in Settings"
         except socket.timeout:
