@@ -43,7 +43,7 @@ export function viewerQuery(page = nav?.dataset.page || '') {
 
 /** The Pi's health (state.system) as rings: CPU, memory, temperature, disk, each with the level
  *  it warns at (amber) and at which it is bad (red), and the power flags from the Pi's firmware. */
-export function piHealth(sys) {
+function piHealth(sys) {
   if (!sys) return null;
   // detail: what the ring shows, in full ("Memory 1.2 of 3.8 GB"), for its popup (topbar-boot.js)
   const ring = (key, label, frac, value, unit, tip, warnAt, errAt, warnWord, errWord) => {
@@ -129,7 +129,7 @@ const fmtFor = (sec) => sec < 90 ? `${Math.round(sec)} s` : sec < 5400 ? `${Math
 /** The air quality (state.air) as rings, a status and the temperature and humidity; null when not set up.
  *  down: {head, text} while nothing is measured (Home Assistant unreachable, the sensor offline, or the data
  *  old), for the alert box that says the air isn't being watched (topbar-boot.js). */
-export function airHealth(air) {
+function airHealth(air) {
   if (!air) return null;
   const vals = air.values || {};
   let worst = 0;
@@ -145,8 +145,6 @@ export function airHealth(air) {
              v, warnAt, errAt };
   });
   const t = vals.temp?.v, h = vals.hum?.v;
-  // Whole degrees and percent, side by side (the menu and the phone card's title)
-  const climate = [t != null ? Math.round(t) + '°' : '', h != null ? Math.round(h) + ' %' : ''].filter(Boolean).join(' ');
   // Readings Home Assistant has as "unavailable" or "unknown": all of them when the sensor is offline
   const keys = Object.keys(vals);
   const missing = keys.filter((k) => vals[k].v == null).map((k) => AIR_NAMES[k] || k);
@@ -163,12 +161,10 @@ export function airHealth(air) {
     : air.age != null && air.stale ? { head: 'Air quality: old data', text: `The last reading is ${fmtFor(air.age)} old.` }
     : offline ? { head: 'Air sensor offline', text: `Home Assistant has had no readings from it${since}. Check its power and Wi-Fi.` }
     : null;
-  const title = `Air quality: ${status.text}` + (t != null ? `\nTemperature ${Math.round(t)} °C` : '')
-    + (h != null ? `\nHumidity ${Math.round(h)} %` : '');
   // When the sensor last reported, on this device's clock (the server sends how long ago): its age stays
   // right in the top bar kept between pages (topbar-boot.js shows it)
   const at = air.reading_age != null ? Date.now() - air.reading_age * 1000 : null;
-  return { gauges, status, climate, title, down, at,
+  return { gauges, status, down, at,
            temp: t != null ? Math.round(t) + '°' : null, hum: h != null ? Math.round(h) + ' %' : null,
            fresh: !air.error && air.age != null && !air.stale && !offline };   // only fresh values raise the alert (topbar-boot.js)
 }

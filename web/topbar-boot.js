@@ -176,7 +176,6 @@
       // The rings explain themselves in a popup (below), instead of a browser tooltip
       for (var k = 0; k < air.gauges.length; k++) {
         var g = air.gauges[k], el = box.querySelector('[data-g="' + g.key + '"]');
-        if (!AIR_INFO[g.key]) continue;
         if (el.tabIndex !== 0) el.tabIndex = 0;
         setAttr(el, 'aria-label', g.tip);
         el.airGauge = g;
@@ -788,13 +787,12 @@
   addEventListener('resize', hideGaugePop);
 
   // The temperature and humidity, each after its icon (a thermometer, a drop), joined by `sep`
-  // (a line break in the narrow menu). The menu kept from an older version may only have the text.
+  // (a line break in the narrow menu).
   var CLIMATE_ICON = {
     temp: '<path d="M14 14.76V3.5a2.5 2.5 0 0 0-5 0v11.26a4.5 4.5 0 1 0 5 0z"/>',
     hum: '<path d="M12 2.69l5.66 5.66a8 8 0 1 1-11.31 0z"/>',
   };
   function climateHtml(air, sep) {
-    if (air.temp === undefined) return esc((air.climate || '').split('\n').join(sep));
     return ['temp', 'hum'].filter(function (k) { return air[k]; }).map(function (k) {
       return '<span class="clim"><svg viewBox="0 0 24 24" aria-hidden="true">' + CLIMATE_ICON[k] + '</svg>' + esc(air[k]) + '</span>';
     }).join(esc(sep));
