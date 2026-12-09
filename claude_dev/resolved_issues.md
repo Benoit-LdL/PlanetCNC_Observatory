@@ -2,6 +2,14 @@
 
 Findings from `audit-2026-12-07.md` that have been fixed. Each entry was moved here from the audit file unchanged, with a resolution note added at the top.
 
+- [x] **setup-sudo.sh run with sudo writes the rule for root and still reports 'Check OK'; the user argument is not validated** `standards` · low · effort S · verified
+  - Resolution (2026-12-09): tools/setup-sudo.sh: user defaults to SUDO_USER, root and names failing ^[a-z_][a-z0-9_-]*$ or id -u are refused, the optional user argument is documented in the header.
+  - Where: [tools/setup-sudo.sh:22-41](../tools/setup-sudo.sh#L22-L41)
+  - Evidence: USER_NAME="${1:-$(id -un)}": under `sudo tools/setup-sudo.sh`, id -un is root, so the rule is written for root and the final `sudo -u root sudo -n -l …` check passes ('Check OK'). The positional user name is not documented in the header and is pasted unchecked into sed and the sudoers line (`sed -i "s/__USER__/$USER_NAME/"`); visudo -c catches syntax errors but not a name like ALL.
+  - Impact: A common mistake leaves the service user without the rule while the script reports success; the System page then says 'not allowed'.
+  - Fix: Default to ${SUDO_USER:-$(id -un)} and refuse root as the target. Validate the name against ^[a-z_][a-z0-9_-]*$ and with `id -u "$USER_NAME"`. Document the optional user argument in the header.
+  - Verifier: Confirmed. setup-sudo.sh:22 defaults to $(id -un), which is root under sudo. The check at :38 then runs `sudo -u root sudo -n -l` and passes, so 'Check OK' is printed. The header (lines 1-12) does not document the user argument. :33 pastes it unvalidated into sed and the sudoers line: a '/' breaks sed, and 'ALL' would pass visudo -c.
+  - ID: `bridge-system/19-setup-sudo-practices`
 - [x] **update.sh reinstalls the bridge on every run and does not guard against being run as root** `standards` · low · effort S · verified with corrections
   - Resolution (2026-12-09): update.sh: bridge files are replaced only when cmp says they differ (no needless bridge reload), prints a restart-TNG hint when bridge_autostart.py or the Expr file changed, refuses to run as root, usage and errors go to stderr.
   - Where: [update.sh:12-65](../update.sh#L12-L65)
