@@ -2,6 +2,14 @@
 
 Findings from `audit-2026-12-07.md` that have been fixed. Each entry was moved here from the audit file unchanged, with a resolution note added at the top.
 
+- [x] **Any unknown POST path is treated as a bridge post: 403 'bad token' and a 'rejected a bridge' warning** `bug` · low · effort S · verified
+  - Resolution (2026-12-09): observatory/handler.py: do_POST answers 404 JSON for any path outside BRIDGE_PATHS before the bridge token check; dropped the dead 404 else.
+  - Where: [observatory/handler.py:273-282](../observatory/handler.py#L273-L282), [observatory/handler.py:316-317](../observatory/handler.py#L316-L317), [observatory/handler.py:229-232](../observatory/handler.py#L229-L232)
+  - Evidence: Any POST not matched earlier falls through to _bridge_authorized(). From another machine, POST /api/typo (or /api/dev/machine outside dev mode) gets 403 {'error': 'bad token'} and logs 'rejected a bridge from <ip>: without --token only a bridge on this machine is accepted'. The 404 at line 316 is reached only by authorised bridges.
+  - Impact: A page calling a missing or renamed endpoint gets a misleading 403 and a bridge warning in the log, which points debugging at the token instead of the route.
+  - Fix: Check that path is /api/state or /api/program before calling _bridge_authorized(); answer every other unknown POST with 404 JSON.
+  - Verifier: Every POST that misses the explicit branches reaches _bridge_authorized() at handler.py:273. From a non-local client it gets 403 'bad token' and the warning, and the 404 at 316-317 is reached only by authorised callers. /api/dev/machine (229) falls through the same way outside dev mode. The warning is logged only once per IP (REJECTED_BRIDGES), but that IP is then also silenced if a real bridge from it is later rejected.
+  - ID: `server-core/7-unknown-post-as-bridge`
 - [x] **The history chart popup (.hist-tip) has its own style instead of .help-pop, and works only with a pointer** `standards` · low · effort S · verified
   - Resolution (2026-12-09): web/history.js + web/style.css: .hist-tip is now a .help-pop (only its placement is its own), bars with a value are focusable and show the tip on focus, the line chart reads with arrow keys, SVG roles fixed.
   - Where: [web/history.js:178-202](../web/history.js#L178-L202), [web/history.js:361-371](../web/history.js#L361-L371), [web/style.css:1563-1566](../web/style.css#L1563-L1566), [web/style.css:936-939](../web/style.css#L936-L939)
