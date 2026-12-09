@@ -2,6 +2,14 @@
 
 Findings from `audit-2026-12-07.md` that have been fixed. Each entry was moved here from the audit file unchanged, with a resolution note added at the top.
 
+- [x] **parse_file is a 300-line function with nested closures and nonlocal state** `cleanup` · low · effort M · verified with corrections
+  - Resolution (2026-12-09): observatory/gcode_meta.py: arc expansion (_arc_points), comment splitting (_split_comments) and the tool list (_tool_list) are module-level functions that can be tested alone, the out lambda is a def; output identical on arc/cycle/unit samples. A full _Reader class was not done: it would slow the hot path for little gain.
+  - Where: [observatory/gcode_meta.py:422-728](../observatory/gcode_meta.py#L422-L728), [observatory/gcode_meta.py:462-465](../observatory/gcode_meta.py#L462-L465), [observatory/gcode_meta.py:698](../observatory/gcode_meta.py#L698)
+  - Evidence: parse_file defines about 30 local state variables, three nested functions (move, arc, comment) that use nonlocal, a G-code dispatch if/elif chain of 30 branches, a canned-cycle branch and the result assembly, all in one function. It also assigns a lambda: `out = lambda v: round(v / k, rnd)` (PEP 8 E731).
+  - Impact: Hard to unit-test any part (arcs, cycles, units) on its own, and hard to keep in step with web/gcode.js, which it claims to mirror.
+  - Fix: Turn it into a _Reader class: state in attributes, methods move/arc/comment/g_word/cycle, and a result() method; or split out _modal(gs) and _result(). Keep the hot path as local-variable-heavy as now, so it gets no slower. Replace the lambda with a def.
+  - Verifier (correction): parse_file does span about 422-728, and the lambda is at line 698. Two details are wrong. Only move() uses nonlocal (line 465): arc() and comment() have no nonlocal statement. The G-code dispatch chain has about 18 branches (if gi in (0,10,20,30) through elif gi in (410,...)), not 30. The finding should say 'three nested functions, one with nonlocal' and 'about 18 branches'.
+  - ID: `feature-backends/21-parse-file-too-long`
 - [x] **The Telegram Chat field opens a digits-only keypad on phones, but group chat ids are negative** `bug` · low · effort S · verified with corrections
   - Resolution (2026-12-09): web/settings.html: removed inputmode="numeric" from the Telegram chat field so the keyboard has a minus key.
   - Where: [web/settings.html:121](../web/settings.html#L121), [observatory/handler.py:811](../observatory/handler.py#L811)
