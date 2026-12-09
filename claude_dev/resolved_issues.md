@@ -2,6 +2,14 @@
 
 Findings from `audit-2026-12-07.md` that have been fixed. Each entry was moved here from the audit file unchanged, with a resolution note added at the top.
 
+- [x] **Enter on a focused Add, Save or Delete button runs the action twice, and Enter on Delete also saves the row** `bug` · low · effort S · verified
+  - Resolution (2026-12-09): web/materials.js: Enter acts only when it comes from an input, with preventDefault, in the rows and the add row.
+  - Where: [web/materials.js:98-101](../web/materials.js#L98-L101), [web/materials.js:149](../web/materials.js#L149)
+  - Evidence: The rows keydown handler clicks the row's Save button on Enter whatever element has focus: `const save = e.key === 'Enter' && e.target.closest('tr[data-name]')?.querySelector('[data-save]'); if (save && !save.disabled) save.click();`. The add row does the same: `$('add').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('addBtn').click(); })`. When focus is already on a button, the browser's own Enter activation fires a second click.
+  - Impact: Two POSTs (two SD writes). After a rename the second delete fails, and the page shows 'Could not save X' although the save worked. Enter on a changed row's Delete both saves it and opens the delete confirmation.
+  - Fix: Act on Enter only when e.target is an input (`e.target.matches('input')`), and call e.preventDefault().
+  - Verifier: materials.js:98-101 clicks Save on Enter whatever has focus, and line 149 clicks Add on Enter; neither calls preventDefault, so a focused button also gets the browser's own click. Both save calls pass the clash check before either one returns, so two POSTs go out. On a rename, the second delete of the old name returns 404 (handler.py:1386), and the page shows 'Could not save'.
+  - ID: `surfacing-rotate-js/6-materials-enter-double-activation`
 - [x] **setup-sudo.sh run with sudo writes the rule for root and still reports 'Check OK'; the user argument is not validated** `standards` · low · effort S · verified
   - Resolution (2026-12-09): tools/setup-sudo.sh: user defaults to SUDO_USER, root and names failing ^[a-z_][a-z0-9_-]*$ or id -u are refused, the optional user argument is documented in the header.
   - Where: [tools/setup-sudo.sh:22-41](../tools/setup-sudo.sh#L22-L41)
