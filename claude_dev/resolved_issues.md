@@ -2,6 +2,14 @@
 
 Findings from `audit-2026-12-07.md` that have been fixed. Each entry was moved here from the audit file unchanged, with a resolution note added at the top.
 
+- [x] **maintenance.js builds its own copy of dialog.js's dialog, and asks for numbers with a plain text field** `cleanup` · low · effort M · verified
+  - Resolution (2026-12-09): web/dialog.js: new form() (content, onOk, extra buttons), aria-labelledby on every dialog, inputmode on askText; web/maintenance.js: editTask uses form(), counter/tool prompts use inputmode decimal.
+  - Where: [web/maintenance.js:186-264](../web/maintenance.js#L186-L264), [web/dialog.js:25-81](../web/dialog.js#L25-L81), [web/maintenance.js:156-178](../web/maintenance.js#L156-L178)
+  - Evidence: editTask writes the same header (dlg-icon, h2, dlg-x) and m3-dlg-foot markup as dialog.js open(), plus its own Enter, close and remove handling. setCounter and setTool use askText, whose input has no type or inputmode, then parse Number(v.replace(',', '.')). Neither dialog sets aria-labelledby on the <dialog>.
+  - Impact: Changes to the dialog's look or behaviour must be made twice. Phones show a full text keyboard to enter hours. Screen readers get dialogs without a name.
+  - Fix: Extend dialog.js open() with `fields: [{id, label, type, inputmode, value, min, max}]` (or a `body` node) that returns the values. Use it for editTask and for the numeric askText calls (inputmode='decimal'). Set aria-labelledby to the h2's id.
+  - Verifier: editTask (maintenance.js:186-264) copies dialog.js open()'s dlg-head/dlg-icon/h2/dlg-x and m3-dlg-foot markup, with its own Enter, Cancel and remove-on-close handling. The dlg-x close itself comes from dialog.js's global listener. setCounter/setTool (156-178) use askText, whose input (dialog.js:48-55) has no type or inputmode, and then parse Number(v.replace(',', '.')). Neither dialog sets aria-labelledby, which dashboard-js/15-a11y-dashboard also reports for dialog.js.
+  - ID: `tune-outline-history-js/18-maintenance-own-dialog`
 - [x] **Compatibility shims that can be retired** `cleanup` · low · effort S · verified with corrections
   - Resolution (2026-12-09): web/theme-boot.js, web/topbar-boot.js, README.md: dropped the matchMedia guards, the addListener fallback and the climate-text fallback; README states the minimum browsers; the one-off localStorage 'theme' cleanup stays (added only 5 days ago).
   - Where: [web/theme-boot.js:10](../web/theme-boot.js#L10), [web/topbar-boot.js:822-823](../web/topbar-boot.js#L822-L823), [web/theme-boot.js:6](../web/theme-boot.js#L6), [web/topbar-boot.js:50](../web/topbar-boot.js#L50), [web/topbar-boot.js:801](../web/topbar-boot.js#L801), [web/topbar-boot.js:842](../web/topbar-boot.js#L842), [web/topbar-boot.js:759-765](../web/topbar-boot.js#L759-L765)
