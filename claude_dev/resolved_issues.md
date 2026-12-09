@@ -2,6 +2,22 @@
 
 Findings from `audit-2026-12-07.md` that have been fixed. Each entry was moved here from the audit file unchanged, with a resolution note added at the top.
 
+- [x] **Each camera viewer copies every frame twice to add the multipart header** `optimization` · low · effort S · verified
+  - Resolution (2026-12-09): observatory/handler.py: new _send_parts() sends header, jpeg and trailer with one sendmsg (joined only where sendmsg is missing, i.e. Windows dev), so no per-viewer frame copies.
+  - Where: [observatory/handler.py:1514-1518](../observatory/handler.py#L1514-L1518)
+  - Evidence: Each viewer thread builds b'--frame...Content-Length: %d\r\n\r\n' % len(jpeg) + jpeg + b'\r\n' for every frame, which makes two new copies of the ~150 KB JPEG before sendall.
+  - Impact: With 3 viewers at 15 fps that is about 13 MB/s of memcpy on the Pi; small, but it grows with each tab.
+  - Fix: Send header, jpeg and trailer without concatenating, e.g. self.connection.sendmsg([header, jpeg, b'\r\n']) (Linux), or write the header and then the jpeg with two wfile.write calls.
+  - Verifier: handler.py:1516-1517 has `header % len(jpeg) + jpeg + b"\r\n"`, which makes two full-size copies of each frame before self.wfile.write (the finding says sendall; the code calls wfile.write, which comes to the same thing). 150 KB x 2 x 15 fps x 3 viewers is about 13.5 MB/s, so the number is plausible. The fix is right.
+  - Merged: 2 reviewers reported this issue. The other reports follow, each in full; read them before fixing, because some add parts this one lacks.
+  - Also reported as `perf-end-to-end/12-mjpeg-server-copies` (in "End-to-end performance on the Pi and in the browser"): **The MJPEG fan-out builds two new copies of every frame for every client** `optimization` · low · effort S · verified
+      - Where: [observatory/handler.py:1517-1518](../observatory/handler.py#L1517-L1518)
+      - Evidence: `self.wfile.write(b"--frame\r\n…Content-Length: %d\r\n\r\n" % len(jpeg) + jpeg + b"\r\n")`: the `header + jpeg` concatenation copies the frame and `+ b"\r\n"` copies it again. Each client thread does this for every frame.
+      - Impact: 2 × ~100 KB × 15 fps = about 3 MB/s of memcpy and allocation per viewer on the Pi. It is small next to the network cost, but free to remove.
+      - Fix: Write the header, the jpeg and the CRLF separately (wfile is unbuffered, so that is 3 send calls), or use `self.connection.sendmsg([header, jpeg, b"\r\n"])`, which keeps the shared bytes object without copying.
+      - Verifier: handler.py:1517-1518: in `b"...%d..." % len(jpeg) + jpeg + b"\r\n"`, % binds first, then each + makes a full copy of the frame, per client thread. wfile is unbuffered (the default wbufsize = 0), so separate writes are a valid fix. socket.sendmsg exists only on Unix, which is fine on the Pi but not in Windows development.
+      - ID: `perf-end-to-end/12-mjpeg-server-copies`
+  - ID: `integrations/21-camera-viewer-copies`
 - [x] **The fake Telegram keeps every photo and timelapse in memory forever; 'Clear' doesn't free them** `optimization` · low · effort S · verified
   - Resolution (2026-12-09): dev/fake_telegram.py: keeps only the last 200 messages with their files, trims UPDATES below the getUpdates offset, Clear also frees FILES.
   - Where: [dev/fake_telegram.py:23-27](../dev/fake_telegram.py#L23-L27), [dev/fake_telegram.py:124-127](../dev/fake_telegram.py#L124-L127), [dev/fake_telegram.py:168-170](../dev/fake_telegram.py#L168-L170)
