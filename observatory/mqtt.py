@@ -29,6 +29,7 @@ from observatory.util import job_name, lan_address
 
 MQTT_KEEPALIVE = 60
 MQTT_TIMEOUT = 10.0
+MQTT_STABLE = 60           # a session that lasted this many seconds counts as having worked (resets the retry delay)
 MQTT_EVERY = (1, 2, 5, 10, 30, 60, 120, 300)   # choices for the update intervals in Settings
 MQTT_REFUSED = {1: "the broker doesn't speak MQTT 3.1.1", 2: "the broker refused the client id",
                 3: "the broker is unavailable", 4: "wrong user name or password",
@@ -259,6 +260,8 @@ class HomeAssistant:
         self.error = ""
         self.base = ""
         self.announced = None         # (device name, base, prefix) the discovery was sent with
+        self.config_topics = set()    # the discovery topics holding a config on the broker, to clear when they go
+        self.system_at = 0.0          # when the system and app values were last read (they change slowly)
         self.sent = {}                # entity key -> (state, attributes json, time sent)
         self.bridge_sent = None
         self.ops = ("", [], [], 0)   # (program id, program_operations(), their first lines, line count)
@@ -305,10 +308,13 @@ class HomeAssistant:
                 self.wake.wait()
                 self.wake.clear()
                 continue
+            started = time.time()
             try:
                 self._session()
                 backoff = 5
             except (OSError, MqttError) as e:
+                if self.connected and time.time() - started > MQTT_STABLE:
+                    backoff = 5    # the session worked for a while: the first retry after this drop is quick
                 error = str(e) or e.__class__.__name__
                 if isinstance(e, socket.gaierror):
                     error = "unknown broker address %s" % SETTINGS["mqtt_host"]
@@ -351,6 +357,8 @@ class HomeAssistant:
                     continue
                 client.keep_alive()
                 self._publish(client)
+            if not self.enabled():   # switched off: take the entities out of Home Assistant too
+                self._clear_configs(client, set(self.config_topics))
             client.publish(status, "offline")   # stopping cleanly: the broker only sends the will on a lost connection
             client.close()
             self.connected = False
@@ -371,6 +379,7 @@ class HomeAssistant:
         """Send the discovery configs, then every value (Home Assistant may have just started)."""
         prefix = SETTINGS["mqtt_prefix"].strip("/")
         device = self._device()
+        topics = set()
         for e in self.entities():
             topic = "%s/%s" % (self.base, e.key)
             config = {"name": e.name, "unique_id": "planetcnc_observatory_%s_%s" % (self.node, e.key),
@@ -382,11 +391,25 @@ class HomeAssistant:
             if e.component == "sensor":
                 config["json_attributes_topic"] = topic + "/attributes"
             config.update(e.extra)
-            client.publish("%s/%s/%s/%s/config" % (prefix, e.component, self.node, e.key), json.dumps(config))
+            config_topic = self._config_topic(prefix, e)
+            client.publish(config_topic, json.dumps(config))
+            topics.add(config_topic)
+        # An empty retained config removes an entity: the ones left out now (no updater, another prefix).
+        gone = {self._config_topic(prefix, e) for e in HA_ENTITIES} - topics
+        self._clear_configs(client, (self.config_topics - topics) | gone)
+        self.config_topics = topics
         client.publish(self.base + "/status", "online")
         self.announced = (SETTINGS["name"], self.base, prefix)
-        self.sent, self.bridge_sent = {}, None
+        self.sent, self.bridge_sent, self.system_at = {}, None, 0.0
         self._publish(client)
+
+    def _config_topic(self, prefix, e):
+        return "%s/%s/%s/%s/config" % (prefix, e.component, self.node, e.key)
+
+    def _clear_configs(self, client, topics):
+        for topic in sorted(topics):
+            client.publish(topic, b"")
+        self.config_topics -= topics
 
     def _publish(self, client):
         if self.announced[0] != SETTINGS["name"]:   # the machine was renamed: tell Home Assistant
@@ -430,7 +453,9 @@ class HomeAssistant:
 
     def _values(self, now):
         """{entity key: (state, attributes)} and the bridge's availability."""
-        _, s = app.HUB.snapshot()
+        s = app.HUB.machine()   # just the machine's fields: snapshot() would run every feature's state function
+        with app.HUB.cond:
+            started = app.HUB.job_started
         online, job = s["bridge_online"], bool(s.get("job"))
         status = ("Offline" if not online else "E-stop" if s.get("estop") else "Paused" if s.get("paused")
                   else "Running" if s.get("running") else "Idle")
@@ -450,12 +475,15 @@ class HomeAssistant:
             "operation_progress": (_r(max(0.0, min(100.0, 100.0 * (line - op[3]) / max(1, op[4] - op[3]))))
                                    if op else None, None),
             "time_left": (_r(left / 60.0) if job and left is not None and left >= 0 else None, None),
-            "job_time": (_r((now - s["job_started"]) / 60.0) if job and s.get("job_started") else None, None),
+            "job_time": (_r((now - started) / 60.0) if job and started else None, None),
             "tool": (("T%d" % tool + (" " + s["tool_name"] if s.get("tool_name") else "")) if tool else None,
                      {"number": tool, "diameter": s.get("tool_diameter") or None}),
             "spindle": (_r(s.get("spindle") or 0, 0), None),
             "feed": (_r((s.get("feed") or 0) * inch, 0), None),
         }
+        if now - self.system_at < SETTINGS["mqtt_system_every"] - 0.5:   # not due yet: _publish skips these
+            return v, "online" if online else "offline"
+        self.system_at = now
         sys_ = (app.SYSTEM.latest if app.SYSTEM else None) or {}
         net, when = self.network
         if now - when >= max(5, SETTINGS["mqtt_system_every"] - 1):

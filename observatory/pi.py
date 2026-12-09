@@ -254,11 +254,17 @@ def power_text(t):
             else "Power OK")
 
 
+_BOOT = []   # the kernel's boot time, read once: it doesn't change until the next boot
+
+
 def boot_time():
+    if _BOOT:
+        return _BOOT[0]
     for line in read_text(PROC_STAT).splitlines():
         if line.startswith("btime "):
             try:
-                return int(line.split()[1])
+                _BOOT.append(int(line.split()[1]))
+                return _BOOT[0]
             except (ValueError, IndexError):
                 break
     up = ((app.SYSTEM.latest if app.SYSTEM else None) or {}).get("uptime")
