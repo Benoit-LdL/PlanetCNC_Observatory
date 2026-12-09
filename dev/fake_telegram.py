@@ -25,12 +25,16 @@ UPDATES = []              # what getUpdates hands out: {"update_id", "message" |
 FILES = {}                # message id -> (content type, bytes): photos and timelapses
 COMMANDS = []             # the bot's command menu (setMyCommands)
 COUNTER = {"msg": 0, "update": 0, "seq": 0}
+KEEP = 200                # messages kept (the page shows this many); older ones go, with their files
 
 
 def _add(**m):
     COUNTER["msg"] += 1
     m.update(id=COUNTER["msg"], t=time.strftime("%H:%M:%S"))
     MESSAGES[m["id"]] = m
+    while len(MESSAGES) > KEEP:
+        FILES.pop(next(iter(MESSAGES)), None)
+        del MESSAGES[next(iter(MESSAGES))]
     COUNTER["seq"] += 1
     return m
 
@@ -86,7 +90,7 @@ class Handler(BaseHTTPRequestHandler):
             self._send(200, PAGE.encode("utf-8"), "text/html; charset=utf-8")
         elif self.path.startswith("/dev/chat"):
             with LOCK:
-                self._send(200, {"seq": COUNTER["seq"], "messages": list(MESSAGES.values())[-200:], "commands": COMMANDS})
+                self._send(200, {"seq": COUNTER["seq"], "messages": list(MESSAGES.values()), "commands": COMMANDS})
         elif self.path.startswith("/dev/file/"):
             f = FILES.get(int(self.path.rsplit("/", 1)[1] or 0))
             self._send(200, f[1], f[0]) if f else self._send(404, b"", "text/plain")
@@ -106,6 +110,7 @@ class Handler(BaseHTTPRequestHandler):
         if method == "getUpdates":
             offset, wait = int(fields.get("offset") or 0), min(float(fields.get("timeout") or 0), 25)
             with LOCK:
+                UPDATES[:] = [u for u in UPDATES if u["update_id"] >= offset]   # confirmed by the offset, as in Telegram
                 LOCK.wait_for(lambda: any(u["update_id"] >= offset for u in UPDATES), timeout=wait)
                 self._ok([u for u in UPDATES if u["update_id"] >= offset])
             return
@@ -167,6 +172,7 @@ class Handler(BaseHTTPRequestHandler):
                                                "message": {"message_id": m["id"], "chat": dict(USER, type="private")}})
             elif what == "clear":
                 MESSAGES.clear()
+                FILES.clear()
                 COUNTER["seq"] += 1
         self._send(200, {"ok": True})
 
