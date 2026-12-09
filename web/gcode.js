@@ -20,8 +20,9 @@ function stripComments(line) {
 }
 
 /**
- * Run the program, calling emit(from, to, isRapid, row) for every straight move (arcs are split
- * into short chords); row is the move's line, 0-based. Returns true if the program ends in inches (G20).
+ * Run the program (its text, or its lines already split), calling emit(from, to, isRapid, row) for every
+ * straight move (arcs are split into short chords); row is the move's line, 0-based. Returns true if the
+ * program ends in inches (G20).
  */
 export function walkGcode(text, emit) {
   let cur = [0, 0, 0];
@@ -36,7 +37,7 @@ export function walkGcode(text, emit) {
   let cycleZ = 0;
   const off = [0, 0, 0]; // G92 offset: program value + off = position in the frame the path is drawn in
 
-  const src = text.split(/\r?\n/);
+  const src = Array.isArray(text) ? text : text.split(/\r?\n/);
   for (let i = 0; i < src.length; i++) {
     const code = stripComments(src[i]);
     if (!code.trim() || code.trim().startsWith('%')) continue;

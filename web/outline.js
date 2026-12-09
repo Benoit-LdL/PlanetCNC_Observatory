@@ -66,7 +66,7 @@ export function analyseCut(text, opts = {}) {
     lx = x; ly = y; lg = g;
   };
 
-  const inches = walkGcode(text, (a, b, rapid, row) => {
+  const inches = walkGcode(lines, (a, b, rapid, row) => {
     if (a[2] > safeZ) safeZ = a[2];
     if (b[2] > safeZ) safeZ = b[2];
     if (rapid) return;
@@ -110,26 +110,47 @@ export function analyseCut(text, opts = {}) {
   const N = W * H;
 
   // ---- 3. Each bit's lines on the grid, widened to the bit (distance transform)
+  // Bits of one diameter share a pass, and a pass only covers the box around its lines plus the bit's radius:
+  // no cell further away can be swept. The box borrows the memory of `field`, which isn't used until step 5.
+  const classD = [];                 // the distinct diameters, in order of first use
+  const classOf = groupD.map((d) => {
+    let c = classD.indexOf(d);
+    if (c < 0) { c = classD.length; classD.push(d); }
+    return c;
+  });
   const field = new Float32Array(N);
   const area = new Uint8Array(N);
-  const owner = new Uint8Array(N);   // which bit swept a cell first (+1): who cuts the outer edge
-  for (let gi = 0; gi < groupD.length; gi++) {
-    field.fill(BIG);
-    let any = false;
-    for (let k = 0; k < n; k++) {
-      if (grp[k] !== gi) continue;
-      const p = brk[k] ? k : k - 1;   // a run's first point alone (a plunge has nothing else), then segments
-      markSegment(field, W, x0, y0, cell, xy[2 * p], xy[2 * p + 1], xy[2 * k], xy[2 * k + 1]);
-      any = true;
-    }
-    if (!any) continue;
-    edt(field, W, H);
-    const rc = groupD[gi] / 2 / cell;
+  let owner = new Uint8Array(N);     // which diameter swept a cell first (+1): who cuts the outer edge
+  for (let dc = 0; dc < classD.length; dc++) {
+    const rc = classD[dc] / 2 / cell;
     const r2 = rc * rc + 0.25;
-    for (let i = 0; i < N; i++) {
-      if (field[i] <= r2) {
-        area[i] = 2;
-        if (!owner[i]) owner[i] = gi + 1;
+    const pad = Math.ceil(rc) + 2;
+    let imin = Infinity, imax = -Infinity, jmin = Infinity, jmax = -Infinity;
+    for (let k = 0; k < n; k++) {
+      if (classOf[grp[k]] !== dc) continue;
+      const i = Math.round((xy[2 * k] - x0) / cell), j = Math.round((xy[2 * k + 1] - y0) / cell);
+      if (i < imin) imin = i;
+      if (i > imax) imax = i;
+      if (j < jmin) jmin = j;
+      if (j > jmax) jmax = j;
+    }
+    if (imin === Infinity) continue;
+    const ilo = Math.max(0, imin - pad), jlo = Math.max(0, jmin - pad);
+    const w = Math.min(W - 1, imax + pad) - ilo + 1, h = Math.min(H - 1, jmax + pad) - jlo + 1;
+    const box = field.subarray(0, w * h);
+    box.fill(BIG);
+    for (let k = 0; k < n; k++) {
+      if (classOf[grp[k]] !== dc) continue;
+      const p = brk[k] ? k : k - 1;   // a run's first point alone (a plunge has nothing else), then segments
+      markSegment(box, w, x0, y0, cell, ilo, jlo, xy[2 * p], xy[2 * p + 1], xy[2 * k], xy[2 * k + 1]);
+    }
+    edt(box, w, h);
+    for (let j = 0; j < h; j++) {
+      for (let i = 0; i < w; i++) {
+        if (box[j * w + i] > r2) continue;
+        const c = (jlo + j) * W + ilo + i;
+        area[c] = 2;
+        if (!owner[c]) owner[c] = dc + 1;
       }
     }
   }
@@ -152,15 +173,16 @@ export function analyseCut(text, opts = {}) {
   for (let i = 0; i < N; i++) if (!area[i] && !outside[i]) area[i] = 1;
 
   // Which bit cuts the outer edge: the one owning most cells next to the outside
-  const edgeCount = new Array(groupD.length).fill(0);
+  const edgeCount = new Array(classD.length).fill(0);
   for (let i = W; i < N - W; i++) {
     if (area[i] !== 2) continue;
     if (outside[i - 1] || outside[i + 1] || outside[i - W] || outside[i + W]) edgeCount[owner[i] - 1]++;
   }
-  const edgeGroup = edgeCount.indexOf(Math.max(...edgeCount));
+  const edgeClass = edgeCount.indexOf(Math.max(...edgeCount));
+  owner = null;
 
   // ---- 5. Signed distance to the edge of the filled area (cell centres; the edge lies halfway between)
-  const inside = new Float32Array(N);
+  const inside = new Float32Array(queue.buffer);   // the flood fill's queue is done with
   for (let i = 0; i < N; i++) {
     field[i] = outside[i] ? BIG : 0;   // distance to the nearest filled cell, for the outside
     inside[i] = outside[i] ? 0 : BIG;  // distance to the nearest outside cell, for the inside
@@ -188,7 +210,7 @@ export function analyseCut(text, opts = {}) {
     W, H, cell, x0, y0, sd: field, area, inches, cutTop, cutLow, safeZ, moves,
     bounds: { min: bmin, max: bmax },
     tools: groupTool.map((t, i) => ({ t, d: groupD[i], known: t != null && tools[t]?.d > 0 })),
-    edgeD: groupD[Math.max(0, edgeGroup)],
+    edgeD: classD[Math.max(0, edgeClass)],
     ...setupWords(lines),
   };
 }
@@ -203,9 +225,9 @@ function setupWords(lines) {
   return { wcs: '' };
 }
 
-/** Mark the cells a segment passes through (zero: a feature) in half-cell steps. */
-function markSegment(field, W, x0, y0, cell, ax, ay, bx, by) {
-  const fx0 = (ax - x0) / cell, fy0 = (ay - y0) / cell;
+/** Mark the cells a segment passes through (zero: a feature) in half-cell steps; the grid starts at cell (ilo, jlo). */
+function markSegment(field, W, x0, y0, cell, ilo, jlo, ax, ay, bx, by) {
+  const fx0 = (ax - x0) / cell - ilo, fy0 = (ay - y0) / cell - jlo;
   const dx = (bx - ax) / cell, dy = (by - ay) / cell;
   const steps = Math.ceil(Math.max(Math.abs(dx), Math.abs(dy)) * 2);
   for (let s = 0; s <= steps; s++) {
