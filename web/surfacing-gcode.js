@@ -41,8 +41,14 @@
 //   'bed' - bring stock that's already flat to a thickness: Z0 on the spoilboard, the top at
 //           Z = `current`, the last pass at Z = `target`.
 
-export const RAPID_ESTIMATE = 5000;   // mm/min, only for the run-time estimate
+const RAPID_ESTIMATE = 5000;          // mm/min, only for the run-time estimate
 const ARC_CHORDS = 16;                // a half-circle turn, in the simulation
+// Upper limits, checked before anything is built: a typo (an extra zero in the size, a tiny step-down)
+// must give an error, not millions of moves that freeze the page on every keystroke.
+const MAX_SIZE = 5000;                // mm, length and width of the stock
+const MAX_PASSES = 500;
+const MAX_LINES = 5000;               // per pass
+const MAX_CUTS = 50000;               // passes x lines
 const PARK_MARGIN = 1;                // mm inside the machine's travel limits when parking
 
 // No default for the spoilboard mode's thicknesses: they set where the bit cuts, so a made-up
@@ -64,10 +70,13 @@ export function fmt(v) {
   return s === '-0' ? '0' : s;
 }
 
+/** How many lines it takes to cover 0..span with line centres from -c to span + c, at most `step` apart. */
+const lineCount = (span, c, step) => Math.ceil((span + 2 * c) / step - 1e-9) + 1;
+
 /** Positions of the line centres across the cut direction, covering 0..span. */
-export function linePositions(span, c, step) {
+function linePositions(span, c, step) {
   const first = -c, last = span + c;
-  const n = Math.ceil((last - first) / step - 1e-9) + 1;
+  const n = lineCount(span, c, step);
   const gap = (last - first) / (n - 1);
   return Array.from({ length: n }, (_, i) => first + i * gap);
 }
@@ -84,8 +93,9 @@ export function planSurfacing(input, { date = new Date(), travel = null, more = 
   const warnings = [];
   const need = (key, label, ok, msg) => { if (!(Number.isFinite(p[key]) && ok(p[key]))) errors.push(`${label}: ${msg}`); };
   const pos = (v) => v > 0;
-  need('length', 'Length', pos, 'enter a size above 0');
-  need('width', 'Width', pos, 'enter a size above 0');
+  const size = (v) => v > 0 && v <= MAX_SIZE;
+  need('length', 'Length', size, `enter a size above 0, up to ${MAX_SIZE} mm`);
+  need('width', 'Width', size, `enter a size above 0, up to ${MAX_SIZE} mm`);
   const bed = p.zMode === 'bed';
   if (bed) {
     need('current', 'Current thickness', pos, 'measure the stock and enter its thickness');
@@ -160,6 +170,12 @@ export function planSurfacing(input, { date = new Date(), travel = null, more = 
   const alongX = p.direction === 'x';
   const cutLen = alongX ? p.length : p.width;     // along the cut
   const span = alongX ? p.width : p.length;       // across it
+  // Refuse a job that is far too big before building any of it
+  const lineN = lineCount(span, p.clearance, step);
+  if (passes > MAX_PASSES) errors.push(`Step-down: ${passes} passes is too many (at most ${MAX_PASSES}): check the depth and the step-down`);
+  if (lineN > MAX_LINES) errors.push(`Stepover: ${lineN} lines per pass is too many (at most ${MAX_LINES}): check the size, the bit diameter and the stepover`);
+  if (!errors.length && passes * lineN > MAX_CUTS) errors.push(`Passes x lines: ${passes} passes of ${lineN} lines is too much for one program (at most ${MAX_CUTS} cuts): use a bigger step-down or stepover`);
+  if (errors.length) return { errors, warnings };
   const lines = linePositions(span, p.clearance, step);
   const turn = p.clearTurn ? r + p.clearance : p.clearance;
   const ends = [-turn, cutLen + turn];                // where the lines turn round
@@ -342,8 +358,8 @@ export function planSurfacing(input, { date = new Date(), travel = null, more = 
   return {
     errors, warnings, moves, text: out.join('\n') + '\n',
     info: {
-      start, top, bottom, finalTop, startZ, safeZ, passes, passDepth, step, lines: lines.length, time: t,
-      depth: more ? more.extra : p.depth, target: bed ? p.target : null, more: !!more, removed: top - finalTop,
+      start, top, bottom, finalTop, startZ, passes, passDepth, step, lines: lines.length, time: t,
+      depth: more ? more.extra : p.depth, removed: top - finalTop,
       // Where the bit's centre goes (the machine's travel limits apply to it)
       bounds: { min: [lo[0], lo[1], finalTop], max: [hi[0], hi[1], safeZ] },
     },
