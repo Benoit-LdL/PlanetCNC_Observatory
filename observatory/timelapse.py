@@ -16,6 +16,7 @@ import time
 from observatory import app
 from observatory.app import DATA_DIR
 from observatory.camera import SNAPSHOT_WARMUP, photo_camera
+from observatory.gcode_text import WORD_STR_RE
 from observatory.logs import log_notify
 from observatory.settings import SETTINGS
 
@@ -31,7 +32,6 @@ TOOL_UP_POLL = 0.1
 TIMELAPSE_BLEND = "tmix=frames=3:weights='1 2 1',"
 
 _COMMENT = re.compile(r"\(.*?\)|;.*")
-_WORD = re.compile(r"([A-Z])\s*([-+]?(?:\d+\.?\d*|\.\d+))")
 
 
 def retract_height(text):
@@ -40,7 +40,7 @@ def retract_height(text):
     None when it can't tell: no such rapids (a post that writes them as G1), or incremental moves (G91)."""
     motion, z, low, incremental = None, None, None, False
     for raw in text.splitlines():
-        words = _WORD.findall(_COMMENT.sub(" ", raw.upper()))
+        words = WORD_STR_RE.findall(_COMMENT.sub(" ", raw.upper()))
         if not words:
             continue
         gs = [float(v) for k, v in words if k == "G"]
