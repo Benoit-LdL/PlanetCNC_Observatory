@@ -10,6 +10,10 @@
 #
 # PCNC_PROFILE overrides the TNG profile folder (default: ~/PlanetCNC/Profiles/Default).
 set -eu
+if [ "$(id -u)" -eq 0 ]; then
+    echo "Run this as the user that runs server.py, not as root (root would own files in .git)." >&2
+    exit 1
+fi
 cd "$(dirname "$0")"
 PROFILE="${PCNC_PROFILE:-$HOME/PlanetCNC/Profiles/Default}"
 PREV_FILE=".git/pcnc_previous"
@@ -35,7 +39,7 @@ case "${1:-update}" in
         ;;
     rollback)
         if [ ! -f "$PREV_FILE" ]; then
-            echo "No earlier version recorded - nothing to roll back to."
+            echo "No earlier version recorded - nothing to roll back to." >&2
             exit 1
         fi
         git reset --quiet --hard "$(cat "$PREV_FILE")"
@@ -43,24 +47,35 @@ case "${1:-update}" in
         echo "Rolled back to $(git log -1 --format='%h %s')"
         ;;
     *)
-        echo "usage: $0 [update|rollback]"
+        echo "usage: $0 [update|rollback]" >&2
         exit 2
         ;;
 esac
 
 # Copy the bridge files into TNG's profile. Copy to a temporary name and rename,
 # so the running bridge never sees half a file when it checks for a new version.
+# A file that is already identical is left alone: the running bridge reloads itself when
+# the modification time of its files changes. Changed files are listed in $changed.
+changed=""
+place() {   # place TEMPFILE DESTINATION
+    if [ -f "$2" ] && cmp -s "$1" "$2"; then
+        rm -f "$1"
+    else
+        mv "$1" "$2"
+        changed="$changed $(basename "$2")"
+    fi
+}
 install_file() {
     mkdir -p "$2"
     cp "$1" "$2/.$(basename "$1").new"
-    mv "$2/.$(basename "$1").new" "$2/$(basename "$1")"
+    place "$2/.$(basename "$1").new" "$2/$(basename "$1")"
 }
 # The copy of Expr_WebMonitor.txt names this install's profile (the file in the repo names the default one).
 install_expr() {
     mkdir -p "$2"
     escaped=$(printf '%s' "$PROFILE" | sed 's/[\\&|]/\\&/g')
     sed "s|/home/mekanika/PlanetCNC/Profiles/Default|$escaped|g" "$1" > "$2/.$(basename "$1").new"
-    mv "$2/.$(basename "$1").new" "$2/$(basename "$1")"
+    place "$2/.$(basename "$1").new" "$2/$(basename "$1")"
 }
 # Settings of this install (SERVER_URL, TOKEN) belong in Scripts/observatory_bridge.json, which this script never
 # overwrites. Older versions had them edited in the installed copy of the bridge, which the copy below replaces:
@@ -87,6 +102,9 @@ if [ -d "$PROFILE" ]; then
     install_file bridge/bridge_autostart.py "$PROFILE/Scripts"
     install_expr bridge/Expr_WebMonitor.txt "$PROFILE/Expr"
     echo "Bridge installed in $PROFILE"
+    case "$changed" in
+        *bridge_autostart.py*|*Expr_WebMonitor.txt*) echo "bridge_autostart.py or the Expr file changed: restart TNG to load it." ;;
+    esac
 else
-    echo "TNG profile $PROFILE not found - bridge files not installed"
+    echo "TNG profile $PROFILE not found - bridge files not installed" >&2
 fi
