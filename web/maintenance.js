@@ -1,7 +1,7 @@
 // The maintenance reminders, on the History page (observatory/maintenance.py): each task with how far it
 // is to being due, "Mark done", adding / editing / deleting tasks, the counters (spindle hours, jobs...)
 // and the cutting hours per tool. Everything is drawn inside the page's #maintCard.
-import { ask, askText, tell } from './dialog.js';
+import { ask, askText, form, tell } from './dialog.js';
 import { initHelp } from './help.js';
 
 const writeHeaders = { 'X-CNC-Control': '1', 'Content-Type': 'application/json' };
@@ -157,7 +157,7 @@ async function setCounter(which, label, value) {
   const v = await askText({
     title: `Set ${label.toLowerCase()}`,
     text: 'For example what the machine had before this app was installed. Tasks that count it keep what they have counted since they were last done.',
-    label, value: String(value ?? 0), ok: 'Set',
+    label, value: String(value ?? 0), ok: 'Set', inputmode: 'decimal',
   });
   if (v === null) return;
   const n = Number(v.replace(',', '.'));
@@ -170,7 +170,7 @@ async function setTool(tool) {
   const v = await askText({
     title: `Hours on T${tool}`,
     text: 'The cutting hours of this tool number: 0 when you put a new bit in it.',
-    label: 'Hours', value: fmtNum(t.hours, 'h'), ok: 'Set',
+    label: 'Hours', value: fmtNum(t.hours, 'h'), ok: 'Set', inputmode: 'decimal',
   });
   if (v === null) return;
   const n = Number(v.replace(',', '.'));
@@ -183,43 +183,30 @@ async function removeTool(tool) {
   await send('/api/maintenance/counter', { counter: 'tool', tool, remove: true });
 }
 
-// The add / edit dialog, built here as dialog.js builds its own
+// The add / edit dialog: dialog.js form() holds the frame (header, buttons, Enter, Esc), the fields are here
 function editTask(task = null) {
   const kinds = data.kinds || [];
-  const dlg = document.createElement('dialog');
-  dlg.className = 'm3-dlg ask-dlg maint-dlg';
-  dlg.innerHTML = `
-    <header class="dlg-head">
-      <span class="dlg-icon">${svg(task ? IC.edit : IC.wrench)}</span>
-      <h2>${task ? 'Edit the task' : 'New maintenance task'}</h2>
-      <button type="button" class="icon-btn dlg-x" aria-label="Close">${svg(IC.close)}</button>
-    </header>
-    <form class="ask-body maint-form" method="dialog">
-      <div class="set-row ask-field"><label for="mtName">Task</label>
-        <input id="mtName" maxlength="80" autocomplete="off" required></div>
-      <div class="set-row ask-field"><label for="mtCounts">Counts</label>
-        <select id="mtCounts">${kinds.map((k) => `<option value="${esc(k.id)}">${esc(k.label)}</option>`).join('')}</select></div>
-      <div class="set-row ask-field" id="mtToolRow"><label for="mtTool">Tool number</label>
-        <input id="mtTool" type="number" min="1" step="1" inputmode="numeric"></div>
-      <div class="maint-pair">
-        <div class="set-row ask-field"><label for="mtEvery" id="mtEveryLabel">Every</label>
-          <input id="mtEvery" type="number" min="0" step="any" inputmode="decimal" required></div>
-        <div class="set-row ask-field"><label for="mtWarn">Warn before (%)</label>
-          <input id="mtWarn" type="number" min="0" max="90" step="1" inputmode="numeric"></div>
-      </div>
-      <div class="set-row ask-field"><label for="mtNotes">Notes</label>
-        <textarea id="mtNotes" rows="3" maxlength="1000"></textarea></div>
-      <p class="set-hint">"Soon" when that share of the interval is left; "due" when the interval is reached:
-        a Telegram message then (if Maintenance due is on in Settings), again once a day while due, never during a job.</p>
-      <p class="set-hint err" id="mtErr" aria-live="polite"></p>
-    </form>
-    <div class="m3-dlg-foot">
-      ${task ? `<button type="button" class="vbtn text maint-del" id="mtDel">${svg(IC.del)}Delete</button><span class="maint-gap"></span>` : ''}
-      <button type="button" class="vbtn text" id="mtCancel">Cancel</button>
-      <button type="button" class="vbtn primary" id="mtSave">${task ? 'Save' : 'Add'}</button>
-    </div>`;
-  document.body.append(dlg);
-  const $ = (id) => dlg.querySelector('#' + id);
+  const wrap = document.createElement('div');
+  wrap.className = 'maint-fields';
+  wrap.innerHTML = `
+    <div class="set-row ask-field"><label for="mtName">Task</label>
+      <input id="mtName" maxlength="80" autocomplete="off" required></div>
+    <div class="set-row ask-field"><label for="mtCounts">Counts</label>
+      <select id="mtCounts">${kinds.map((k) => `<option value="${esc(k.id)}">${esc(k.label)}</option>`).join('')}</select></div>
+    <div class="set-row ask-field" id="mtToolRow"><label for="mtTool">Tool number</label>
+      <input id="mtTool" type="number" min="1" step="1" inputmode="numeric"></div>
+    <div class="maint-pair">
+      <div class="set-row ask-field"><label for="mtEvery" id="mtEveryLabel">Every</label>
+        <input id="mtEvery" type="number" min="0" step="any" inputmode="decimal" required></div>
+      <div class="set-row ask-field"><label for="mtWarn">Warn before (%)</label>
+        <input id="mtWarn" type="number" min="0" max="90" step="1" inputmode="numeric"></div>
+    </div>
+    <div class="set-row ask-field"><label for="mtNotes">Notes</label>
+      <textarea id="mtNotes" rows="3" maxlength="1000"></textarea></div>
+    <p class="set-hint">"Soon" when that share of the interval is left; "due" when the interval is reached:
+      a Telegram message then (if Maintenance due is on in Settings), again once a day while due, never during a job.</p>
+    <p class="set-hint err" id="mtErr" aria-live="polite"></p>`;
+  const $ = (id) => wrap.querySelector('#' + id);
   $('mtName').value = task?.name || '';
   $('mtCounts').value = task?.counts || 'spindle';
   $('mtTool').value = task?.tool || '';
@@ -240,27 +227,35 @@ function editTask(task = null) {
       tool: Number($('mtTool').value) || null, interval: Number(String($('mtEvery').value).replace(',', '.')),
       warn: Number($('mtWarn').value || 0), notes: $('mtNotes').value,
     };
-    if (!obj.name) { $('mtErr').textContent = 'A name, please.'; $('mtName').focus(); return; }
-    if (!(obj.interval > 0)) { $('mtErr').textContent = 'The interval must be more than 0.'; $('mtEvery').focus(); return; }
-    if (obj.counts === 'tool' && !(obj.tool >= 1)) { $('mtErr').textContent = 'Which tool number?'; $('mtTool').focus(); return; }
-    if (task && (task.counts !== obj.counts || (obj.counts === 'tool' && task.tool !== obj.tool))
-        && !await ask({ title: 'Count something else?', text: 'What was counted since it was last done is for the old counter: the task starts counting again from now.', ok: 'Change' })) return;
-    $('mtSave').disabled = true;
-    if (await send('/api/maintenance/task', obj)) dlg.close();
-    else $('mtSave').disabled = false;
+    const bad = (msg, field) => { $('mtErr').textContent = msg; $(field).focus(); return false; };
+    if (!obj.name) return bad('A name, please.', 'mtName');
+    if (!(obj.interval > 0)) return bad('The interval must be more than 0.', 'mtEvery');
+    if (obj.counts === 'tool' && !(obj.tool >= 1)) return bad('Which tool number?', 'mtTool');
+    const counterChanged = task && (task.counts !== obj.counts || (obj.counts === 'tool' && task.tool !== obj.tool));
+    if (counterChanged && !await ask({
+      title: 'Count something else?', ok: 'Change',
+      text: 'What was counted since it was last done is for the old counter: the task starts counting again from now.',
+    })) return false;
+    return send('/api/maintenance/task', obj);
   };
-  $('mtSave').addEventListener('click', save);
-  $('mtCancel').addEventListener('click', () => dlg.close());
-  dlg.querySelector('form').addEventListener('keydown', (e) => {
-    if (e.key === 'Enter' && e.target.tagName === 'INPUT') { e.preventDefault(); save(); }
+
+  const extra = [];
+  if (task) {
+    const del = document.createElement('button');
+    del.type = 'button';
+    del.className = 'vbtn text maint-del';
+    del.innerHTML = `${svg(IC.del)}Delete`;
+    del.addEventListener('click', async () => {
+      if (!await ask({ title: `Delete "${task.name}"?`, text: 'The task and its done-log are deleted.', ok: 'Delete', danger: true })) return;
+      if (await send('/api/maintenance/delete', { id: task.id })) del.closest('dialog').close();
+    });
+    extra.push(del);
+  }
+  form({
+    title: task ? 'Edit the task' : 'New maintenance task', icon: task ? 'edit' : 'wrench',
+    content: wrap, ok: task ? 'Save' : 'Add', onOk: save, extra, focus: $('mtName'),
+    className: 'maint-dlg', bodyClass: 'maint-form',
   });
-  dlg.querySelector('#mtDel')?.addEventListener('click', async () => {
-    if (!await ask({ title: `Delete "${task.name}"?`, text: 'The task and its done-log are deleted.', ok: 'Delete', danger: true })) return;
-    if (await send('/api/maintenance/delete', { id: task.id })) dlg.close();
-  });
-  dlg.addEventListener('close', () => dlg.remove());
-  dlg.showModal();
-  $('mtName').focus();
 }
 
 function onClick(e) {

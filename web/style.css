@@ -1150,6 +1150,7 @@ span.ptab::after { display: none; }
 .m3-dlg-head { display: flex; flex-direction: column; gap: 10px; padding: 16px 24px 12px; }
 .m3-dlg-head h2 { margin: 0; font-size: 24px; line-height: 32px; font-weight: 400; }
 .m3-dlg-foot { display: flex; justify-content: flex-end; gap: 8px; padding: 12px 24px 20px; }
+.dlg-foot-extra { display: flex; gap: 8px; margin-right: auto; }   /* buttons at the left of the row (dialog.js form()) */
 /* The buttons row: over a line, the main button with a glow of its colour */
 .m3-dlg:not(.estop-dlg) > .m3-dlg-foot { margin-top: 20px; padding-top: 16px; border-top: 1px solid var(--md-outline-variant); }
 :is(.m3-dlg-foot, .tune-foot) .vbtn.primary:not(:disabled) { box-shadow: 0 2px 12px color-mix(in srgb, var(--md-primary) 45%, transparent); }
@@ -1678,6 +1679,7 @@ table.mt.narrow .acts { width: auto; }   /* a 1% cell would stretch the table to
 /* The add / edit dialog */
 .maint-dlg { width: min(520px, calc(100vw - 32px)); }
 .maint-form { overflow-y: auto; }
+.maint-fields { display: contents; }
 .maint-form .set-row[hidden] { display: none; }
 .maint-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
 .maint-form textarea { flex: 1; min-width: 0; padding: 12px 14px; border: 1px solid var(--md-outline); border-radius: 4px;
