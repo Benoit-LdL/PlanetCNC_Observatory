@@ -2,6 +2,22 @@
 
 Findings from `audit-2026-12-07.md` that have been fixed. Each entry was moved here from the audit file unchanged, with a resolution note added at the top.
 
+- [x] **The MJPEG reader re-copies its buffer on every chunk and allocates a TextDecoder per frame; the buffer can grow without bound** `optimization` · low · effort S · verified
+  - Resolution (2026-12-09): web/mjpeg.js: one growing receive buffer with start/end offsets, frames read via subarray, one shared TextDecoder, header capped at 4 KB and frame at 8 MB.
+  - Where: [web/mjpeg.js:44-47](../web/mjpeg.js#L44-L47), [web/mjpeg.js:52](../web/mjpeg.js#L52), [web/mjpeg.js:56-57](../web/mjpeg.js#L56-L57), [web/mjpeg.js:77-82](../web/mjpeg.js#L77-L82)
+  - Evidence: Each read() allocates `joined = new Uint8Array(buf.length + value.length)` and copies both. A frame arriving in k chunks is therefore copied about k/2 times, then sliced twice more (show(buf.slice), buf = buf.slice). `new TextDecoder()` runs per header. If a part never contains \r\n\r\n, buf grows without limit.
+  - Impact: About 3-4× the frame bytes of memcpy and GC churn per frame (e.g. about 15 MB/s at 15 fps of 300 KB frames on a phone), on top of the unavoidable JPEG decode. There is also a theoretical unbounded memory growth on a malformed stream.
+  - Fix: Collect chunks in an array until Content-Length is known, then copy once into a frame buffer of that size (or new Blob(chunks)). Hoist one TextDecoder. Fail the stream if buf exceeds e.g. 8 MB without a header.
+  - Verifier: web/mjpeg.js:44-47 builds a new joined Uint8Array on every read, :52 creates a new TextDecoder for each header, :56-57 slice twice, and headerEnd (:77-82) scans the whole buffer. Nothing caps buf when no \r\n\r\n arrives. The 3-4x copy figure is conservative: with many small chunks it is closer to k/2 times. This is the same issue as perf-end-to-end/11-mjpeg-js-quadratic-buffer.
+  - Merged: 2 reviewers reported this issue. The other reports follow, each in full; read them before fixing, because some add parts this one lacks.
+  - Also reported as `perf-end-to-end/11-mjpeg-js-quadratic-buffer` (in "End-to-end performance on the Pi and in the browser"): **mjpeg.js re-copies its whole receive buffer on every network chunk** `optimization` · low · effort S · verified
+      - Where: [web/mjpeg.js:40-58](../web/mjpeg.js#L40-L58)
+      - Evidence: Each reader.read() allocates `new Uint8Array(buf.length + value.length)` and copies buf plus the chunk into it (mjpeg.js:44-47). It then copies the frame (`buf.slice` :56) and the remainder (`buf.slice` :57). A 120 KB frame that arrives in 16 KB chunks costs about 16+32+…+128 = 576 KB of copying. A new TextDecoder and a regex also run on every frame.
+      - Impact: About 3-9 MB/s of extra memcpy plus garbage per camera viewer at 15 fps. This causes GC pauses and main-thread load on phones, which also show the 3D view.
+      - Fix: Collect the chunks in an array with a running length. Once the header is parsed and Content-Length known, allocate one Uint8Array(size) and fill it, or wait until the total reaches head+4+size and assemble once. Reuse a single TextDecoder and only scan the first ~100 bytes for the header.
+      - Verifier: mjpeg.js:44-47 allocates a joined Uint8Array and copies buf plus the chunk on every read(), and lines 56-57 copy the frame and the rest with slice(). The arithmetic (about 576 KB per 120 KB frame, so about 8.6 MB/s at 15 fps) is plausible. A new TextDecoder and the regex actually run on every chunk once the header has arrived, not only once per frame.
+      - ID: `perf-end-to-end/11-mjpeg-js-quadratic-buffer`
+  - ID: `dashboard-js/18-mjpeg-buffer-copies`
 - [x] **dev/run.py takes any server answering on its port as its own, and doesn't check the fakes' ports** `bug` · low · effort S · verified with corrections
   - Resolution (2026-12-09): dev/run.py: connect-checks the three ports before starting, wait_for gives up when the server process ended, the exit message names the process that stopped. The O_EXCL mark was left out (the port check covers it).
   - Where: [dev/run.py:79-87](../dev/run.py#L79-L87), [dev/run.py:161-176](../dev/run.py#L161-L176), [dev/run.py:113-118](../dev/run.py#L113-L118)
