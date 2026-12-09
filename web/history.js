@@ -23,6 +23,8 @@ let measure = 'hours';        // ... cutting hours or jobs
 let stats = null;
 let running = null;
 let liveTimer = 0;
+let live = null;              // the running job's samples so far, to ask for the new ones only: {id, interval, rows}
+let detail = null;            // the open job's details as drawn: {id, sig} (sig: its list entry then), kept across list reloads
 const shown = new Map();      // chart box -> the job drawn in it, to draw again at a new width
 
 /** Charts are drawn at their real width, so the text keeps its size on a phone and on a wide screen. */
@@ -207,7 +209,9 @@ function drawPeriodChart() {
 // ---------- the list of jobs ----------
 
 async function loadJobs(more = false) {
-  const r = await fetchJson(`/api/history?limit=${PAGE}&offset=${more ? jobs.length : 0}`, { cache: 'no-store' });
+  // A reload (the list changed) fetches as many jobs as are shown, so the older ones don't collapse
+  const limit = more ? PAGE : Math.min(500, Math.max(PAGE, jobs.length));
+  const r = await fetchJson(`/api/history?limit=${limit}&offset=${more ? jobs.length : 0}`, { cache: 'no-store' });
   if (!r.ok) {
     if (!more) el.histList.innerHTML = `<p class="hist-empty">${esc(sentence(r.message || 'Cannot load the jobs'))}</p>`;
     return;
@@ -225,6 +229,8 @@ function drawList() {
     el.histList.innerHTML = '<p class="hist-empty">No jobs recorded yet. Each job is added here when it ends.</p>';
     return;
   }
+  // The open job's details stay as they are (typed note, "Saved.") while its entry in the list is unchanged
+  const kept = openId && detail?.id === openId ? el.histList.querySelector('.hist-job.open .hist-detail') : null;
   el.histList.innerHTML = jobs.map((j) => `
     <div class="hist-job${j.id === openId ? ' open' : ''}" data-id="${esc(j.id)}">
       <button type="button" class="hist-row" aria-expanded="${j.id === openId}">
@@ -235,12 +241,20 @@ function drawList() {
       </button>
       <div class="hist-detail" ${j.id === openId ? '' : 'hidden'}></div>
     </div>`).join('');
-  if (openId && openId !== 'current') openJob(openId, false);
+  if (!openId || openId === 'current') return;
+  const fresh = el.histList.querySelector('.hist-job.open .hist-detail');
+  if (kept && fresh && detail.sig === sigOf(openId)) fresh.replaceWith(kept);
+  else openJob(openId, false);
 }
+
+// The job's list entry without its note (the details hold the note being typed, and our own save changes it)
+const sigOf = (id) => JSON.stringify(jobs.find((j) => j.id === id) || null, (k, v) => (k === 'note' ? undefined : v));
 
 function toggleJob(id) {
   clearInterval(liveTimer);   // the running job's charts close
   liveTimer = 0;
+  live = null;
+  detail = null;
   el.histRunOpen.textContent = 'Spindle charts so far';
   openId = openId === id ? null : id;
   window.history.replaceState(null, '', openId ? `#job=${openId}` : location.pathname);   // a link to it
@@ -265,9 +279,10 @@ async function openJob(id, scroll) {
   if (!box) return;
   if (!box.firstChild) box.innerHTML = '<p class="hist-empty">Loading…</p>';
   const r = await fetchJson(`/api/history/job?id=${encodeURIComponent(id)}`, { cache: 'no-store' });
-  if (openId !== id) return;
+  if (openId !== id || !box.isConnected) return;   // closed, or the list was drawn again meanwhile (it asks again)
   if (!r.ok) { box.innerHTML = `<p class="hist-empty">${esc(sentence(r.message))}</p>`; return; }
   drawDetail(box, r.job);
+  detail = { id, sig: sigOf(id) };
   if (scroll) box.parentElement.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
 }
 
@@ -319,6 +334,7 @@ async function saveNote(box, j) {
   if (r.ok) {
     const item = jobs.find((x) => x.id === j.id);
     if (item) item.note = r.note;
+    if (r.seq != null) seq = r.seq;                      // ... and so does the list
   }
 }
 
@@ -329,6 +345,8 @@ async function deleteJob(j) {
   const r = await post('/api/history/delete', { id: j.id });
   if (!r.ok) { await ask({ title: 'Not deleted', text: sentence(r.message), cancel: '' }); return; }
   openId = null;
+  detail = null;
+  if (r.seq != null) seq = r.seq;
   await Promise.all([loadJobs(), loadStats()]);
 }
 
@@ -431,6 +449,7 @@ function drawRunning(s) {
   el.histRun.hidden = !running;
   if (!running) {
     if (openId === 'current') openId = null;
+    live = null;
     el.histRunDetail.innerHTML = '';
     clearInterval(liveTimer);
     liveTimer = 0;
@@ -438,20 +457,36 @@ function drawRunning(s) {
   }
   if (!was || was.id !== running.id) el.histRunDetail.innerHTML = '';
   const elapsed = (s.server_time || Date.now() / 1000) - running.start;
-  const pct = running.line_count ? Math.min(100, (100 * (s.line ?? running.line)) / running.line_count) : 0;
+  const line = s.line ?? 0;
+  const pct = running.line_count ? Math.min(100, (100 * line) / running.line_count) : 0;
   el.histRunName.textContent = running.name;
   el.histRunSub.textContent = `since ${fmtTime(running.start)}`;
   el.histRunBar.style.width = pct.toFixed(1) + '%';
   el.histRunMeta.textContent = [`${fmtDur(elapsed)} so far`, s.paused ? 'paused' : '',
-    running.line_count ? `line ${s.line ?? running.line} of ${running.line_count} (${Math.round(pct)} %)` : '',
+    running.line_count ? `line ${line} of ${running.line_count} (${Math.round(pct)} %)` : '',
     tools(running.tools)].filter(Boolean).join(' · ');
   el.histRunOpen.textContent = openId === 'current' ? 'Hide the chart' : 'Feed chart so far';
 }
 
 async function loadCurrent() {
   if (openId !== 'current') return;
-  const r = await fetchJson('/api/history/job?id=current', { cache: 'no-store' });
+  // Only the samples taken since the last time; the whole series again when the server averaged them in pairs
+  const after = live && live.rows.length ? live.rows[live.rows.length - 1][0] : null;
+  const r = await fetchJson(`/api/history/job?id=current${after != null ? `&after=${after}` : ''}`, { cache: 'no-store' });
   if (openId !== 'current' || !r.ok) return;
+  if (after != null && !live) return;   // closed and opened again meanwhile: these are only the new samples
+  if (after != null && live && (live.id !== r.job.id || live.interval !== r.job.interval)) {
+    live = null;
+    loadCurrent();
+    return;
+  }
+  if (after != null && live) {
+    const last = live.rows[live.rows.length - 1][0];   // two answers may overlap: take each sample once
+    const fresh = (r.job.rows || []).filter((x) => x[0] > last);
+    if (!fresh.length && el.histRunDetail.querySelector('.hist-series')) return;   // nothing new
+    r.job.rows = live.rows.concat(fresh);
+  }
+  live = { id: r.job.id, interval: r.job.interval, rows: r.job.rows || [] };
   let box = el.histRunDetail.querySelector('.hist-charts');
   if (!box) {
     el.histRunDetail.innerHTML = '<div class="hist-charts"></div>';
@@ -463,15 +498,18 @@ async function loadCurrent() {
 function toggleCurrent() {
   if (openId === 'current') {
     openId = null;
+    live = null;
     el.histRunDetail.innerHTML = '';
     clearInterval(liveTimer);
     liveTimer = 0;
   } else {
     if (openId) { openId = null; window.history.replaceState(null, '', location.pathname); drawList(); }
     openId = 'current';
+    live = null;
+    detail = null;
     loadCurrent();
     clearInterval(liveTimer);
-    liveTimer = setInterval(loadCurrent, 5000);
+    liveTimer = setInterval(() => { if (!document.hidden) loadCurrent(); }, 5000);   // not while the tab is hidden
   }
   el.histRunOpen.textContent = openId === 'current' ? 'Hide the chart' : 'Feed chart so far';
 }
@@ -492,6 +530,7 @@ export function initHistory(el0) {
     if (m) { measure = m.dataset.measure; if (stats) drawStats(); }
   });
   el.histMore.addEventListener('click', () => loadJobs(true));
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) loadCurrent(); });   // catch up
   el.histRunOpen.addEventListener('click', toggleCurrent);
   let resizeTimer = 0;
   window.addEventListener('resize', () => {

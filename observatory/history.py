@@ -320,24 +320,34 @@ class History:
 
     # ----- what the API shows -----
 
-    def running(self):
-        """The running job, small (for every state update), or None."""
+    def running(self, full=False):
+        """The running job, small, or None. For every state update: only what the page shows (history.js
+        drawRunning). full: the rest too (the list in /api/history)."""
         with self.lock:
             c = self.cur
             if not c:
                 return None
-            return {"id": c["id"], "name": c["name"], "file": c["file"], "start": c["start"], "late": c["late"],
-                    "line": c["line"], "line_count": c["line_count"], "paused": round(c["paused"]),
-                    "tools": list(c["tools"]), "samples": len(c["rows"])}
+            job = {"id": c["id"], "name": c["name"], "start": c["start"], "line_count": c["line_count"],
+                   "tools": list(c["tools"])}
+            if full:
+                job.update(file=c["file"], late=c["late"], line=c["line"], paused=round(c["paused"]),
+                           samples=len(c["rows"]))
+            return job
 
-    def current_detail(self):
-        """The running job with its samples so far, as job_detail gives an ended one."""
+    def current_detail(self, after=None):
+        """The running job with its samples so far, as job_detail gives an ended one. after: only the samples
+        taken later than that many seconds into the job (the page asks again and again). The sampling
+        interval comes with them: when it changes the older samples were averaged in pairs (_halve), so the
+        page asks for all of them again."""
         with self.lock:
             c = self.cur
             if not c:
                 return None
             job = _summary(dict(c, end=time.time(), outcome="running"), None)
             rows = list(c["rows"])
+            job["interval"] = c["interval"]
+        if after is not None:
+            rows = [r for r in rows if r[0] > after]
         job["rows"], job["fields"] = rows, SAMPLE_FIELDS
         return job
 
@@ -512,13 +522,17 @@ def api_list(h):
     with hist.lock:
         jobs = hist.jobs[::-1][offset:offset + limit]
         total, seq = len(hist.jobs), hist.seq
-    h._json(200, {"ok": True, "jobs": jobs, "total": total, "offset": offset, "seq": seq, "running": hist.running()})
+    h._json(200, {"ok": True, "jobs": jobs, "total": total, "offset": offset, "seq": seq, "running": hist.running(full=True)})
 
 
 def api_job(h):
     hist, jid = app.HISTORY, h._query("id")
     if jid == "current":
-        job = hist.current_detail()
+        try:
+            after = float(h._query("after")) if h._query("after") else None
+        except ValueError:
+            after = None
+        job = hist.current_detail(after)
         if not job:
             h._json(404, {"ok": False, "message": "no job is running"})
             return
@@ -585,7 +599,7 @@ def api_note(h):
     if not app.HISTORY.set_note(str(data.get("id") or ""), note):
         h._json(404, {"ok": False, "message": "no such job"})
         return
-    h._json(200, {"ok": True, "message": "note saved" if note else "note removed", "note": note})
+    h._json(200, {"ok": True, "message": "note saved" if note else "note removed", "note": note, "seq": app.HISTORY.seq})
 
 
 def api_delete(h):
@@ -595,7 +609,7 @@ def api_delete(h):
     if not app.HISTORY.delete(str(data.get("id") or "")):
         h._json(404, {"ok": False, "message": "no such job"})
         return
-    h._json(200, {"ok": True, "message": "job deleted"})
+    h._json(200, {"ok": True, "message": "job deleted", "seq": app.HISTORY.seq})
 
 
 def setup():
