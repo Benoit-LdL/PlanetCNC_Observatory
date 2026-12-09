@@ -2,6 +2,14 @@
 
 Findings from `audit-2026-12-07.md` that have been fixed. Each entry was moved here from the audit file unchanged, with a resolution note added at the top.
 
+- [x] **Import sends one POST, and so one full JSON rewrite on the SD card, per imported preset** `optimization` · low · effort S · verified
+  - Resolution (2026-12-09): observatory/surfacing.py, observatory/handler.py, web/materials.js: new import action saves all entries in one write and returns per-name errors, which the page lists.
+  - Where: [web/materials.js:188-195](../web/materials.js#L188-L195), [observatory/surfacing.py:71-80](../observatory/surfacing.py#L71-L80), [observatory/surfacing.py:90-94](../observatory/surfacing.py#L90-L94)
+  - Evidence: `for (const [name, v] of list) { ... await call({ action: 'save', name, values: ... }) }`. Each save calls _write(), which dumps the whole dict to .tmp and os.replace()s it. A 100-preset import (the MAX_PRESETS cap) means 100 sequential round-trips and 100 file writes. Failures are only counted ('N could not be saved') without the server's reason, e.g. a name over 40 characters or the 100-item cap.
+  - Impact: Slow imports over Wi-Fi and needless SD-card wear. Users can't tell why an entry failed.
+  - Fix: Add `{action: 'import', presets: {...}, replace: bool}`, validated per item with clean() and written once, returning per-name errors. Show the failing names and reasons.
+  - Verifier: materials.js:188-195 awaits one 'save' POST per imported entry and catches with a bare `catch { failed++; }`, so the server's reason is lost. SurfacingPresets.save (surfacing.py:71-80) calls _write() (90-94) every time, which rewrites the whole JSON through a .tmp file and os.replace. MAX_PRESETS is 100. This only matters for a rare user action.
+  - ID: `surfacing-rotate-js/8-import-one-post-per-preset`
 - [x] **The preview silently ignores G92/G10/G28/G30 moves and offsets; the header says only G53 is skipped** `bug` · low · effort S · verified
   - Resolution (2026-12-09): web/gcode.js: G92 now shifts later absolute targets (and cycle R/Z, absolute arc centres), G92.1/.2 reset it, header documents the skipped G53/G28/G30/G10 lines.
   - Where: [web/gcode.js:1-4](../web/gcode.js#L1-L4), [web/gcode.js:63](../web/gcode.js#L63), [web/gcode.js:69](../web/gcode.js#L69)
