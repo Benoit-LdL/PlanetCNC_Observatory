@@ -2,6 +2,14 @@
 
 Findings from `audit-2026-12-07.md` that have been fixed. Each entry was moved here from the audit file unchanged, with a resolution note added at the top.
 
+- [x] **The preview silently ignores G92/G10/G28/G30 moves and offsets; the header says only G53 is skipped** `bug` · low · effort S · verified
+  - Resolution (2026-12-09): web/gcode.js: G92 now shifts later absolute targets (and cycle R/Z, absolute arc centres), G92.1/.2 reset it, header documents the skipped G53/G28/G30/G10 lines.
+  - Where: [web/gcode.js:1-4](../web/gcode.js#L1-L4), [web/gcode.js:63](../web/gcode.js#L63), [web/gcode.js:69](../web/gcode.js#L69)
+  - Evidence: Line 63 skips the whole line for G53, G28, G30, G10 and G92 (gi 530/280/300/100/920). The header comment lists only 'G53 (skipped, machine coords)'. With G92 the program's coordinate origin moves, but the preview keeps drawing in the old frame, and the move after G28/G30 is drawn from the pre-homing position.
+  - Impact: Programs that use G92 (some posts and hand-written jobs) are drawn shifted in the 3D view and in the fit check, without warning, and the comment misleads maintainers.
+  - Fix: Document the skipped codes in the header. For G92, apply the offset (cur stays, later absolute targets add (cur - G92 values)), or at least set a flag so setToolpath can show 'G92 not shown' in #pathNote.
+  - Verifier: gcode.js:63 sets skipMove for gi 530/280/300/100/920, and line 69 skips the whole line. The header (line 3) names only G53. G92 offsets are never applied, so later moves are drawn in the old frame. After G28/G30 the next segment starts from the position before homing. The surfacing-rotate refusal finding (G92 in rotate.js) is a different module.
+  - ID: `dashboard-js/22-gcode-skips-undocumented`
 - [x] **Enter on a focused Add, Save or Delete button runs the action twice, and Enter on Delete also saves the row** `bug` · low · effort S · verified
   - Resolution (2026-12-09): web/materials.js: Enter acts only when it comes from an input, with preventDefault, in the rows and the add row.
   - Where: [web/materials.js:98-101](../web/materials.js#L98-L101), [web/materials.js:149](../web/materials.js#L149)
