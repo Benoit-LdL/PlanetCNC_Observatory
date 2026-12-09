@@ -2,6 +2,14 @@
 
 Findings from `audit-2026-12-07.md` that have been fixed. Each entry was moved here from the audit file unchanged, with a resolution note added at the top.
 
+- [x] **When a save fails, the control keeps showing the value that wasn't saved** `standards` · low · effort S · verified
+  - Resolution (2026-12-09): web/settings.js: settingsSave redraws the last saved settings when a save fails, except for the forms (name, Files folder, Telegram, MQTT, Home Assistant, air) which keep what was typed.
+  - Where: [web/settings.js:98-101](../web/settings.js#L98-L101), [web/settings.js:112-113](../web/settings.js#L112-L113), [web/settings.js:344-347](../web/settings.js#L344-L347), [web/settings.js:357-365](../web/settings.js#L357-L365), [web/settings.js:435-436](../web/settings.js#L435-L436), [web/settings.js:184-193](../web/settings.js#L184-L193), [web/settings.js:909-911](../web/settings.js#L909-L911)
+  - Evidence: The checkbox and select handlers call settingsSave({...}) and renderSettings runs only when res.ok. On failure (400, unreachable) the checkbox, select or camera field keeps the new value although the server still has the old one. The Logs 'Detailed logging' handler is the only one that reverts (e.target.checked = !debug).
+  - Impact: After an error message the page and the Pi disagree until reload. For example, 'A camera photo with each message' looks ticked but isn't saved.
+  - Fix: Keep the last settings object from settingsLoad/settingsSave and call renderSettings(last) when a save fails, so every control returns to the saved state; drop the special case in the logDebug handler or make it use the same helper.
+  - Verifier: settingsSave (settings.js:87-101) calls renderSettings only when res.ok. The checkbox and select handlers at 112-113, 344-347, 357-365, 364-365 and 435-436, and the camSet change handler at 184-193, never revert the control on failure. The logDebug handler (900-911) is the only one that reverts, with e.target.checked = !debug. A minor exception: the mqttOn handler always calls settingsLoad after 2.5 s, which happens to restore that one control.
+  - ID: `settings-system-ui/8-failed-save-no-revert`
 - [x] **A save's result message appears under whichever control was used last, not the one that saved** `bug` · low · effort S · verified
   - Resolution (2026-12-09): web/settings.js: settingsSave, airCheck, tgTest, MQTT check, Telegram refresh and detailed logging take the anchor when the action starts and pass it to setMessage.
   - Where: [web/settings.js:34](../web/settings.js#L34), [web/settings.js:87-101](../web/settings.js#L87-L101), [web/settings.js:24-32](../web/settings.js#L24-L32)
