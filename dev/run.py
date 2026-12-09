@@ -28,6 +28,7 @@ import json
 import os
 import shutil
 import signal
+import socket
 import subprocess
 import sys
 import time
@@ -76,9 +77,19 @@ M30
 """
 
 
-def wait_for(url, seconds=20):
+def port_in_use(port):
+    """True when something already listens on this port (a connect is the test that works the same on every
+    system: a second bind can succeed on Windows because the servers set SO_REUSEADDR)."""
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        s.settimeout(1)
+        return s.connect_ex(("127.0.0.1", port)) == 0
+
+
+def wait_for(url, proc, seconds=20):
+    """True when the server answers; False when it didn't in time or its process ended (a port it could not
+    bind: whatever else answers on that port is not it)."""
     end = time.time() + seconds
-    while time.time() < end:
+    while time.time() < end and proc.poll() is None:
         try:
             urllib.request.urlopen(url, timeout=1).read()
             return True
@@ -115,6 +126,11 @@ def main():
     if other:
         print("Dev mode is already running with %s (http://localhost:%d): stop it first (Ctrl+C in its window),"
               " or use another folder (--data)." % (data, other))
+        return 1
+    busy = [p for p in (args.port, ha_port, tg_port) if port_in_use(p)]
+    if busy:
+        print("Port %s already in use (the dashboard takes %d, the fakes %d and %d): stop what uses it, or pick"
+              " another --port." % (", ".join(map(str, busy)), args.port, ha_port, tg_port))
         return 1
     if args.reset and os.path.isdir(data):
         shutil.rmtree(data)
@@ -157,11 +173,12 @@ def main():
         cmd += ["--camera", "none"]
 
     procs = []
+    names = ["the fake Home Assistant", "the fake Telegram", "the server"]
     try:
         procs.append(subprocess.Popen([sys.executable, os.path.join(DEV, "fake_ha.py"), str(ha_port)], env=env))
         procs.append(subprocess.Popen([sys.executable, os.path.join(DEV, "fake_telegram.py"), str(tg_port)], env=env))
         procs.append(subprocess.Popen(cmd, cwd=APP, env=env, stdin=subprocess.DEVNULL))
-        if not wait_for("http://127.0.0.1:%d/api/state" % args.port):
+        if not wait_for("http://127.0.0.1:%d/api/state" % args.port, procs[2]):
             print("The server didn't start: see the messages above (is port %d free?)" % args.port)
             return 1
         with open(os.path.join(data, MARK), "w", encoding="utf-8") as f:
@@ -176,7 +193,8 @@ def main():
               flush=True)
         while all(p.poll() is None for p in procs):
             time.sleep(0.5)
-        print("One of the dev processes stopped: stopping the others.")
+        ended = [n for n, p in zip(names, procs) if p.poll() is not None]
+        print("%s stopped: stopping the others." % ", ".join(ended).capitalize())
         return 1
     except KeyboardInterrupt:
         return 0
