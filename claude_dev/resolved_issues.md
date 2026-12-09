@@ -2,6 +2,14 @@
 
 Findings from `audit-2026-12-07.md` that have been fixed. Each entry was moved here from the audit file unchanged, with a resolution note added at the top.
 
+- [x] **The Telegram Chat field opens a digits-only keypad on phones, but group chat ids are negative** `bug` · low · effort S · verified with corrections
+  - Resolution (2026-12-09): web/settings.html: removed inputmode="numeric" from the Telegram chat field so the keyboard has a minus key.
+  - Where: [web/settings.html:121](../web/settings.html#L121), [observatory/handler.py:811](../observatory/handler.py#L811)
+  - Evidence: <input id="tgChat" … inputmode="numeric">. The server accepts ^-?\d+$, and group or supergroup ids look like -100123…. The numeric inputmode on iOS and many Android keyboards has no minus key.
+  - Impact: Typing a group chat id by hand on a phone is impossible; only the 'Use' buttons work.
+  - Fix: Use inputmode="text" (or no inputmode) with pattern="-?[0-9]+", or a 'tel'-style keypad that has a minus sign.
+  - Verifier (correction): settings.html:121 does set inputmode="numeric", and handler.py:811 accepts ^-?\d+$, so group ids are negative. iOS's numeric pad has no minus. Gboard's numeric layout does have '-', and pasting still works, so 'impossible on a phone' is overstated: it is iOS only. The suggested 'tel-style keypad with a minus' is also wrong, because iOS's tel pad has no '-'. Use inputmode="text" or drop the attribute.
+  - ID: `settings-system-ui/21-tg-chat-inputmode`
 - [x] **Camera and shop-device lists are saved whole from the copy the page last loaded, so concurrent or fast edits overwrite each other** `standards` · low · effort M · verified
   - Resolution (2026-12-09): web/settings.js, observatory/{settings,bridge,handler}.py: camera and shop list saves run one at a time (listSave) and Settings reloads when the state's new settings_rev shows a save from another browser.
   - Where: [web/settings.js:177-182](../web/settings.js#L177-L182), [web/settings.js:655-661](../web/settings.js#L655-L661), [web/settings.js:744-763](../web/settings.js#L744-L763), [observatory/handler.py:942-944](../observatory/handler.py#L942-L944)
