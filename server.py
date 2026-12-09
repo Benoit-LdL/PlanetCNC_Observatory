@@ -27,6 +27,7 @@ This file only starts the server: main() reads the options and creates the parts
     history.py     the job history and statistics (the History page)
     maintenance.py maintenance reminders: spindle hours, bits, lubrication, filters
     gcode_meta.py  G-code files' size, tools, extents and thumbnail, for the Files tab
+    gcode_text.py  the G-code patterns gcode_meta, tuning and timelapse share
     demo.py        the simulated machine of --demo and dev mode
     util.py        small shared helpers
 

@@ -34,6 +34,7 @@ import time
 from collections import OrderedDict
 
 from observatory import app, routes
+from observatory.gcode_text import FUSION_TOOL_RE, WORD_RE
 from observatory.settings import files_path as _files_path   # the Files folder's paths, as handler.py
 
 GCODE_EXTS = (".nc", ".ngc", ".gcode", ".gc", ".tap", ".cnc", ".txt")   # as handler.py: what the Files tab runs
@@ -54,10 +55,7 @@ ORIGIN_COLOUR = "#7b7b8a"
 RASTER_MAX_CELLS = 80000         # while reading, the cells get coarser when there are more than this
 RASTER_MAX_STEPS = 4096          # ... or when one move would cross more cells than this
 
-WORD_RE = re.compile(rb"([A-Z])\s*([-+]?(?:\d+\.?\d*|\.\d+))")
-COMMENT_RE = re.compile(rb"\(([^)]*)\)?")
-# Autodesk Fusion tool comment, as web/gcode.js reads it: (T5 D=3. CR=0. TAPER=45deg - ZMIN=-10.2 - FLAT END MILL)
-FUSION_TOOL_RE = re.compile(r"^\s*T(\d+)\s+D=([\d.]+)(.*)$", re.I)
+COMMENT_RE = re.compile(rb"\(([^)]*)\)?")   # (an unclosed comment runs to the end of the line)
 # Which CAM program wrote the file, from words in its first comments
 CAM_WORDS = (("fusion", "Autodesk Fusion"), ("autodesk", "Autodesk Fusion"), ("vectric", "Vectric"), ("vcarve", "Vectric"),
              ("aspire", "Vectric"), ("estlcam", "Estlcam"), ("carbide create", "Carbide Create"),

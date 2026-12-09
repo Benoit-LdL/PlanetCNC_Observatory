@@ -9,6 +9,7 @@ import threading
 import time
 
 from observatory.app import DATA_DIR
+from observatory.gcode_text import FUSION_TOOL_RE, WORD_STR_RE
 from observatory.logs import log_files
 from observatory.settings import norm_path
 from observatory.util import job_finished, set_aside_corrupt
@@ -18,7 +19,8 @@ TUNING_FILE = os.path.join(DATA_DIR, "tuning.json")   # the feeds log, see Tunin
 # The comment block an adjusted file starts with (see web/tune.js): not an operation name.
 TUNE_HEADER_START = "(--- Feeds and steps adjusted on the CNC dashboard"
 TUNE_HEADER_END = "(--- end of adjustments ---)"
-GCODE_WORD = re.compile(r"([A-Z])\s*([-+]?(?:\d+\.?\d*|\.\d+))")
+COMMENT_RE = re.compile(r"\(([^)]*)\)")
+TUNE_PASS_RE = re.compile(r"(extra|original) pass ", re.I)   # comments the Feeds & steps window adds: not operations
 
 
 def program_operations(text):
@@ -30,7 +32,7 @@ def program_operations(text):
     Returns [(first line, name)], line numbers from 1 as the dashboard counts them."""
     lines = text.splitlines()
     skip = range(0)
-    start = next((i for i, l in enumerate(lines[:400]) if l.strip().startswith(TUNE_HEADER_START)), None)
+    start = next((i for i, line in enumerate(lines[:400]) if line.strip().startswith(TUNE_HEADER_START)), None)
     if start is not None:
         end = next((i for i in range(start, min(len(lines), 400)) if lines[i].strip() == TUNE_HEADER_END), None)
         if end is not None:
@@ -39,14 +41,14 @@ def program_operations(text):
     for i, line in enumerate(lines):
         if i in skip:
             continue
-        comments = [c.strip() for c in re.findall(r"\(([^)]*)\)", line)]
-        code = re.sub(r"\([^)]*\)", " ", line)
+        comments = [c.strip() for c in COMMENT_RE.findall(line)]
+        code = COMMENT_RE.sub(" ", line)
         if ";" in code:
             code, _, rest = code.partition(";")
             comments.append(rest.strip())
-        words = GCODE_WORD.findall(code.upper())
+        words = WORD_STR_RE.findall(code.upper())
         if not words and any(comments) and not any(
-                re.match(r"T\d+\s+D=", c, re.I) or re.match(r"(extra|original) pass ", c, re.I) for c in comments):
+                FUSION_TOOL_RE.match(c) or TUNE_PASS_RE.match(c) for c in comments):
             name = " ".join(" ".join(c for c in comments if c).replace("(", " ").replace(")", " ").split())
             if moved:
                 op = {"line": i + 1, "name": name or "Operation %d" % (len(ops) + 1), "cuts": False}
