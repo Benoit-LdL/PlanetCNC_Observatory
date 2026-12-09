@@ -2,6 +2,14 @@
 
 Findings from `audit-2026-12-07.md` that have been fixed. Each entry was moved here from the audit file unchanged, with a resolution note added at the top.
 
+- [x] **update.sh reinstalls the bridge on every run and does not guard against being run as root** `standards` · low · effort S · verified with corrections
+  - Resolution (2026-12-09): update.sh: bridge files are replaced only when cmp says they differ (no needless bridge reload), prints a restart-TNG hint when bridge_autostart.py or the Expr file changed, refuses to run as root, usage and errors go to stderr.
+  - Where: [update.sh:12-65](../update.sh#L12-L65)
+  - Evidence: install_file copies all three bridge files every time, even after 'Already up to date'. That changes the mtime the running bridge watches (planetcnc_bridge.py:373-377), so every run reloads the bridge and re-uploads the program. Nothing stops `sudo ./update.sh`: HOME becomes /root (profile 'not found') and git refuses ('dubious ownership') or, on older git, leaves root-owned files in .git. The script never says when bridge_autostart.py or the Expr file changed, although the README says TNG must then be restarted.
+  - Impact: A needless bridge reload, with the empty-state glitch, on every update click. A sudo run fails confusingly or breaks later updates. Users can't tell when TNG needs a restart.
+  - Fix: Copy a file only when `cmp -s` says it differs, and print 'restart TNG' when bridge_autostart.py or the Expr file changed. Add `[ "$(id -u)" -ne 0 ] || { echo 'run as the user that runs server.py' >&2; exit 1; }`. Send usage and errors to stderr.
+  - Verifier (correction): Confirmed: install_file (update.sh:53-61) copies on every run, and source_changed (planetcnc_bridge.py:259-266) compares only mtimes, so every run reloads the bridge (the check is at :373-379). There is no root guard, and no message when bridge_autostart.py changes. The git sub-claim is backwards. Current git (2.37.1 and later, including Bookworm's 2.39) uses SUDO_UID to allow `sudo git` in a repo owned by the invoking user, so it does NOT refuse with 'dubious ownership'. It goes ahead and leaves root-owned files in .git and the working tree. Only the 2.35.2-2.37.0 window refuses. The README (line 265) only mentions a TNG restart for bridge_autostart.py, not for the Expr file.
+  - ID: `bridge-system/18-update-sh-practices`
 - [x] **Maintenance counts a Trace outline run as a job (and as job hours), unlike History and Telegram** `bug` · low · effort S · verified
   - Resolution (2026-12-09): maintenance.py: jobs and job_s skip Trace outline runs (is_trace).
   - Where: [observatory/maintenance.py:141-160](../observatory/maintenance.py#L141-L160), [observatory/outline.py:10-12](../observatory/outline.py#L10-L12), [observatory/history.py:118](../observatory/history.py#L118), [observatory/bridge.py:28](../observatory/bridge.py#L28)
