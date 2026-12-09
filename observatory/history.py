@@ -30,7 +30,7 @@ from observatory.outline import is_trace
 from observatory.app import DATA_DIR
 from observatory.logs import LOG
 from observatory.settings import files_rel
-from observatory.util import job_finished, job_name, set_aside_corrupt
+from observatory.util import MAX_GAP, job_finished, job_name, set_aside_corrupt, spindle_turning
 
 
 HISTORY_DIR = os.path.join(DATA_DIR, "history")
@@ -40,10 +40,9 @@ CURRENT_FILE = os.path.join(HISTORY_DIR, "current.json")
 SAMPLE_EVERY = 1.0        # seconds between samples at the start of a job
 MAX_SAMPLES = 2000        # more: neighbours are averaged in pairs and the interval doubled
 SAMPLE_FIELDS = ["t", "feed", "z"]
-KEEP_JOBS = 10000         # jobs kept in the list
+KEEP_JOBS = 2000          # jobs kept in the list (the index is rewritten whole and held in memory)
 KEEP_SAMPLES = 500        # the newest jobs keep their samples (about 60 KB each at most)
-CHECKPOINT_EVERY = 60.0   # the running job is saved this often, in case the server stops
-MAX_GAP = 2.0             # longer between two state updates (bridge lost): not counted as spindle or paused time
+CHECKPOINT_EVERY = 300.0  # the running job is saved this often, in case the server stops (SD card wear)
 META_RETRY = 5.0          # gcode_meta still parsing the file: ask again after this many seconds...
 META_TRIES = 12           # ... this many times
 TIMELAPSE_WAIT = 3600     # a job's timelapse is looked for until this long after its end (ffmpeg takes a while)
@@ -142,21 +141,21 @@ class History:
     def on_state(self, old, new):
         if not old:
             return
-        now = time.time()
+        now, mono = time.time(), time.monotonic()
         running, was = bool(new.get("job")), bool(old.get("job"))
         with self.lock:
             if running and not was and not is_trace(new.get("file")):   # a Trace outline run is no job
-                self._begin(new, now)
+                self._begin(new, now, mono)
             cur = self.cur
             if not cur:
                 return
             if running:
-                self._follow(cur, new, now)
+                self._follow(cur, old, new, now, mono)
             elif was:
                 self.cur = None
                 self._end(cur, old, new, now)
 
-    def _begin(self, s, now):
+    def _begin(self, s, now, mono):
         start = (app.HUB.job_started if app.HUB else None) or now
         jid = time.strftime("%Y%m%d-%H%M%S", time.localtime(start))
         if any(j["id"] == jid for j in self.jobs[-5:]):
@@ -166,17 +165,19 @@ class History:
             "start": start, "late": bool(s.get("job_late")), "paused": 0.0, "spindle_s": 0.0,
             "line": int(s.get("line") or 0), "line_count": int(s.get("line_count") or 0),
             "tools": [], "coordsys": s.get("coordsys") or "", "units": s.get("units") or "",
-            "rows": [], "interval": SAMPLE_EVERY, "next": now + SAMPLE_EVERY, "acc": None, "last": now,
+            "rows": [], "interval": SAMPLE_EVERY, "next": now + SAMPLE_EVERY, "acc": None, "last": mono,
         }
         self.q.put(("start", self.cur["file"]))   # gcode_meta starts parsing it, if it hasn't already
 
-    def _follow(self, cur, s, now):
-        dt = now - cur["last"]
-        cur["last"] = now
-        if dt <= MAX_GAP:
-            if s.get("paused"):
+    def _follow(self, cur, old, s, now, mono):
+        # Counted as Maintenance does (util.MAX_GAP, spindle_turning): the time since the previous update belongs
+        # to the previous state, measured on the monotonic clock (the wall clock jumps when NTP sets it)
+        dt = mono - cur["last"]
+        cur["last"] = mono
+        if 0 <= dt <= MAX_GAP:
+            if old.get("paused"):
                 cur["paused"] += dt
-            if (_num(s.get("spindle")) or 0) > 0:
+            if spindle_turning(old):
                 cur["spindle_s"] += dt
         cur["line"] = int(s.get("line") or cur["line"])
         cur["line_count"] = int(s.get("line_count") or cur["line_count"])
@@ -520,8 +521,9 @@ def api_list(h):
     hist.link_timelapses()
     limit, offset = _int_query(h, "limit", 50, 1, 500), _int_query(h, "offset", 0, 0, 10 ** 6)
     with hist.lock:
-        jobs = hist.jobs[::-1][offset:offset + limit]
         total, seq = len(hist.jobs), hist.seq
+        top = total - offset   # newest first: slice the page from the end, without copying the whole list
+        jobs = hist.jobs[max(0, top - limit):top][::-1] if top > 0 else []
     h._json(200, {"ok": True, "jobs": jobs, "total": total, "offset": offset, "seq": seq, "running": hist.running(full=True)})
 
 

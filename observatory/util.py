@@ -66,6 +66,16 @@ def job_finished(line, total):
     return bool(total) and line >= total - 3
 
 
+# Time accounting from the bridge's state updates (History and Maintenance): the time since the previous update
+# belongs to the previous state, and a longer gap (bridge lost, server stopped) is not counted.
+MAX_GAP = 5.0   # s
+
+
+def spindle_turning(state):
+    """Is the spindle turning in this state? (not during an e-stop, whatever speed was last reported)"""
+    return (to_float(state.get("spindle"), 0.0) or 0.0) > 0 and not state.get("estop")
+
+
 def fmt_duration(sec):
     """Seconds as m:ss, or h:mm:ss from an hour."""
     sec = int(sec)

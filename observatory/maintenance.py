@@ -8,7 +8,7 @@ becomes due goes to Telegram and the dashboard's console once, then again at mos
 still due, never during a job (after it instead).
 
 The state hook only adds up time in memory (it runs with the hub's lock held); this module's thread
-checks the tasks and saves maintenance.json (in app.DATA_DIR) every minute while the counters move,
+checks the tasks and saves maintenance.json (in app.DATA_DIR) every 5 minutes while the counters move,
 at the end of a job, and at exit.
 """
 
@@ -21,13 +21,13 @@ import time
 
 from observatory import app, routes
 from observatory.logs import LOG
-from observatory.util import set_aside_corrupt
+from observatory.outline import is_trace
+from observatory.util import MAX_GAP, set_aside_corrupt, spindle_turning
 
 log_maint = LOG.getChild("maintenance")
 
 MAINT_FILE = "maintenance.json"   # in app.DATA_DIR
-MAX_GAP = 5.0          # s: a longer gap between bridge updates (offline, server stopped) is not counted
-SAVE_EVERY = 60        # s: how often the counters are saved while they move
+SAVE_EVERY = 300       # s: how often the counters are saved while they move (a crash loses at most this much)
 REMIND_EVERY = 86400   # s: a task still due is reminded again after this long
 LOG_KEEP = 20          # done-log entries kept per task
 
@@ -127,7 +127,7 @@ class Maintenance:
             tmp = self.path + ".tmp"
             try:
                 with open(tmp, "w", encoding="utf-8") as f:
-                    json.dump(data, f, indent=1)
+                    json.dump(data, f, separators=(",", ":"))
                 os.replace(tmp, self.path)
             except OSError as e:
                 log_maint.error("could not save %s: %s", self.path, e)
@@ -145,22 +145,21 @@ class Maintenance:
             counting = old and 0 < dt <= MAX_GAP
             if counting and old.get("running") and not old.get("paused"):
                 self.counters["running_s"] += dt
-                if old.get("job"):
+                if old.get("job") and not is_trace(old.get("file")):   # a Trace outline run is no job
                     self.counters["job_s"] += dt
                 self.dirty = True
             # The spindle counts whenever it turns: in a program, or switched on by hand in TNG while idle
-            if counting and not old.get("estop"):
-                if (_num(old.get("spindle"), 0) or 0) > 0:
-                    self.counters["spindle_s"] += dt
-                    tool = int(_num(old.get("tool"), 0) or 0)
-                    if tool > 0:
-                        t = self.tools.setdefault(str(tool), {"s": 0.0, "name": "", "t": 0})
-                        t["s"] += dt
-                        t["t"] = time.time()
-                        if old.get("tool_name"):
-                            t["name"] = str(old["tool_name"])[:60]
-                    self.dirty = True
-            if old and new.get("job") and not old.get("job"):
+            if counting and spindle_turning(old):
+                self.counters["spindle_s"] += dt
+                tool = int(_num(old.get("tool"), 0) or 0)
+                if tool > 0:
+                    t = self.tools.setdefault(str(tool), {"s": 0.0, "name": "", "t": 0})
+                    t["s"] += dt
+                    t["t"] = time.time()
+                    if old.get("tool_name"):
+                        t["name"] = str(old["tool_name"])[:60]
+                self.dirty = True
+            if old and new.get("job") and not old.get("job") and not is_trace(new.get("file")):
                 self.counters["jobs"] += 1
                 self.dirty = True
         was, self.in_job = self.in_job, bool(new.get("job"))
