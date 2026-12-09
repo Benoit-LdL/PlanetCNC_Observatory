@@ -380,12 +380,19 @@ class _Raster:
     def __init__(self):
         self.cell = 0.05   # mm
         self.cells = {}
+        self._forget_end()
+
+    def _forget_end(self):
+        self.end_x = self.end_y = math.nan   # the last move's end point and its cell (the next move often starts there)
+        self.end_cell = None
 
     def mark(self, x0, y0, z0, x1, y1, z1):
         cell = self.cell
         cells = self.cells
-        k = (math.floor(x0 / cell), math.floor(y0 / cell))
-        if k == (math.floor(x1 / cell), math.floor(y1 / cell)):   # most moves of a 3D job: within one cell
+        k = self.end_cell if (x0 == self.end_x and y0 == self.end_y) else (math.floor(x0 / cell), math.floor(y0 / cell))
+        k1 = (math.floor(x1 / cell), math.floor(y1 / cell))
+        if k == k1:   # most moves of a 3D job: within one cell
+            self.end_x, self.end_y, self.end_cell = x1, y1, k1
             z = z0 if z0 < z1 else z1
             old = cells.get(k)
             if old is None or z < old:
@@ -397,6 +404,7 @@ class _Raster:
                 self._double()
             self.mark(x0, y0, z0, x1, y1, z1)
             return
+        self.end_x, self.end_y, self.end_cell = x1, y1, k1   # (_coarser below forgets them again)
         for i in range(n + 1):
             t = i / n
             k = (math.floor((x0 + (x1 - x0) * t) / cell), math.floor((y0 + (y1 - y0) * t) / cell))
@@ -421,6 +429,7 @@ class _Raster:
                 merged[k] = z
         self.cells = merged
         self.cell *= 2
+        self._forget_end()
 
 
 def parse_file(path):
@@ -437,6 +446,7 @@ def parse_file(path):
     cmx = [-math.inf] * 3
     raster = _Raster()
     cut_top = -math.inf   # highest Z of a cut along the work (not plunges): the top of the depth colours
+    cut_from = False      # the last move was a feed move, so the next one starts at a point already in cmn/cmx
     pos = [0.0, 0.0, 0.0]                # mm
     motion = 0
     absolute = True
@@ -466,7 +476,7 @@ def parse_file(path):
     def move(a, b, rapid):
         """One straight move from a to b (mm). The extents take the end points: moves follow each other,
         and the position before the first move (0, 0, 0 until then) isn't one the program asked for."""
-        nonlocal rapid_mm, feed_mm, seconds, cut_top, no_feed
+        nonlocal rapid_mm, feed_mm, seconds, cut_top, no_feed, cut_from
         ax, ay, az = a
         bx, by, bz = b
         if bx < mn[0]:
@@ -486,21 +496,45 @@ def parse_file(path):
         if rapid:
             rapid_mm += d
             seconds += d / RAPID_MM_MIN * 60
+            cut_from = False
             return
         feed_mm += d
         if feed > 0:
             seconds += d / feed * 60
         elif d > 0:
             no_feed = True
-        # A feed move cuts from its start, which may be the end of a rapid
-        cmn[0] = min(cmn[0], ax, bx)
-        cmx[0] = max(cmx[0], ax, bx)
-        cmn[1] = min(cmn[1], ay, by)
-        cmx[1] = max(cmx[1], ay, by)
-        cmn[2] = min(cmn[2], az, bz)
-        cmx[2] = max(cmx[2], az, bz)
-        if (dx or dy) and max(az, bz) > cut_top:
-            cut_top = max(az, bz)
+        # A feed move cuts from its start. That is the end of the move before, already counted when that was
+        # a feed move too; after a rapid (or at the first move) the start is counted as well.
+        if not cut_from:
+            cut_from = True
+            if ax < cmn[0]:
+                cmn[0] = ax
+            if ax > cmx[0]:
+                cmx[0] = ax
+            if ay < cmn[1]:
+                cmn[1] = ay
+            if ay > cmx[1]:
+                cmx[1] = ay
+            if az < cmn[2]:
+                cmn[2] = az
+            if az > cmx[2]:
+                cmx[2] = az
+        if bx < cmn[0]:
+            cmn[0] = bx
+        if bx > cmx[0]:
+            cmx[0] = bx
+        if by < cmn[1]:
+            cmn[1] = by
+        if by > cmx[1]:
+            cmx[1] = by
+        if bz < cmn[2]:
+            cmn[2] = bz
+        if bz > cmx[2]:
+            cmx[2] = bz
+        if dx or dy:
+            top = az if az > bz else bz
+            if top > cut_top:
+                cut_top = top
         raster.mark(ax, ay, az, bx, by, bz)
 
     def arc(start, end, w, clockwise):
