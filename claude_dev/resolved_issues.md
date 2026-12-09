@@ -2,6 +2,14 @@
 
 Findings from `audit-2026-12-07.md` that have been fixed. Each entry was moved here from the audit file unchanged, with a resolution note added at the top.
 
+- [x] **retract_height re-parses the whole program at every job start with its own copy of the G-code word regex** `cleanup` · low · effort M · verified
+  - Resolution (2026-12-09): observatory/timelapse.py: the duplicate word regex is gone (uses gcode_text.WORD_STR_RE); the per-job-start parse stays in the timelapse thread, because HUB.program text is not tied to a cached Files path, so gcode_meta facts cannot replace it reliably.
+  - Where: [observatory/timelapse.py:33-72](../observatory/timelapse.py#L33-L72), [observatory/tuning.py:20](../observatory/tuning.py#L20), [observatory/gcode_meta.py:55-56](../observatory/gcode_meta.py#L55-L56), [observatory/timelapse.py:142-147](../observatory/timelapse.py#L142-L147)
+  - Evidence: _WORD in timelapse.py is the same pattern as tuning.GCODE_WORD and gcode_meta.WORD_RE (bytes). _record parses app.HUB.program['text'] line by line when each job starts. Measured: 1.48 s on desktop for a 530k-line (12 MB) program, so several seconds of GIL-holding work on a Pi just as the job starts. gcode_meta already parses each file once and caches its facts per path.
+  - Impact: Duplicate parser code to maintain, and a CPU spike on the Pi at job start (which also delays the first timelapse photo).
+  - Fix: Import tuning.GCODE_WORD instead of redefining it. Better: compute the retract height in gcode_meta's cached facts (it already walks the words) and read it from there, falling back to retract_height() for programs not in the cache.
+  - Verifier: timelapse.py:34 _WORD is the same pattern as tuning.py:20 GCODE_WORD and gcode_meta.py:55 WORD_RE (bytes). _record (timelapse.py:141-145) runs retract_height over the whole program text at each job start. A synthetic 530k-line (17 MB) check took about 0.8 s on this desktop, so the 1.48 s figure is plausible. The parse runs in the timelapse thread, so it doesn't block the job itself; it costs GIL time and delays the first photo. The regex copy is also listed in cross-python/11-duplicated-small-helpers.
+  - ID: `integrations/13-retract-height-reparse`
 - [x] **Maintenance uses the mt-* class prefix that the Materials page already uses** `standards` · low · effort S · verified
   - Resolution (2026-12-09): web/maintenance.js + web/style.css: Maintenance classes renamed mt-* to maint-* (with its own .maint-empty), so Materials rules no longer leak in.
   - Where: [web/maintenance.js:83](../web/maintenance.js#L83), [web/style.css:1382-1434](../web/style.css#L1382-L1434), [web/style.css:1624-1686](../web/style.css#L1624-L1686)
