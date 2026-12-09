@@ -85,6 +85,7 @@ async function settingsLoad() {
 }
 
 async function settingsSave(changes) {
+  const at = anchor;   // the control used now: the result goes below it even if another one is used meanwhile
   let res;
   try {
     const r = await fetch('/api/settings', {
@@ -96,7 +97,7 @@ async function settingsSave(changes) {
     res = { ok: false, message: UNREACHABLE };
   }
   if (res.ok) renderSettings(res);
-  setMessage(res.ok ? res.message || 'Saved.' : `Could not save: ${res.message || 'failed'}`, res.ok ? 'ok' : 'err');
+  setMessage(res.ok ? res.message || 'Saved.' : `Could not save: ${res.message || 'failed'}`, res.ok ? 'ok' : 'err', at);
   // Only the names: the values can be a bot token, an HA token or an MQTT password, and the log is readable on the LAN.
   if (!res.ok) log.warn(`saving settings (${Object.keys(changes).join(', ')}) failed: ${res.message}`);
   return res;
@@ -107,10 +108,11 @@ $('nameForm').addEventListener('submit', (e) => {
   settingsSave({ name: $('nameInput').value });
 });
 $('camRescanBtn').addEventListener('click', async () => {
+  const at = anchor;
   const d = await settingsLoad();
   if (!d) return;
   const n = (d.cameras || []).length;
-  setMessage(`${n} camera${n === 1 ? '' : 's'} found on the Pi`, 'ok');
+  setMessage(`${n} camera${n === 1 ? '' : 's'} found on the Pi`, 'ok', at);
 });
 $('toolShape').addEventListener('change', (e) => settingsSave({ tool_shape: e.target.checked }));
 $('toolCamSelect').addEventListener('change', (e) => settingsSave({ tool_cam: e.target.value }));
@@ -335,19 +337,21 @@ $('tgChats').addEventListener('click', (e) => {
   if (id) settingsSave({ telegram_chat: id });
 });
 $('tgRefreshBtn').addEventListener('click', async () => {
+  const at = anchor;
   const d = await settingsLoad();
   const n = d?.telegram?.chats?.length;
-  if (n !== undefined) setMessage(n ? `${n} chat${n === 1 ? '' : 's'} wrote to the bot.` : 'No chat wrote to the bot yet: send it /start in Telegram.', n ? 'ok' : '');
+  if (n !== undefined) setMessage(n ? `${n} chat${n === 1 ? '' : 's'} wrote to the bot.` : 'No chat wrote to the bot yet: send it /start in Telegram.', n ? 'ok' : '', at);
 });
 $('tgTestBtn').addEventListener('click', async () => {
+  const at = anchor;
   $('tgTestBtn').disabled = true;
-  setMessage('Sending…');
+  setMessage('Sending…', '', at);
   try {
     const r = await fetch('/api/telegram/test', { method: 'POST', headers: { 'X-CNC-Control': '1', 'Content-Type': 'application/json' }, body: '{}' });
     const res = await r.json().catch(() => ({ ok: false, message: `HTTP ${r.status}` }));
-    setMessage(res.message || (res.ok ? 'Sent.' : 'Failed.'), res.ok ? 'ok' : 'err');
+    setMessage(res.message || (res.ok ? 'Sent.' : 'Failed.'), res.ok ? 'ok' : 'err', at);
   } catch {
-    setMessage(UNREACHABLE, 'err');
+    setMessage(UNREACHABLE, 'err', at);
   }
   $('tgTestBtn').disabled = false;
 });
@@ -437,10 +441,11 @@ $('mqttPassClear').addEventListener('click', async () => {
   }
 });
 $('mqttCheckBtn').addEventListener('click', async () => {
+  const at = anchor;
   const d = await settingsLoad();
   if (!d?.mqtt) return;
   const [text, kind] = renderMqtt(d.mqtt);
-  setMessage(text, kind || '');
+  setMessage(text, kind || '', at);
 });
 $('mqttMachineEvery').addEventListener('change', (e) => settingsSave({ mqtt_machine_every: Number(e.target.value) }));
 $('mqttSystemEvery').addEventListener('change', (e) => settingsSave({ mqtt_system_every: Number(e.target.value) }));
@@ -482,16 +487,16 @@ function renderAir(a) {
   $('airStatus').className = 'set-hint' + (kind ? ' ' + kind : '');
 }
 
-async function airCheck() {
+async function airCheck(at = anchor) {
   $('airCheckBtn').disabled = true;
-  setMessage('Reading the sensors…');
+  setMessage('Reading the sensors…', '', at);
   try {
     const r = await fetch('/api/air/check', { method: 'POST', headers: { 'X-CNC-Control': '1', 'Content-Type': 'application/json' }, body: '{}' });
     const res = await r.json().catch(() => ({ ok: false, message: `HTTP ${r.status}` }));
     if (res.ok) renderSettings(res);
-    setMessage(res.message || (res.ok ? 'Done.' : 'Failed.'), res.ok && !res.air?.error ? 'ok' : 'err');
+    setMessage(res.message || (res.ok ? 'Done.' : 'Failed.'), res.ok && !res.air?.error ? 'ok' : 'err', at);
   } catch {
-    setMessage(UNREACHABLE, 'err');
+    setMessage(UNREACHABLE, 'err', at);
   }
   $('airCheckBtn').disabled = false;
 }
@@ -501,11 +506,12 @@ $('haForm').addEventListener('submit', async (e) => {
   const changes = { ha_url: $('haUrl').value.trim() };
   const token = $('haToken').value.trim();
   if (token) changes.ha_token = token;   // empty: keep the saved token
+  const at = anchor;
   document.activeElement?.blur();
   const res = await settingsSave(changes);
   if (res.ok && res.air?.url && res.air?.token_set) {
     shopChoicesLoad();
-    airCheck();
+    airCheck(at);
   }
 });
 $('haClearBtn').addEventListener('click', async () => {
@@ -515,11 +521,12 @@ $('haClearBtn').addEventListener('click', async () => {
 });
 $('airForm').addEventListener('submit', async (e) => {
   e.preventDefault();
+  const at = anchor;
   document.activeElement?.blur();
   const res = await settingsSave({ air_prefix: $('airPrefix').value.trim() });
-  if (res.ok && res.air?.url && res.air?.token_set) airCheck();
+  if (res.ok && res.air?.url && res.air?.token_set) airCheck(at);
 });
-$('airCheckBtn').addEventListener('click', airCheck);
+$('airCheckBtn').addEventListener('click', () => airCheck());
 $('airEntsBtn').addEventListener('click', () => {
   const list = $('airEntities');
   list.hidden = !list.hidden;
@@ -917,16 +924,17 @@ $('logShowBtn').addEventListener('click', logsShow);
 $('logFilter').addEventListener('change', () => { if (!$('logView').hidden) logsShow(); });
 $('logDebug').addEventListener('change', async (e) => {
   const debug = e.target.checked;
+  const at = anchor;
   try {
     const r = await fetch('/api/logs/level', {
       method: 'POST', headers: { 'X-CNC-Control': '1', 'Content-Type': 'application/json' },
       body: JSON.stringify({ debug }),
     });
     if (!r.ok) throw new Error(`HTTP ${r.status}`);
-    setMessage(debug ? 'Detailed logging on.' : 'Detailed logging off.', 'ok');
+    setMessage(debug ? 'Detailed logging on.' : 'Detailed logging off.', 'ok', at);
   } catch (err) {
     e.target.checked = !debug;
-    setMessage('Could not change logging: ' + err.message, 'err');
+    setMessage('Could not change logging: ' + err.message, 'err', at);
   }
   logsLoad();
 });
