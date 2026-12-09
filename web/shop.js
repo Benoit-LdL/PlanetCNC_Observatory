@@ -6,7 +6,8 @@
 /** The icons a device can have (observatory/shop.py SHOP_ICONS): {key: {label, svg}}. */
 export const SHOP_ICONS = window.SHOP_ICONS;
 
-export const shopIcon = (key) => `<svg viewBox="0 0 24 24" aria-hidden="true">${(SHOP_ICONS[key] || SHOP_ICONS.plug).svg}</svg>`;
+/** An icon's SVG, as the top bar draws it. */
+export const shopIcon = window.shopIcon;
 
 /** An icon for a newly added device, from its entity id and name. */
 export function guessIcon(entity, name = '') {

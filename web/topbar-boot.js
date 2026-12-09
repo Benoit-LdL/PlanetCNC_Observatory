@@ -34,7 +34,7 @@
     var cur = nav.getAttribute('data-page');
     nav.innerHTML = PAGES.map(function (p) {
       var on = p[0] === cur;
-      return '<a class="pagelink' + (on ? ' active' : '') + '" href="' + p[1] + '" data-nav="' + p[0] + '" title="' + p[3] + '"'
+      return '<a class="pagelink' + (on ? ' active' : '') + '" href="' + p[1] + '" data-nav="' + p[0] + '" data-desc="' + p[3] + '" title="' + p[3] + '"'
         + (on ? ' aria-current="page"' : '') + '><span class="ind"><svg viewBox="0 0 24 24" aria-hidden="true"'
         + (FILLED[p[0]] ? ' class="fill"' : '') + '>' + ICON[p[0]] + '</svg>'
         + (p[0] === 'system' || p[0] === 'history' ? '<i class="nav-dot" hidden></i>' : '') + '</span><span>' + p[2] + '</span></a>';
@@ -272,8 +272,6 @@
   // ---- The air button in the top bar, on a phone (the menu there is a bottom bar, without the air rings).
   // Its colour is the worst reading's (as the dot next to Air); the alert's frame around it while the air
   // alert is on (above). A tap opens a panel under the top bar: status, temperature and humidity, the rings, the alert.
-  var AIR_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 8h11a3 3 0 1 0-3-3"/><path d="M3 12h15a3 3 0 1 1-3 3"/>'
-    + '<path d="M3 16h7"/></svg>';
   var airBtn = null, airPanel = null;
   function airButton(air) {
     var bar = document.querySelector('.topbar');
@@ -283,7 +281,7 @@
       airBtn.type = 'button';
       airBtn.className = 'air-btn';
       airBtn.setAttribute('aria-expanded', 'false');
-      airBtn.innerHTML = AIR_ICON;
+      airBtn.innerHTML = shopIcon('air');   // the air filter's icon
       bar.insertBefore(airBtn, bar.querySelector('.viewers') || bar.querySelector('.status'));
       airPanel = document.createElement('div');
       airPanel.className = 'air-panel';
@@ -343,8 +341,9 @@
     air: { label: 'Air filter', svg: '<path d="M3 8h11a3 3 0 1 0-3-3"/><path d="M3 12h15a3 3 0 1 1-3 3"/><path d="M3 16h7"/>' },
     vacuum: { label: 'Dust extraction', svg: '<rect x="3" y="11" width="10" height="8" rx="3"/><path d="M5 11V9h6v2"/><path d="M8 9V6a2 2 0 0 1 2-2h7a3 3 0 0 1 3 3v14"/><path d="M17 21h5"/><path d="M5 21h.01M11 21h.01"/>' },
   };
-  window.SHOP_ICONS = SHOP_ICONS;   // for Settings (shop.js)
   function shopIcon(key) { return '<svg viewBox="0 0 24 24" aria-hidden="true">' + (SHOP_ICONS[key] || SHOP_ICONS.plug).svg + '</svg>'; }
+  window.SHOP_ICONS = SHOP_ICONS;   // for Settings (shop.js)
+  window.shopIcon = shopIcon;
   var SHOP_PENDING_FOR = 8000;   // after a switch, wait this long for Home Assistant to show the new state
   var shopBar = null, shopMore = null, shopBtn = null, shopPanel = null, shopToast = null;
   var shopLast = null, shopShape = '', shopToastTimer = 0, shopFrom = null;
@@ -853,7 +852,7 @@
     if (e.key !== 'themePick') return;
     var pick = null;
     try { pick = JSON.parse(e.newValue); } catch (err) { /* unreadable: follow the device */ }
-    applyTheme(pick && pick.device === deviceTheme() && (pick.theme === 'light' || pick.theme === 'dark') ? pick.theme : deviceTheme());
+    applyTheme(window.themeFor(pick, deviceTheme()));
   });
   label();
   if (btn) {
@@ -883,8 +882,8 @@
   // lists them. The pages' HTML only has the status: the button is added here, before the page shows.
   var PEOPLE_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0"/>'
     + '<path d="M15.5 4.7a3.5 3.5 0 0 1 0 6.6M18 14.2a6.5 6.5 0 0 1 3.5 5.8"/></svg>';
-  var VIEW_PAGES = { dashboard: 'Dashboard', surfacing: 'Surfacing', materials: 'Stock & Bit', history: 'History', settings: 'Settings',
-                     system: 'System', camera: 'Camera' };
+  var VIEW_PAGES = { camera: 'Camera' };   // the page names (the menu's, PAGES above) and the camera page, which has no menu
+  PAGES.forEach(function (p) { VIEW_PAGES[p[0]] = p[2].replace('&amp;', '&'); });
   var viewBtn = null, viewPanel = null, viewLast = null;
   var statusEl = document.getElementById('status');
   if (statusEl && statusEl.parentNode.classList.contains('topbar')) {
@@ -911,7 +910,6 @@
     viewPanel.addEventListener('mouseenter', viewEnter);
     viewPanel.addEventListener('mouseleave', viewLeave);
   }
-  function myViewerId() { try { return localStorage.getItem('viewerId'); } catch (e) { return null; } }
   function ago(sec) {
     sec = Math.max(0, sec);
     return sec < 60 ? 'just now' : sec < 3600 ? Math.round(sec / 60) + ' min' : sec < 86400
@@ -919,7 +917,7 @@
   }
   /** The viewers as rows: the browser, then the page, the address and for how long. Also used by the System page. */
   window.viewerRows = function (v) {
-    var me = myViewerId();
+    var me = window.myViewerId ? window.myViewerId() : null;   // this browser's id, kept by nav.js
     return v.list.map(function (x) {
       return '<div class="viewer-row' + (x.id === me ? ' me' : '') + '"><b>' + esc(x.agent || 'Unknown browser') + '</b>'
         + '<small>' + esc([VIEW_PAGES[x.page] || '', x.ip, ago(v.now - x.since)].filter(Boolean).join(' · ')) + '</small></div>';

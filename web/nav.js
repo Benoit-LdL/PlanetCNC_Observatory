@@ -30,7 +30,7 @@ document.addEventListener('visibilitychange', () => { if (document.hidden) flush
 /** For counting the browsers that have the app open (observatory/viewers.py): this browser's id (kept in
  *  localStorage, so its tabs count once) and the page, as a query string for /api/state and /api/events. */
 let viewerId = null;
-export function viewerQuery(page = nav?.dataset.page || '') {
+function myViewerId() {
   if (!viewerId) {
     try { viewerId = localStorage.getItem('viewerId'); } catch { /* no storage: one id for this page */ }
     if (!viewerId) {
@@ -38,7 +38,11 @@ export function viewerQuery(page = nav?.dataset.page || '') {
       try { localStorage.setItem('viewerId', viewerId); } catch { /* not remembered */ }
     }
   }
-  return `v=${encodeURIComponent(viewerId)}&p=${encodeURIComponent(page)}`;
+  return viewerId;
+}
+window.myViewerId = myViewerId;   // topbar-boot.js marks this browser in the viewers list
+export function viewerQuery(page = nav?.dataset.page || '') {
+  return `v=${encodeURIComponent(myViewerId())}&p=${encodeURIComponent(page)}`;
 }
 
 /** The Pi's health (state.system) as rings: CPU, memory, temperature, disk, each with the level
@@ -207,7 +211,7 @@ export function navOnState(s) {
   if (hist && s && 'maintenance' in s) {
     const due = s.maintenance?.due || 0;
     setHidden(hist.querySelector('.nav-dot'), !due);
-    const title = 'Jobs, statistics and maintenance' + (due ? ` – ${due} maintenance task${due === 1 ? '' : 's'} due` : '');
+    const title = hist.dataset.desc + (due ? ` – ${due} maintenance task${due === 1 ? '' : 's'} due` : '');
     if (hist.title !== title) hist.title = title;
     saveTopbar({ maint: !!due });
   }
@@ -218,7 +222,7 @@ export function navOnState(s) {
   const parts = [];
   if (appN) parts.push(`app update available (${appN} change${appN === 1 ? '' : 's'})`);
   if (osN) parts.push(`${osN} OS package update${osN === 1 ? '' : 's'}`);
-  const linkTitle = 'Versions, updates, the Raspberry Pi' + (parts.length ? ' – ' + parts.join(', ') : '');
+  const linkTitle = link.dataset.desc + (parts.length ? ' – ' + parts.join(', ') : '');
   if (link.title !== linkTitle) link.title = linkTitle;
   saveTopbar({ dot: !!(appN || osN), ...(s.machine_name ? { name: s.machine_name } : {}) });
 }
