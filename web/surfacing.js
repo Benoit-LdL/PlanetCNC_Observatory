@@ -13,11 +13,12 @@ import { initHelp } from './help.js';
 import { navOnState, viewerQuery } from './nav.js';
 import { initSystem, systemOnState } from './system-ui.js';
 import { sentence, fetchJson, UNREACHABLE } from './msg.js';
+import { STOCK_KEYS, presetsApi, findClash } from './presets.js';
 
 const $ = (id) => document.getElementById(id);
 const FIELDS = ['length', 'width', 'thickness', 'zMode', 'startAbove', 'current', 'target', 'toolD', 'depth', 'direction', 'cutWay',
                 'rpm', 'feed', 'plunge', 'stepdown', 'stepover', 'safe', 'clearance', 'clearTurn', 'cleanEdges', 'parkGap', 'dwell'];
-const PRESET_KEYS = ['rpm', 'feed', 'plunge', 'stepdown', 'stepover'];   // what a stock stores (its cutting values)
+const PRESET_KEYS = STOCK_KEYS.map(([k]) => k);   // what a stock stores (its cutting values)
 const TEXT_FIELDS = new Set(['zMode', 'direction', 'cutWay']);
 const CHECK_FIELDS = new Set(['clearTurn', 'cleanEdges']);
 // "More settings": kept on the Pi (surfacing_defaults.json), so every device and every new tab
@@ -517,6 +518,7 @@ function library(cfg) {
   };
   const keys = Object.entries(cfg.fields);
   const lib = { items: {} };
+  const api = presetsApi(cfg.api);
 
   lib.render = (pick) => {
     const names = Object.keys(lib.items).sort((a, b) => a.localeCompare(b));
@@ -564,13 +566,12 @@ function library(cfg) {
   };
   lib.load = async (pick) => {
     try {
-      lib.items = (await (await fetch(cfg.api, { cache: 'no-store' })).json()).presets || {};
+      lib.items = await api.list();
     } catch { lib.items = {}; }
     lib.render(pick);
   };
   async function call(body) {
-    const res = await fetchJson(cfg.api, { method: 'POST', headers: writeHeaders, body: JSON.stringify(body) });
-    if (!res.ok) throw new Error(res.message || 'failed');
+    const res = await api.call(body);
     lib.items = res.presets || lib.items;
     return res;
   }
@@ -591,8 +592,8 @@ function library(cfg) {
     }
     const name = await askText({ ...cfg.ask, value: sel.value, ok: 'Save' });
     if (!name) return;
-    const existing = Object.keys(lib.items).find((n) => n.toLowerCase() === name.toLowerCase());
-    if (existing && existing !== sel.value
+    const existing = findClash(lib.items, name, sel.value);
+    if (existing
         && !await ask({ title: `Replace the ${cfg.what}?`, text: `${existing} is already saved.`, ok: 'Replace', danger: true })) return;
     try {
       const res = await call({ action: 'save', name, values });

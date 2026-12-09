@@ -8,9 +8,9 @@ import { ask } from './dialog.js';
 import { followState } from './nav.js';
 import { initSystem, systemOnState } from './system-ui.js';
 import { initHelp } from './help.js';
-import { sentence, fetchJson, UNREACHABLE } from './msg.js';
+import { sentence, UNREACHABLE } from './msg.js';
+import { STOCK_KEYS, presetsApi, findClash } from './presets.js';
 
-const writeHeaders = { 'X-CNC-Control': '1', 'Content-Type': 'application/json' };
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 const same = (a, b) => a.toLowerCase() === b.toLowerCase();
 const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
@@ -19,6 +19,7 @@ const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
 function libraryTable(card, cfg) {
   const $ = (role) => card.querySelector(`[data-role="${role}"]`);
   const KEYS = cfg.keys.map(([k]) => k);
+  const api = presetsApi(cfg.api);
   let items = {};
 
   const message = (text, kind = '') => {
@@ -39,8 +40,7 @@ function libraryTable(card, cfg) {
 
   async function load() {
     try {
-      const d = await (await fetch(cfg.api, { cache: 'no-store' })).json();
-      items = d.presets || {};
+      items = await api.list();
     } catch {
       message(UNREACHABLE, 'err');
     }
@@ -48,8 +48,7 @@ function libraryTable(card, cfg) {
   }
 
   async function call(body) {
-    const res = await fetchJson(cfg.api, { method: 'POST', headers: writeHeaders, body: JSON.stringify(body) });
-    if (!res.ok) throw new Error(res.message || 'failed');
+    const res = await api.call(body);
     if (res.presets) items = res.presets;
     return res;
   }
@@ -135,7 +134,7 @@ function libraryTable(card, cfg) {
     } else if (b.dataset.save !== undefined) {
       const { name, values, ok } = readRow(tr);
       if (!ok) return;
-      const clash = Object.keys(items).find((n) => n !== old && same(n, name));
+      const clash = findClash(items, name, old);
       if (clash && !await replaceIt(clash)) return;
       try {
         // Renamed: the server drops the old name in the same write
@@ -152,7 +151,7 @@ function libraryTable(card, cfg) {
     const tr = $('add');
     const { name, values, ok } = readRow(tr);
     if (!ok) { message('Fill in a name and all the values (above 0) first.', 'err'); return; }
-    const clash = Object.keys(items).find((n) => same(n, name));
+    const clash = findClash(items, name);
     if (clash && !await replaceIt(clash)) return;
     try {
       await call({ action: 'save', name, values });
@@ -225,8 +224,7 @@ function libraryTable(card, cfg) {
 const materials = libraryTable(document.getElementById('materialsCard'), {
   api: '/api/surfacing/presets', what: 'stock', whats: 'stocks', file: 'surfacing-stock.json',
   empty: 'No stocks yet: add one below, or import a file.',
-  keys: [['rpm', 'Spindle speed', 'rpm'], ['feed', 'Feed', 'mm/min'], ['plunge', 'Plunge feed', 'mm/min'],
-         ['stepdown', 'Step-down', 'mm/pass'], ['stepover', 'Stepover', '% of Ø']],
+  keys: STOCK_KEYS,
 });
 const bits = libraryTable(document.getElementById('bitsCard'), {
   api: '/api/surfacing/bits', what: 'bit', whats: 'bits', file: 'surfacing-bits.json',
