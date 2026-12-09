@@ -4,6 +4,9 @@
 #
 #   ~/PlanetCNC_Observatory/tools/setup-sudo.sh           allow it
 #   ~/PlanetCNC_Observatory/tools/setup-sudo.sh remove    take it away again
+#   ~/PlanetCNC_Observatory/tools/setup-sudo.sh USER      allow it for another user (not root)
+#
+# Run it as that user, not with sudo: it asks for sudo itself where it needs it.
 #
 # It writes /etc/sudoers.d/planetcnc-web, which allows exactly these commands as
 # root without a password, and nothing else:
@@ -19,7 +22,14 @@ if [ "${1:-}" = "remove" ]; then
     exit 0
 fi
 
-USER_NAME="${1:-$(id -un)}"
+USER_NAME="${1:-${SUDO_USER:-$(id -un)}}"
+case "$USER_NAME" in
+    ""|*[!a-z0-9_-]*|[!a-z_]*) echo "Not a valid user name: $USER_NAME" >&2; exit 1 ;;
+esac
+if [ "$USER_NAME" = "root" ] || ! id -u "$USER_NAME" >/dev/null 2>&1; then
+    echo "Run this as the user that runs server.py (not root), or give that user's name: setup-sudo.sh USER" >&2
+    exit 1
+fi
 TMP=$(mktemp)
 trap 'rm -f "$TMP"' EXIT
 # In sudoers, ':' and '=' in arguments must be escaped with a backslash.
