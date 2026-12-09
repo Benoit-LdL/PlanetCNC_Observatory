@@ -207,16 +207,17 @@ function libraryTable(card, cfg) {
     const replace = !clashes.length || await ask({ title: `Some ${cfg.whats} already exist`,
       text: `${clashes.join(', ')}.\n\nReplace them with the imported values, or keep the ones you have?`,
       ok: 'Replace them', cancel: 'Keep mine', danger: true });
-    let added = 0, failed = 0;
-    for (const [name, v] of list) {
-      if (!replace && clashes.includes(name)) continue;
-      try {
-        await call({ action: 'save', name, values: Object.fromEntries(KEYS.map((k) => [k, v[k]])) });
-        added++;
-      } catch { failed++; }
+    const values = Object.fromEntries(list.map(([name, v]) => [name, Object.fromEntries(KEYS.map((k) => [k, v[k]]))]));
+    try {
+      // One request, one write of the file; the server says which entries it refused, and why
+      const res = await call({ action: 'import', presets: values, replace });
+      const failed = Object.entries(res.errors || {}).map(([n, why]) => `${n} (${why})`);
+      render();
+      message(`Imported ${plural(res.added, cfg.what, cfg.whats)}${failed.length ? `, ${failed.length} could not be saved: ${failed.join(', ')}` : ''}.`,
+        failed.length ? 'err' : 'ok');
+    } catch (err) {
+      message(`Could not import ${file.name}: ${err.message}`, 'err');
     }
-    render();
-    message(`Imported ${plural(added, cfg.what, cfg.whats)}${failed ? `, ${failed} could not be saved` : ''}.`, failed ? 'err' : 'ok');
   });
 
   return { load };

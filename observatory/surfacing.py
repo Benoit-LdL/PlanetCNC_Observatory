@@ -80,6 +80,39 @@ class SurfacingPresets:
             self.presets[name] = values
             self._write()
 
+    def import_many(self, items, replace):
+        """Save many at once, with one write of the file. items: {name: values}; a name that is already
+        saved (any case) is replaced when `replace`, else kept. Returns ([names saved], {name: why not})."""
+        if not isinstance(items, dict):
+            raise ValueError("invalid presets")
+        added, errors = [], {}
+        with self.lock:
+            trial = dict(self.presets)
+            for raw, values in items.items():
+                try:
+                    name, values = self.clean(raw, values)
+                except ValueError as e:
+                    errors[str(raw)] = str(e)
+                    continue
+                clash = [k for k in trial if k.lower() == name.lower()]
+                if clash and not replace:
+                    continue
+                for k in clash:
+                    del trial[k]
+                if len(trial) >= self.MAX_PRESETS:
+                    errors[name] = "at most %d %s" % (self.MAX_PRESETS, self.what_plural)
+                    continue
+                trial[name] = values
+                added.append(name)
+            if added:
+                old, self.presets = self.presets, trial
+                try:
+                    self._write()
+                except OSError:
+                    self.presets = old
+                    raise
+        return added, errors
+
     def delete(self, name):
         with self.lock:
             if name not in self.presets:

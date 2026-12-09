@@ -1551,7 +1551,7 @@ class Handler(BaseHTTPRequestHandler):
         self._json(200, {"ok": True, "values": saved})
 
     def _presets_change(self, store):
-        """Save or delete a material or a bit (store: PRESETS or BITS)."""
+        """Save, import or delete a material or a bit (store: PRESETS or BITS)."""
         data = self.json_body()
         if data is None:
             return
@@ -1562,6 +1562,11 @@ class Handler(BaseHTTPRequestHandler):
                 store.save(name, values)
                 log_files.info("surfacing %s %s saved: %s (from %s)", store.what, name, values, self.client_address[0])
                 result = {"ok": True, "name": name, "message": "Saved %s" % name}
+            elif action == "import":   # many at once, one write of the file
+                added, errors = store.import_many(data.get("presets"), data.get("replace") is True)
+                log_files.info("surfacing %s imported: %d saved, %d refused (from %s)", store.what_plural, len(added), len(errors),
+                               self.client_address[0])
+                result = {"ok": True, "added": len(added), "errors": errors, "message": "Imported %d" % len(added)}
             elif action == "delete":
                 name = str(data.get("name", ""))
                 if not store.delete(name):
