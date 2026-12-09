@@ -2,6 +2,14 @@
 
 Findings from `audit-2026-12-07.md` that have been fixed. Each entry was moved here from the audit file unchanged, with a resolution note added at the top.
 
+- [x] **Rescan reports the old 'N cameras found' as OK when the server can't be reached** `bug` · low · effort S · verified
+  - Resolution (2026-12-09): web/settings.js: Rescan checks settingsLoad's result and builds its message from d.cameras instead of the page text.
+  - Where: [web/settings.js:108-111](../web/settings.js#L108-L111), [web/settings.js:76-85](../web/settings.js#L76-L85)
+  - Evidence: The camRescanBtn handler runs `await settingsLoad(); setMessage($('camHint').textContent.split('. ')[0], 'ok');` without checking the result. When settingsLoad fails it shows UNREACHABLE, which is then overwritten by the stale hint text in green. The message is also built by parsing the page's own DOM text.
+  - Impact: An unreachable server looks like a successful rescan; and the message breaks if the hint wording changes.
+  - Fix: `const d = await settingsLoad(); if (!d) return;` and build the message from d.cameras.length (as tgRefreshBtn does with d.telegram.chats).
+  - Verifier: settings.js:108-111 ignores settingsLoad's null return (76-85) and shows the stale camHint text, split on '. ', as 'ok'. That overwrites the UNREACHABLE error and moves the box under the button. The tgRefreshBtn handler at line 327 is the better pattern the finding cites.
+  - ID: `settings-system-ui/5-rescan-false-ok`
 - [x] **retract_height re-parses the whole program at every job start with its own copy of the G-code word regex** `cleanup` · low · effort M · verified
   - Resolution (2026-12-09): observatory/timelapse.py: the duplicate word regex is gone (uses gcode_text.WORD_STR_RE); the per-job-start parse stays in the timelapse thread, because HUB.program text is not tied to a cached Files path, so gcode_meta facts cannot replace it reliably.
   - Where: [observatory/timelapse.py:33-72](../observatory/timelapse.py#L33-L72), [observatory/tuning.py:20](../observatory/tuning.py#L20), [observatory/gcode_meta.py:55-56](../observatory/gcode_meta.py#L55-L56), [observatory/timelapse.py:142-147](../observatory/timelapse.py#L142-L147)
