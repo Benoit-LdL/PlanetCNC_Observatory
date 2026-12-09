@@ -32,7 +32,8 @@ SUDO_APT_UPGRADE = [APT_GET, "-y", "-o", "Dpkg::Options::=--force-confdef", "-o"
                     "upgrade"]
 SUDO_POWER = {"reboot": [SYSTEMCTL, "reboot"], "poweroff": [SYSTEMCTL, "poweroff"]}
 OS_CHECK_EVERY = 6 * 3600
-OS_UPGRADE_TIMEOUT = 3600
+OS_UPDATE_WAIT = 300      # how long a check waits for apt-get update before it answers without it
+OS_UPGRADE_WARN = 3600    # an upgrade running this long is reported (never killed)
 APT_LISTS = "/var/lib/apt/lists"
 REBOOT_REQUIRED = "/var/run/reboot-required"
 C_LOCALE = dict(os.environ, LANG="C", LC_ALL="C")
@@ -63,6 +64,7 @@ class OsPackages:
         self.info = {"checked": None, "packages": [], "error": ""}
         self.job = None   # the running or last upgrade: {running, started, ended, exit, output, who}
         self.check_lock = threading.Lock()   # one apt-get update at a time, see check()
+        self.stray = None   # an apt-get update that outlived its time limit and is left to finish
         threading.Thread(target=self._auto_check, name="os-check", daemon=True).start()
 
     @staticmethod
@@ -74,29 +76,41 @@ class OsPackages:
         with self.lock:
             return len(self.info.get("packages") or [])
 
+    def _stray_running(self):
+        proc = self.stray
+        return proc is not None and proc.poll() is None
+
     def refresh(self, update_lists):
-        """Find the upgradable packages; with update_lists, first fetch the package lists (apt-get update)."""
+        """Find the upgradable packages; with update_lists, first fetch the package lists (apt-get update).
+        An apt-get update is never killed (sudo can't be signalled, and a killed apt may leave a lock or a
+        half-written list): after the time limit the check reports it and the update finishes by itself."""
         info = {"error": "", "checked": self.info.get("checked"),
                 "can_update": sudo_allowed(SUDO_APT_UPDATE), "can_upgrade": sudo_allowed(SUDO_APT_UPGRADE),
                 "can_power": all(sudo_allowed(c) for c in SUDO_POWER.values())}
         try:
             if update_lists and info["can_update"]:
-                r = subprocess.run(as_root(SUDO_APT_UPDATE), stdin=subprocess.DEVNULL, capture_output=True,
-                                   text=True, timeout=300, env=C_LOCALE)
-                if r.returncode:
-                    info["error"] = "apt-get update failed: " + (
-                        (r.stderr or r.stdout).strip().splitlines() or ["?"])[-1]
-                info["checked"] = time.time()
+                proc = subprocess.Popen(as_root(SUDO_APT_UPDATE), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                        stderr=subprocess.PIPE, text=True, errors="replace", env=C_LOCALE)
+                try:
+                    out, err = proc.communicate(timeout=OS_UPDATE_WAIT)
+                except subprocess.TimeoutExpired:
+                    self.stray = proc
+                    threading.Thread(target=proc.communicate, name="os-update-reap", daemon=True).start()
+                    info["error"] = "apt-get update is still running (slow network?): check again later"
+                else:
+                    if proc.returncode:
+                        info["error"] = "apt-get update failed: " + ((err or out).strip().splitlines() or ["?"])[-1]
+                    info["checked"] = time.time()
             # A dry run of exactly what "upgrade" would do; needs no root.
             r = subprocess.run([APT_GET, "-s", "-o", "Debug::NoLocking=1", "upgrade"], stdin=subprocess.DEVNULL,
-                               capture_output=True, text=True, timeout=120, env=C_LOCALE)
+                               capture_output=True, text=True, errors="replace", timeout=120, env=C_LOCALE)
             if r.returncode and not info["error"]:
                 info["error"] = ((r.stderr or r.stdout).strip().splitlines() or ["apt-get -s upgrade failed"])[-1]
             info["packages"] = [{"name": m.group(1), "from": m.group(2), "to": m.group(3)}
                                 for m in map(self.INST.match, r.stdout.splitlines()) if m]
             kept = re.search(r"have been kept back:\n((?: .*\n)+)", r.stdout)
             info["kept_back"] = kept.group(1).split() if kept else []
-        except (OSError, subprocess.SubprocessError) as e:
+        except (OSError, ValueError, subprocess.SubprocessError) as e:
             info["error"] = str(e)
         info["lists_date"] = self._lists_date()
         info["reboot_required"] = os.path.exists(REBOOT_REQUIRED)
@@ -111,12 +125,17 @@ class OsPackages:
 
     def check(self):
         """Fetch the package lists and look again. When a check is already running (another
-        browser, the 6-hourly one), wait for it and use its answer: apt allows one at a time."""
+        browser, the 6-hourly one), wait for it and use its answer: apt allows one at a time.
+        Nothing is checked while an upgrade (or a late apt-get update) still runs: it holds the apt lock."""
         if not self.check_lock.acquire(blocking=False):
             with self.check_lock:
                 pass
             return self.status()
         try:
+            with self.lock:
+                upgrading = bool(self.job and self.job["running"])
+            if upgrading or self._stray_running():
+                return self.status()
             return self.refresh(update_lists=True)
         finally:
             self.check_lock.release()
@@ -145,6 +164,8 @@ class OsPackages:
                 return {"ok": False, "message": "an upgrade is already running"}
             if not self.info.get("can_upgrade"):
                 return {"ok": False, "message": "not allowed: run tools/setup-sudo.sh on the Pi once (see README)"}
+            if self.check_lock.locked() or self._stray_running():
+                return {"ok": False, "message": "a package check is running: try again in a moment"}
             self.job = {"running": True, "started": time.time(), "ended": None, "exit": None,
                         "output": deque(maxlen=2000), "who": who}
         app.HUB.log("cmd", "OS package upgrade started (%s)" % who)
@@ -152,20 +173,25 @@ class OsPackages:
         return {"ok": True, "message": "upgrade started"}
 
     def _run_upgrade(self, job):
+        code = -1
+        timer = None
         try:
             proc = subprocess.Popen(as_root(SUDO_APT_UPGRADE), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                                    stderr=subprocess.STDOUT, text=True, env=C_LOCALE, bufsize=1)
-            timer = threading.Timer(OS_UPGRADE_TIMEOUT, proc.kill)
+                                    stderr=subprocess.STDOUT, text=True, errors="replace", env=C_LOCALE, bufsize=1)
+            # A long upgrade is only reported, never killed: a killed apt/dpkg can leave the system half-configured.
+            timer = threading.Timer(OS_UPGRADE_WARN, app.HUB.log, ("warn", "The OS upgrade is still running"))
             timer.start()
             for line in proc.stdout:
                 job["output"].append(line.rstrip("\n"))
             code = proc.wait()
-            timer.cancel()
-        except OSError as e:
+        except Exception as e:
+            log_update.exception("OS upgrade thread failed")
             job["output"].append(str(e))
-            code = -1
-        with self.lock:
-            job.update(running=False, ended=time.time(), exit=code)
+        finally:
+            if timer:
+                timer.cancel()
+            with self.lock:
+                job.update(running=False, ended=time.time(), exit=code)
         tail = " | ".join(list(job["output"])[-5:])
         (log_update.info if code == 0 else log_update.error)("OS upgrade (exit code %d): %s", code, tail)
         app.HUB.log("ok" if code == 0 else "err", "OS package upgrade %s" % (
@@ -197,7 +223,7 @@ def startup_notices():
     if not app.UPDATER:
         return
     try:
-        now = app.UPDATER._commit("HEAD")
+        now = app.UPDATER.commit("HEAD")
     except (RuntimeError, OSError, subprocess.SubprocessError):
         return
     boot = read_text(BOOT_ID)
@@ -217,12 +243,10 @@ def startup_notices():
     if boot and boot != seen.get("boot"):
         lines.append("\U0001f7e2 <b>Raspberry Pi started</b>: %s is running." % html_escape(SETTINGS["name"]))
     if now["sha"] != seen.get("sha"):
-        back = False
         try:
-            app.UPDATER._git("merge-base", "--is-ancestor", now["sha"], seen.get("sha", ""))
-            back = True   # the new version is older: a roll back
-        except (RuntimeError, OSError, subprocess.SubprocessError):
-            pass
+            back = app.UPDATER.is_ancestor(now["sha"], seen.get("sha", ""))   # the new version is older: a roll back
+        except (OSError, subprocess.SubprocessError):
+            back = False
         lines.append("%s <b>Observatory %s</b>: %s → %s\n%s" % (
             "↩️" if back else "✅", "rolled back" if back else "updated", html_escape(seen.get("sha", "?")),
             now["sha"], html_escape(now["subject"])))

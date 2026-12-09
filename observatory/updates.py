@@ -13,6 +13,9 @@ from observatory.logs import log_update
 
 UPDATE_SCRIPT = os.path.join(APP_DIR, "update.sh")
 UPDATE_CHECK_EVERY = 6 * 3600
+# Never let git (or ssh) wait for a password on the terminal: the server runs unattended.
+GIT_ENV = dict(os.environ, GIT_TERMINAL_PROMPT="0",
+               GIT_SSH_COMMAND=os.environ.get("GIT_SSH_COMMAND", "ssh -o BatchMode=yes"))
 
 
 class Updater:
@@ -28,12 +31,21 @@ class Updater:
         return bool(shutil.which("git")) and os.path.isdir(os.path.join(APP_DIR, ".git"))
 
     def _git(self, *args, timeout=30):
-        r = subprocess.run(["git", *args], cwd=APP_DIR, capture_output=True, text=True, timeout=timeout)
+        r = subprocess.run(["git", *args], cwd=APP_DIR, stdin=subprocess.DEVNULL, capture_output=True, text=True,
+                           timeout=timeout, env=GIT_ENV)
         if r.returncode:
             raise RuntimeError((r.stderr or r.stdout).strip() or "git %s failed" % args[0])
         return r.stdout.rstrip()  # keep leading spaces: `git status --porcelain` lines start with one
 
-    def _commit(self, ref):
+    def is_ancestor(self, older, newer):
+        """True if commit `older` is an ancestor of `newer` (False also when either is unknown)."""
+        try:
+            self._git("merge-base", "--is-ancestor", older, newer)
+            return True
+        except RuntimeError:
+            return False
+
+    def commit(self, ref):
         sha, subject, date = self._git("log", "-1", "--format=%h%x1f%s%x1f%cI", ref).split("\x1f")
         return {"sha": sha, "subject": subject, "date": date}
 
@@ -44,9 +56,9 @@ class Updater:
                 self._git("fetch", "--quiet", "origin", timeout=60)
                 info["checked"] = time.time()
             info["branch"] = self._git("rev-parse", "--abbrev-ref", "HEAD")
-            info["current"] = self._commit("HEAD")
+            info["current"] = self.commit("HEAD")
             try:
-                info["latest"] = self._commit("@{u}")
+                info["latest"] = self.commit("@{u}")
                 log = self._git("log", "--format=%h%x1f%s%x1f%cI%x1f%an", "HEAD..@{u}")
                 info["commits"] = [dict(zip(("sha", "subject", "date", "author"), line.split("\x1f")))
                                    for line in log.splitlines() if line]
@@ -83,7 +95,11 @@ class Updater:
 
     def check(self):
         """Check GitHub now. The System page checks each time it opens, so a check may already
-        be running (another browser, the 6-hourly one): then wait for it and use its answer."""
+        be running (another browser, the 6-hourly one): then wait for it and use its answer.
+        While update.sh runs there is nothing to check: the answer is the last one."""
+        with self.lock:
+            if self.busy:
+                return dict(self.info, ok=not self.info["error"])
         if not self.check_lock.acquire(blocking=False):
             with self.check_lock:
                 pass
@@ -95,16 +111,19 @@ class Updater:
             self.check_lock.release()
 
     def apply(self, action):
-        """Run update.sh (update | rollback). Returns {ok, output, restarting}."""
+        """Run update.sh (update | rollback). Returns {ok, output, restarting}. Waits for a running check
+        first: its git fetch and status must not hold .git locks while update.sh fetches and merges."""
         with self.lock:
             if self.busy:
                 return {"ok": False, "message": "an update is already running"}
             self.busy = True
         try:
-            before = self._git("rev-parse", "HEAD")
-            r = subprocess.run(["sh", UPDATE_SCRIPT, action], cwd=APP_DIR, capture_output=True, text=True, timeout=180)
-            output = (r.stdout + r.stderr).strip()
-            changed = self._git("rev-parse", "HEAD") != before
+            with self.check_lock:
+                before = self._git("rev-parse", "HEAD")
+                r = subprocess.run(["sh", UPDATE_SCRIPT, action], cwd=APP_DIR, stdin=subprocess.DEVNULL,
+                                   capture_output=True, text=True, timeout=180, env=GIT_ENV)
+                output = (r.stdout + r.stderr).strip()
+                changed = self._git("rev-parse", "HEAD") != before
         except (RuntimeError, OSError, subprocess.SubprocessError) as e:
             log_update.exception("%s failed", action)
             return {"ok": False, "message": str(e), "output": str(e)}
@@ -123,7 +142,10 @@ class Updater:
     def _auto_check(self):
         time.sleep(20)
         while True:
-            self.check()
+            try:
+                self.check()
+            except Exception:
+                log_update.exception("update check failed")
             time.sleep(UPDATE_CHECK_EVERY)
 
 
