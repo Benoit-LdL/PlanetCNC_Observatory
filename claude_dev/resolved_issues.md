@@ -2,6 +2,14 @@
 
 Findings from `audit-2026-12-07.md` that have been fixed. Each entry was moved here from the audit file unchanged, with a resolution note added at the top.
 
+- [x] **The vcgencmd throttled bits are decoded in three places** `cleanup` · low · effort S · verified
+  - Resolution (2026-12-09): observatory/pi.py, web/nav.js: new pi.power_status decodes the throttled flags once (state.system.power); nav.js reads it, power_text and the log warning reuse it.
+  - Where: [observatory/pi.py:71-78](../observatory/pi.py#L71-L78), [observatory/pi.py:206-212](../observatory/pi.py#L206-L212), [web/nav.js:57-66](../web/nav.js#L57-L66)
+  - Evidence: pi._warn has its own word list. pi.power_text maps the bits to labels 'as the menu's lightning mark says them (web/nav.js)', and nav.js repeats that mapping in JS. topbar-boot.js:692-697 keys its help texts on the same labels.
+  - Impact: Any change to a word or a bit must be made in three places and two languages, or the menu, MQTT and the log disagree.
+  - Fix: Add 'power': power_text(t) (and a level) to SystemStats.latest and have nav.js use it; reuse power_text inside _warn.
+  - Verifier: pi._warn (pi.py:71-78) has its own word list. pi.power_text (pi.py:206-212, used by mqtt.py:475) and nav.js:57-66 hold the same label mapping, one in Python and one in JS. topbar-boot.js:692-697 keys its help texts on those labels. Line numbers are right and the fix is sound.
+  - ID: `bridge-system/26-throttled-decoding-dup`
 - [x] **The MJPEG reader re-copies its buffer on every chunk and allocates a TextDecoder per frame; the buffer can grow without bound** `optimization` · low · effort S · verified
   - Resolution (2026-12-09): web/mjpeg.js: one growing receive buffer with start/end offsets, frames read via subarray, one shared TextDecoder, header capped at 4 KB and frame at 8 MB.
   - Where: [web/mjpeg.js:44-47](../web/mjpeg.js#L44-L47), [web/mjpeg.js:52](../web/mjpeg.js#L52), [web/mjpeg.js:56-57](../web/mjpeg.js#L56-L57), [web/mjpeg.js:77-82](../web/mjpeg.js#L77-L82)
