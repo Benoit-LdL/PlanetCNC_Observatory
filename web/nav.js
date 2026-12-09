@@ -71,22 +71,13 @@ function piHealth(sys) {
       : ring('disk', 'Disk', sys.disk_used / sys.disk_total, Math.round(100 * sys.disk_used / sys.disk_total), '%',
         `Disk ${gb(sys.disk_used, sys.disk_total)}`, 0.85, 0.95, 'high', 'full'),
   ].filter(Boolean);
-  // vcgencmd get_throttled bits: 0 under-voltage, 1 frequency capped, 2 throttled, 3 soft temp limit;
-  // bits 16-19 = the same "has happened since boot".
-  const t = sys.throttled;
-  const power = t == null ? null
-    : t & 0x1 ? { level: 'err', text: 'Under-voltage!' }
-    : t & 0x6 ? { level: 'warn', text: 'Throttled' }
-    : t & 0x8 ? { level: 'warn', text: 'Temperature limit' }
-    : t & 0x10000 ? { level: 'warn', text: 'Under-voltage since boot' }
-    : t & 0xE0000 ? { level: 'warn', text: 'Throttled since boot' }
-    : { level: '', text: 'Power OK' };
+  // The power flags (vcgencmd get_throttled) are decoded by the server: sys.power = {level, text}, null when unknown
   let up = '';
   if (sys.uptime != null) {
     const d = Math.floor(sys.uptime / 86400), h = Math.floor((sys.uptime % 86400) / 3600), m = Math.floor((sys.uptime % 3600) / 60);
     up = 'Up ' + (d ? `${d} d ${h} h` : h ? `${h} h ${m} min` : `${m} min`);
   }
-  return { gauges, power, up, throttled: t };
+  return { gauges, power: sys.power || null, up, throttled: sys.throttled };
 }
 
 /** The Pi rings everywhere they are, and the dashboard's Pi card (shown on a phone only). */

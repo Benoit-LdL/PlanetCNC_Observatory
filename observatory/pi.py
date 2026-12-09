@@ -110,10 +110,8 @@ class SystemStats:
     def _warn(self, s):
         t = s.get("throttled")
         if t is not None:
-            now = t & 0xF
-            words = [w for bit, w in ((1, "under-voltage"), (2, "CPU frequency capped"), (4, "throttled"),
-                                      (8, "temperature limit")) if now & bit]
-            self._level("power", now or None, "Pi power/temperature: " + (", ".join(words) if words else "back to normal")
+            now = t & 0xF   # what is happening now (the "since boot" bits aren't)
+            self._level("power", now or None, "Pi power/temperature: " + (power_text(now) if now else "back to normal")
                         + " (vcgencmd get_throttled = 0x%x)" % t)
         temp = s.get("temp")
         if temp is not None:
@@ -170,6 +168,7 @@ class SystemStats:
         except (OSError, ValueError):
             pass
         s["throttled"] = self._get_throttled()
+        s["power"] = power_status(s["throttled"])
         return s
 
     def _get_throttled(self):
@@ -198,7 +197,7 @@ class DemoStats:
         gb = 1024 ** 3
         return {"cpu": 18 + 8 * math.sin(t / 7), "mem_total": 8 * gb, "mem_used": int((1.9 + 0.1 * math.sin(t / 30)) * gb),
                 "temp": 52 + 3 * math.sin(t / 20), "disk_total": 58 * gb, "disk_used": 11 * gb,
-                "uptime": t - self.started, "throttled": 0}
+                "uptime": t - self.started, "throttled": 0, "power": power_status(0)}
 
 
 def network_info():
@@ -245,13 +244,23 @@ def network_info():
     return info
 
 
-def power_text(t):
-    """vcgencmd get_throttled flags in words, as the menu's lightning mark says them (web/nav.js)."""
+def power_status(t):
+    """vcgencmd get_throttled flags as {"level": "err" / "warn" / "", "text": words}, None when unknown. The one
+    place that decodes them: the menu's lightning mark and the Pi popup (state.system.power, web/nav.js), MQTT and
+    the log all say it this way. Bits: 0 under-voltage, 1 frequency capped, 2 throttled, 3 soft temperature limit;
+    16-19: the same "has happened since boot"."""
     if t is None:
         return None
-    return ("Under-voltage!" if t & 0x1 else "Throttled" if t & 0x6 else "Temperature limit" if t & 0x8
-            else "Under-voltage since boot" if t & 0x10000 else "Throttled since boot" if t & 0xE0000
-            else "Power OK")
+    level, text = (("err", "Under-voltage!") if t & 0x1 else ("warn", "Throttled") if t & 0x6
+                   else ("warn", "Temperature limit") if t & 0x8 else ("warn", "Under-voltage since boot") if t & 0x10000
+                   else ("warn", "Throttled since boot") if t & 0xE0000 else ("", "Power OK"))
+    return {"level": level, "text": text}
+
+
+def power_text(t):
+    """The words of power_status, None when unknown."""
+    status = power_status(t)
+    return status["text"] if status else None
 
 
 _BOOT = []   # the kernel's boot time, read once: it doesn't change until the next boot
