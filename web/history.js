@@ -109,7 +109,9 @@ function frame() {
   side.insertAdjacentHTML('afterbegin', `
   <section class="card" aria-label="Statistics">
     <header class="card-h">${icon('stats')}<h2 id="histStatsTitle">Statistics</h2><span class="card-sub" id="histStatsSub"></span></header>
-    <p class="set-help" data-help-for="histStatsTitle">Cutting time is a job's time without its pauses. Spindle hours count the time the spindle turned during jobs. A job is finished when it reached its last lines; stopped otherwise.</p>
+    <p class="set-help" data-help-for="histStatsTitle">Cutting time is a job's time without its pauses.
+      Spindle hours count the time the spindle turned during jobs. A job is finished when it reached its
+      last lines; stopped otherwise.</p>
     <div class="hist-tiles" id="histTiles"></div>
     <div class="hist-chart-head">
       <div class="seg hist-seg" role="group" aria-label="Period">
@@ -155,8 +157,11 @@ function drawStats() {
   for (const b of root.querySelectorAll('[data-period]')) b.classList.toggle('active', b.dataset.period === period);
   for (const b of root.querySelectorAll('[data-measure]')) b.classList.toggle('active', b.dataset.measure === measure);
   drawPeriodChart();
-  el.histFiles.innerHTML = stats.files.length ? `<h3 class="hist-h3">Most run programs</h3>` + stats.files.map((f) =>
-    `<div class="kv"><span title="${esc(f.file)}">${esc(f.name)}</span><b>${f.jobs}× · ${fmtHours(f.hours)}${f.finished < f.jobs ? ` · ${f.finished} finished` : ''}</b></div>`).join('') : '';
+  el.histFiles.innerHTML = stats.files.length ? `<h3 class="hist-h3">Most run programs</h3>` + stats.files.map((f) => {
+    const finished = f.finished < f.jobs ? ` · ${f.finished} finished` : '';
+    return `<div class="kv"><span title="${esc(f.file)}">${esc(f.name)}</span>`
+      + `<b>${f.jobs}× · ${fmtHours(f.hours)}${finished}</b></div>`;
+  }).join('') : '';
 }
 
 /** Bars per week or month, with the value of the bar under the pointer. */
@@ -235,7 +240,8 @@ function drawList() {
     <div class="hist-job${j.id === openId ? ' open' : ''}" data-id="${esc(j.id)}">
       <button type="button" class="hist-row" aria-expanded="${j.id === openId}">
         <span class="hist-when"><b>${esc(fmtDay(j.start))}</b><small>${esc(fmtTime(j.start))}</small></span>
-        <span class="hist-what"><b>${esc(j.name)}</b><small>${esc(tools(j.tools) || 'no tool')}${j.note ? ' · ✎' : ''}${j.timelapse ? ' · ▶ timelapse' : ''}</small></span>
+        <span class="hist-what"><b>${esc(j.name)}</b>
+          <small>${esc(tools(j.tools) || 'no tool')}${j.note ? ' · ✎' : ''}${j.timelapse ? ' · ▶ timelapse' : ''}</small></span>
         <span class="hist-dur">${fmtDur(j.duration)}</span>
         ${badge(j.outcome)}
       </button>
@@ -400,7 +406,10 @@ function lineChart(wrap, se, t, vals) {
   wrap.innerHTML = `<div class="hist-series-h"><b>${esc(se.title)}</b><span class="hist-read"></span>
     <small>avg ${fmtTick(Math.round(avg * 10) / 10)} · max ${fmtTick(Math.max(...finite))} ${esc(se.unit)}</small></div>`;
   const read = wrap.querySelector('.hist-read');
-  const s = svg('svg', { viewBox: `0 0 ${W} ${H}`, width: W, height: H, class: `hist-svg ${se.cls}`, role: 'img', 'aria-label': `${se.title} over time, ${se.unit}` }, wrap);
+  const s = svg('svg', {
+    viewBox: `0 0 ${W} ${H}`, width: W, height: H, class: `hist-svg ${se.cls}`, role: 'img',
+    'aria-label': `${se.title} over time, ${se.unit}`,
+  }, wrap);
   for (const v of tk) {
     svg('line', { x1: L, x2: W - R, y1: y(v), y2: y(v), class: 'hist-grid' }, s);
     svg('text', { x: L - 6, y: y(v) + 4, class: 'hist-axis', 'text-anchor': 'end' }, s).textContent = fmtTick(v);

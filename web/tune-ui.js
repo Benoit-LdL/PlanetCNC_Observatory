@@ -196,8 +196,8 @@ function render() {
         ${off ? '<span class="tune-off-tag">left out</span>' : ''}</header>
       <fieldset class="tune-body" ${off ? 'disabled' : ''}>
       <div class="tune-quick"><span class="muted">All feeds</span>
-        ${STEPS.map((p) => `<button class="vbtn" data-op="${k}" data-pct="${p}">${p > 0 ? '+' : '−'}${Math.abs(p)} %</button>`).join('')}
-        <button class="vbtn" data-op="${k}" data-reset="1" title="Back to the values in the file">Reset</button></div>
+        ${STEPS.map((p) => `<button type="button" class="vbtn" data-op="${k}" data-pct="${p}">${p > 0 ? '+' : '−'}${Math.abs(p)} %</button>`).join('')}
+        <button type="button" class="vbtn" data-op="${k}" data-reset="1" title="Back to the values in the file">Reset</button></div>
       <table class="tune-table"><thead><tr><th></th><th class="num">In file</th><th>New</th><th></th>
         <th class="num fusion">${op.fusion ? 'Fusion' : ''}</th></tr></thead><tbody>${rows.join('')}</tbody></table>
       ${stepHtml(op, k)}
@@ -223,7 +223,8 @@ function stepHtml(op, k) {
     <div class="muted">${plan.length} pass${plan.length === 1 ? '' : 'es'} at Z ${levels} ${a.units}; biggest step ${fmtNum(before, 3)} ${a.units}${
       fusionD !== null ? ` (Fusion: ${fmtNum(fusionD, 3)})` : ''}</div>
     <div class="tune-step-row">
-      <label title="Fusion: Passes → Multiple depths / Maximum roughing stepdown">Max. stepdown <input type="number" inputmode="decimal" min="0" step="any" data-op="${k}" data-kind="maxStep"
+      <label title="Fusion: Passes → Multiple depths / Maximum roughing stepdown">Max. stepdown
+        <input type="number" inputmode="decimal" min="0" step="any" data-op="${k}" data-kind="maxStep"
         value="${e.maxStep ? fmtNum(e.maxStep, 4) : fmtNum(before, 4)}"> ${a.units}</label>
       <label>Top of material Z <input type="number" inputmode="decimal" step="any" data-op="${k}" data-kind="top"
         value="${e.top === null ? '' : fmtNum(e.top, 4)}" placeholder="?"> ${a.units}</label>
@@ -461,14 +462,14 @@ function renderLog() {
     }).join('');
     html += `<div class="tune-card ${e.status}${isLoaded ? ' loaded' : ''}" data-id="${esc(e.id)}">
       <div class="tune-card-head"><b>${esc(e.name)}</b>${isLoaded ? '<span class="tag">loaded in TNG</span>' : ''}
-        <button class="ficon del" data-del="${esc(e.id)}" title="Remove from the log (the file stays)">${BIN}</button></div>
+        <button type="button" class="ficon del" data-del="${esc(e.id)}" title="Remove from the log (the file stays)">${BIN}</button></div>
       <div class="muted">${fmtWhen(e.time)} · from ${esc(e.source)}${e.base && e.base !== e.source ? ` (Fusion file ${esc(e.base)})` : ''}</div>
       <ul class="tune-ops">${ops || '<li class="muted">No values changed</li>'}</ul>
       ${runs ? `<ul class="tune-runs">${runs}</ul>` : '<div class="muted">Not run yet</div>'}
       <div class="tune-status" role="group" aria-label="How did it go?">
-        <button class="vbtn${e.status === 'good' ? ' active' : ''}" data-status="good">Worked</button>
-        <button class="vbtn${e.status === 'bad' ? ' active bad' : ''}" data-status="bad">Still too much</button>
-        <button class="vbtn${!e.status ? ' active' : ''}" data-status="">Not sure yet</button>
+        <button type="button" class="vbtn${e.status === 'good' ? ' active' : ''}" data-status="good">Worked</button>
+        <button type="button" class="vbtn${e.status === 'bad' ? ' active bad' : ''}" data-status="bad">Still too much</button>
+        <button type="button" class="vbtn${!e.status ? ' active' : ''}" data-status="">Not sure yet</button>
       </div>
       <input class="tune-note-in" data-note="1" maxlength="1000" placeholder="Note (sound, chips, finish…)" value="${esc(e.note)}">
       <p class="tune-card-msg" aria-live="polite"></p>

@@ -22,7 +22,7 @@
   <a class="brand" href="/" title="Observatory: the dashboard"><span class="brand-text"><b>Observatory</b><span id="machineName">PlanetCNC</span></span></a>
   <span class="topbar-gap"></span>
   <div class="status" id="status" data-state="offline">Offline</div>
-  <button class="estop-btn" data-estop disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8.2 2h7.6L22 8.2v7.6L15.8 22H8.2L2 15.8V8.2z"/><path d="M12 7.5v5.5M12 16.5v.01"/></svg><span class="estop-label">E-STOP</span></button>
+  <button type="button" class="estop-btn" data-estop disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8.2 2h7.6L22 8.2v7.6L15.8 22H8.2L2 15.8V8.2z"/><path d="M12 7.5v5.5M12 16.5v.01"/></svg><span class="estop-label">E-STOP</span></button>
 </header>
 <div class="shell">
 <nav class="rail" id="pagenav" data-page="dashboard" aria-label="Pages"></nav>
@@ -36,8 +36,8 @@
       <div class="cam-head">
         <h2 id="camTitle">Camera</h2>
         <i class="cam-dot" title="Camera signal"></i>
-        <button class="vbtn text" id="camFullBtn" title="Full screen">Full</button>
-        <button class="vbtn text" id="camToggleBtn" title="Show / hide camera">Hide</button>
+        <button type="button" class="vbtn text" id="camFullBtn" title="Full screen">Full</button>
+        <button type="button" class="vbtn text" id="camToggleBtn" title="Show / hide camera">Hide</button>
       </div>
       <div class="cam-view" id="camView">
         <div class="cam-msg" id="camMsg">
@@ -55,8 +55,8 @@
       <div class="card-head">
         <h2>Position</h2>
         <div class="tabs" role="group" aria-label="Coordinates">
-          <button class="tab active" data-coord="work">Work</button>
-          <button class="tab" data-coord="machine">Machine</button>
+          <button type="button" class="tab active" data-coord="work">Work</button>
+          <button type="button" class="tab" data-coord="machine">Machine</button>
         </div>
       </div>
       <div class="dro" id="dro"></div>
@@ -97,30 +97,30 @@
   <section class="panel view-panel" aria-label="3D view">
     <div class="view-toolbar">
       <div class="seg" role="group" aria-label="View">
-        <button class="vbtn active" data-view="3d" title="3D view">3D</button>
-        <button class="vbtn" data-view="top" title="Top (XY)">Top</button>
-        <button class="vbtn" data-view="front" title="Front (XZ)">Front</button>
-        <button class="vbtn" data-view="right" title="Right (YZ)">Right</button>
+        <button type="button" class="vbtn active" data-view="3d" title="3D view">3D</button>
+        <button type="button" class="vbtn" data-view="top" title="Top (XY)">Top</button>
+        <button type="button" class="vbtn" data-view="front" title="Front (XZ)">Front</button>
+        <button type="button" class="vbtn" data-view="right" title="Right (YZ)">Right</button>
       </div>
       <span class="sep"></span>
-      <button class="vbtn toggle" id="followBtn" title="Keep the tool in the middle">Follow</button>
-      <button class="vbtn toggle active" id="traceBtn" title="Show where the tool really went">Trace</button>
-      <button class="vbtn toggle active" id="machineBtn" title="Show the machine: the frame, and the gantry and the spindle following the tool">Machine</button>
-      <button class="vbtn tonal rot-btn" id="rotateBtn" disabled title="No program loaded: nothing to rotate"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4v7h-7"/></svg>Rotate</button>
+      <button type="button" class="vbtn toggle" id="followBtn" title="Keep the tool in the middle">Follow</button>
+      <button type="button" class="vbtn toggle active" id="traceBtn" title="Show where the tool really went">Trace</button>
+      <button type="button" class="vbtn toggle active" id="machineBtn" title="Show the machine: the frame, and the gantry and the spindle following the tool">Machine</button>
+      <button type="button" class="vbtn tonal rot-btn" id="rotateBtn" disabled title="No program loaded: nothing to rotate"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4v7h-7"/></svg>Rotate</button>
       <input type="file" id="fileInput" accept=".nc,.ngc,.gcode,.gc,.tap,.cnc,.txt" hidden>
     </div>
     <div class="preview-bar" id="previewBar" hidden>
       <span class="preview-text">Preview: <b id="previewName"></b> <span class="muted">– only on this screen</span></span>
-      <button class="vbtn" id="closePreviewBtn">Close preview</button>
+      <button type="button" class="vbtn" id="closePreviewBtn">Close preview</button>
     </div>
     <!-- Rotate (rotate-ui.js): turn the program about Z, see it in the 3D view, load it into the machine -->
     <div class="rotate-bar" id="rotateBar" hidden>
       <div class="rot-row">
         <span class="rot-title">Rotate <b id="rotName"></b></span>
         <div class="seg" role="group" aria-label="Turn by">
-          <button class="vbtn" data-rot="90" title="A quarter turn to the left (counter-clockwise, seen from above)">↺ 90°</button>
-          <button class="vbtn" data-rot="-90" title="A quarter turn to the right (clockwise, seen from above)">↻ 90°</button>
-          <button class="vbtn" data-rot="180" title="Half a turn">180°</button>
+          <button type="button" class="vbtn" data-rot="90" title="A quarter turn to the left (counter-clockwise, seen from above)">↺ 90°</button>
+          <button type="button" class="vbtn" data-rot="-90" title="A quarter turn to the right (clockwise, seen from above)">↻ 90°</button>
+          <button type="button" class="vbtn" data-rot="180" title="Half a turn">180°</button>
         </div>
         <label class="rot-angle" title="Degrees: + turns left (counter-clockwise), − turns right (clockwise)">Angle
           <input class="field" id="rotAngle" type="number" step="any" min="-180" max="180" value="0" inputmode="decimal" autocomplete="off">°</label>
@@ -128,13 +128,13 @@
       </div>
       <div class="rot-row">
         <span class="rot-msg" id="rotMsg" aria-live="polite"></span>
-        <button class="vbtn" id="rotCancel">Cancel</button>
-        <button class="vbtn primary" id="rotSend" disabled>Send to machine</button>
+        <button type="button" class="vbtn" id="rotCancel">Cancel</button>
+        <button type="button" class="vbtn primary" id="rotSend" disabled>Send to machine</button>
       </div>
     </div>
     <div class="viewport" id="viewport">
-      <div class="viewport-tools"><button class="icon-btn" id="fitBtn" title="Fit: the job, the bed and the machine" aria-label="Fit the view"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V5a1 1 0 0 1 1-1h4M15 4h4a1 1 0 0 1 1 1v4M20 15v4a1 1 0 0 1-1 1h-4M9 20H5a1 1 0 0 1-1-1v-4"/></svg></button>
-        <button class="icon-btn" id="openBtn" title="Open a G-code file from this computer, to preview it" aria-label="Open a G-code file from this computer"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M12 18v-6M9 15l3-3 3 3"/></svg></button></div>
+      <div class="viewport-tools"><button type="button" class="icon-btn" id="fitBtn" title="Fit: the job, the bed and the machine" aria-label="Fit the view"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V5a1 1 0 0 1 1-1h4M15 4h4a1 1 0 0 1 1 1v4M20 15v4a1 1 0 0 1-1 1h-4M9 20H5a1 1 0 0 1-1-1v-4"/></svg></button>
+        <button type="button" class="icon-btn" id="openBtn" title="Open a G-code file from this computer, to preview it" aria-label="Open a G-code file from this computer"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M12 18v-6M9 15l3-3 3 3"/></svg></button></div>
     </div>
     <div class="legend">
       <span><i class="depth-swatch"></i>Toolpath (light = top, dark = deepest)</span>
@@ -147,18 +147,18 @@
   <!-- ===== G-code / Console / Files / Feeds ===== -->
   <section class="panel code-panel" id="sidePanel" aria-label="Program, console and files">
     <div class="ptabs" role="tablist">
-      <button class="ptab active" data-ptab="code" role="tab">G-code</button>
-      <button class="ptab" data-ptab="console" role="tab">Console <i class="badge" id="consoleBadge" hidden></i></button>
-      <button class="ptab" data-ptab="files" id="filesTab" role="tab" hidden>Files</button>
-      <button class="ptab" data-ptab="feeds" id="feedsTab" role="tab" hidden title="Adjusted feeds and steps, and what worked">Feeds</button>
+      <button type="button" class="ptab active" data-ptab="code" role="tab">G-code</button>
+      <button type="button" class="ptab" data-ptab="console" role="tab">Console <i class="badge" id="consoleBadge" hidden></i></button>
+      <button type="button" class="ptab" data-ptab="files" id="filesTab" role="tab" hidden>Files</button>
+      <button type="button" class="ptab" data-ptab="feeds" id="feedsTab" role="tab" hidden title="Adjusted feeds and steps, and what worked">Feeds</button>
     </div>
     <div class="panel-actions">
-      <button class="vbtn text" id="resumeBtn" hidden>Follow line</button>
-      <button class="vbtn tonal" id="tuneLoadedBtn" hidden title="Change feeds and step height of the loaded program (saved as a new file)">Feeds &amp; steps</button>
-      <button class="vbtn text" id="consoleClearBtn" hidden title="Clear this view (the server keeps its history)">Clear</button>
+      <button type="button" class="vbtn text" id="resumeBtn" hidden>Follow line</button>
+      <button type="button" class="vbtn tonal" id="tuneLoadedBtn" hidden title="Change feeds and step height of the loaded program (saved as a new file)">Feeds &amp; steps</button>
+      <button type="button" class="vbtn text" id="consoleClearBtn" hidden title="Clear this view (the server keeps its history)">Clear</button>
       <a class="vbtn text" id="filesZipBtn" hidden href="/api/files/zip" download title="Download this folder, with everything in it, as a zip">Download all</a>
-      <button class="vbtn text" id="filesMkdirBtn" hidden title="Make a new folder here">New folder</button>
-      <button class="vbtn tonal" id="filesUploadBtn" hidden title="Upload files to this folder">Upload</button>
+      <button type="button" class="vbtn text" id="filesMkdirBtn" hidden title="Make a new folder here">New folder</button>
+      <button type="button" class="vbtn tonal" id="filesUploadBtn" hidden title="Upload files to this folder">Upload</button>
     </div>
     <div class="code" id="code"><div class="code-spacer" id="codeSpacer"></div><div class="code-rows" id="codeRows"></div></div>
     <div class="console" id="console" hidden>
@@ -203,8 +203,8 @@
   <header class="tune-head" id="tuneHead">
     <span class="dlg-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h9M17 6h3M4 12h3M11 12h9M4 18h11M19 18h1"/><circle cx="15" cy="6" r="2"/><circle cx="9" cy="12" r="2"/><circle cx="17" cy="18" r="2"/></svg></span>
     <span>Feeds &amp; steps · <b id="tuneTitle"></b></span>
-    <button class="estop-btn small" data-estop disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8.2 2h7.6L22 8.2v7.6L15.8 22H8.2L2 15.8V8.2z"/><path d="M12 7.5v5.5M12 16.5v.01"/></svg><span class="estop-label">E-STOP</span></button>
-    <button class="vbtn text" id="tuneClose" title="Close (nothing is saved)">Close</button>
+    <button type="button" class="estop-btn small" data-estop disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8.2 2h7.6L22 8.2v7.6L15.8 22H8.2L2 15.8V8.2z"/><path d="M12 7.5v5.5M12 16.5v.01"/></svg><span class="estop-label">E-STOP</span></button>
+    <button type="button" class="vbtn text" id="tuneClose" title="Close (nothing is saved)">Close</button>
   </header>
   <p class="tune-warn" role="note"><b>⚠ Experimental.</b> This rewrites G-code, and it has only been tested on a few
     programs. Before cutting, check the new file with <b>Preview</b>, keep your hand near the E-stop, and run the first
@@ -214,8 +214,8 @@
   <div class="tune-ops" id="tuneOps"></div>
   <footer class="tune-foot">
     <label>Save as <input id="tuneName" spellcheck="false" autocomplete="off"></label>
-    <button class="vbtn" id="tunePreview" title="Show the new program in the 3D view (only on this screen)">Preview</button>
-    <button class="vbtn primary" id="tuneSave">Save</button>
+    <button type="button" class="vbtn" id="tunePreview" title="Show the new program in the 3D view (only on this screen)">Preview</button>
+    <button type="button" class="vbtn primary" id="tuneSave">Save</button>
     <div class="tune-msg" id="tuneMsg" aria-live="polite"></div>
   </footer>
 </dialog>

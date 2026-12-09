@@ -91,7 +91,8 @@ function render() {
     <div class="maint-count">
       <span>${label}</span>
       <b>${esc(fmtNum(v || 0, unit))}</b>
-      <button class="icon-btn maint-mini" data-act="counter" data-counter="${id}" title="Set ${label.toLowerCase()}" aria-label="Set ${label.toLowerCase()}">${svg(IC.edit)}</button>
+      <button type="button" class="icon-btn maint-mini" data-act="counter" data-counter="${id}"
+              title="Set ${label.toLowerCase()}" aria-label="Set ${label.toLowerCase()}">${svg(IC.edit)}</button>
     </div>`).join('');
   const tools = (data.tools || []).map((t) => `
     <div class="maint-tool">
@@ -99,8 +100,10 @@ function render() {
       <span class="maint-tname">${esc(t.name || '')}</span>
       <span class="maint-thours">${esc(fmtNum(t.hours, 'h'))} h</span>
       <span class="maint-tdate" title="Last used">${fmtDate(t.t)}</span>
-      <button class="icon-btn maint-mini" data-act="tool-set" data-tool="${t.tool}" title="Set the hours of T${t.tool}" aria-label="Set the hours of T${t.tool}">${svg(IC.edit)}</button>
-      <button class="icon-btn maint-mini" data-act="tool-remove" data-tool="${t.tool}" title="Remove T${t.tool} from the list" aria-label="Remove T${t.tool} from the list">${svg(IC.close)}</button>
+      <button type="button" class="icon-btn maint-mini" data-act="tool-set" data-tool="${t.tool}"
+              title="Set the hours of T${t.tool}" aria-label="Set the hours of T${t.tool}">${svg(IC.edit)}</button>
+      <button type="button" class="icon-btn maint-mini" data-act="tool-remove" data-tool="${t.tool}"
+              title="Remove T${t.tool} from the list" aria-label="Remove T${t.tool} from the list">${svg(IC.close)}</button>
     </div>`).join('');
 
   body.innerHTML = `
@@ -109,7 +112,8 @@ function render() {
     <div class="maint-counts">${counters}</div>
     <p class="set-hint">Counting since ${fmtDate(c.since)}${data.in_job ? ' · a job is running' : ''}</p>
     <h3 class="maint-sub" id="maintToolTitle">Cutting hours per tool</h3>
-    ${tools ? `<div class="maint-tools">${tools}</div>` : '<p class="set-hint">None yet: tools appear here once they have cut (the spindle on, in a program).</p>'}`;
+    ${tools ? `<div class="maint-tools">${tools}</div>`
+      : '<p class="set-hint">None yet: tools appear here once they have cut (the spindle on, in a program).</p>'}`;
 }
 
 function taskHtml(t) {
@@ -120,14 +124,19 @@ function taskHtml(t) {
   const lastText = last.start
     ? `Not marked done yet: counting since ${fmtDate(last.t)}`
     : `Last done ${fmtDate(last.t)}${last.note ? ` – ${esc(last.note)}` : ''}`;
-  const log = (t.log || []).map((d) => `<li><b>${fmtDate(d.t)}</b>${d.after != null ? ` after ${esc(amount(d.after, t.unit))}` : ''}${d.note ? ` – ${esc(d.note)}` : ''}</li>`).join('');
+  const log = (t.log || []).map((d) => {
+    const after = d.after != null ? ` after ${esc(amount(d.after, t.unit))}` : '';
+    return `<li><b>${fmtDate(d.t)}</b>${after}${d.note ? ` – ${esc(d.note)}` : ''}</li>`;
+  }).join('');
+  const doneClass = t.status === 'due' ? 'primary' : t.status === 'soon' ? 'tonal' : '';
   return `
     <div class="maint-task" data-status="${t.status}" data-id="${esc(t.id)}">
       <div class="maint-top">
         <b class="maint-name">${esc(t.name)}</b>${chip}
         <span class="maint-gap"></span>
-        <button class="vbtn ${t.status === 'due' ? 'primary' : t.status === 'soon' ? 'tonal' : ''} maint-done" data-act="done" title="Mark done" aria-label="Mark done: ${esc(t.name)}">${svg(IC.check)}<span>Mark done</span></button>
-        <button class="icon-btn" data-act="edit" title="Edit" aria-label="Edit ${esc(t.name)}">${svg(IC.edit)}</button>
+        <button type="button" class="vbtn ${doneClass} maint-done" data-act="done" title="Mark done"
+                aria-label="Mark done: ${esc(t.name)}">${svg(IC.check)}<span>Mark done</span></button>
+        <button type="button" class="icon-btn" data-act="edit" title="Edit" aria-label="Edit ${esc(t.name)}">${svg(IC.edit)}</button>
       </div>
       <div class="maint-bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round(pct)}"
            aria-label="${esc(t.name)}"><span style="width:${pct.toFixed(1)}%"></span></div>
@@ -137,7 +146,8 @@ function taskHtml(t) {
       </div>
       <p class="maint-last">${lastText}</p>
       ${t.notes ? `<p class="maint-notes">${esc(t.notes)}</p>` : ''}
-      ${log ? `<details class="maint-log" ${openLogs.has(t.id) ? 'open' : ''}><summary>Done ${t.log.length} time${t.log.length === 1 ? '' : 's'}</summary><ul>${log}</ul></details>` : ''}
+      ${log ? `<details class="maint-log" ${openLogs.has(t.id) ? 'open' : ''}>
+        <summary>Done ${t.log.length} time${t.log.length === 1 ? '' : 's'}</summary><ul>${log}</ul></details>` : ''}
     </div>`;
 }
 
@@ -285,7 +295,7 @@ export function initMaintenance(el) {
       ${svg(IC.wrench)}
       <h2 id="maintTitle">Maintenance</h2>
       <span class="card-sub" id="maintSub"></span>
-      <button class="icon-btn primary-ic" data-act="add" title="Add a task" aria-label="Add a task">${svg(IC.add)}</button>
+      <button type="button" class="icon-btn primary-ic" data-act="add" title="Add a task" aria-label="Add a task">${svg(IC.add)}</button>
     </header>
     <div class="maint-body" id="maintBody"><p class="set-hint">Loading…</p></div>
     <p class="set-help" data-help-for="maintTitle">Reminders for the machine's care. The app counts what the machine
