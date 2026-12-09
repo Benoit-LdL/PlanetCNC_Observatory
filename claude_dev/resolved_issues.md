@@ -2,6 +2,22 @@
 
 Findings from `audit-2026-12-07.md` that have been fixed. Each entry was moved here from the audit file unchanged, with a resolution note added at the top.
 
+- [x] **planSurfacing has lower bounds only: a typo in the size or step-down can freeze the tab** `standards` · low · effort S · verified
+  - Resolution (2026-12-09): web/surfacing-gcode.js: length/width capped at 5000 mm, and passes (500), lines per pass (5000) and passes x lines (50000) are checked with readable errors before any moves are built.
+  - Where: [web/surfacing-gcode.js:84-104](../web/surfacing-gcode.js#L84-L104), [web/surfacing-gcode.js:155](../web/surfacing-gcode.js#L155), [web/surfacing-gcode.js:160](../web/surfacing-gcode.js#L160)
+  - Evidence: need() checks only v > 0 (and stepover 5-100 %). passes = ceil(cutDepth / stepdown) and lines = ceil(span / step) have no upper limit. Each line in each pass produces 17+ moves (16 arc chords). Width 2,000,000 (extra zeros) with a 50 mm bit gives about 100k lines × 3 passes × about 18 moves, about 5M move objects plus a 100 MB G-code string, all regenerated 150 ms after each keystroke. The travel check (bedNotes) runs only after the whole program has been built.
+  - Impact: A typo locks up the page, on a phone possibly the whole browser, with no error message.
+  - Fix: Refuse sizes beyond, say, 5000 mm (or the machine travel plus a margin when known), more than 500 passes and more than 5000 lines per pass, with readable errors, before generating anything.
+  - Verifier: need() (surfacing-gcode.js:82-104) checks only lower bounds, apart from stepover 5-100. passes (line 155) and lines (line 160) are uncapped, ARC_CHORDS = 16 per turn, the travel check (bedNotes) runs after generation, and schedule() rebuilds 150 ms after each input. The numbers are plausible, e.g. a 2,000,000 mm width with a 40-80% stepover of a 50 mm bit gives 50k-100k lines per pass.
+  - ID: `surfacing-rotate-js/19-no-sanity-upper-bounds`
+- [x] **Exports used only inside their module, and unused info fields** `cleanup` · low · effort S · verified
+  - Resolution (2026-12-09): web/surfacing-gcode.js: RAPID_ESTIMATE and linePositions no longer exported, and target, more and safeZ removed from planSurfacing's info (no readers in web/ or dev/).
+  - Where: [web/surfacing-gcode.js:44](../web/surfacing-gcode.js#L44), [web/surfacing-gcode.js:65](../web/surfacing-gcode.js#L65), [web/surfacing-gcode.js:340-341](../web/surfacing-gcode.js#L340-L341)
+  - Evidence: RAPID_ESTIMATE and linePositions are exported, but a repo-wide grep finds them used only inside surfacing-gcode.js. planSurfacing's info returns target, more and safeZ, which no caller reads (surfacing.js uses passes, passDepth, step, lines, time, depth, removed, top, bottom, finalTop, startZ, start, bounds).
+  - Impact: Slightly larger API than needed; readers assume outside users exist.
+  - Fix: Drop the export keyword, unless they are kept on purpose for future node tests, in which case say so in a comment. Remove the unused info fields or document them as part of the result contract.
+  - Verifier: A repo-wide grep finds RAPID_ESTIMATE (surfacing-gcode.js:44) and linePositions (:65) used only inside surfacing-gcode.js. surfacing-gcode.js is imported only by surfacing.js and has no node tests. In info (lines 340-341), target, more and safeZ are never read by surfacing.js: safeZ is used internally for bounds.max, and the 'more' flag sent to the server at :846 is a literal, not info.more.
+  - ID: `surfacing-rotate-js/23-unused-exports-fields`
 - [x] **A stock preset name with parentheses breaks the program's header comment and creates a phantom X move** `bug` · medium (was high) · effort S · verified
   - Resolution (2026-12-08): web/surfacing-gcode.js: the preset name goes through cleanComment(), which turns ( ) ; and line breaks into spaces.
   - Where: [web/surfacing-gcode.js:226](../web/surfacing-gcode.js#L226), [web/surfacing.js:307](../web/surfacing.js#L307), [observatory/surfacing.py:56-60](../observatory/surfacing.py#L56-L60), [web/rotate.js:477](../web/rotate.js#L477)
