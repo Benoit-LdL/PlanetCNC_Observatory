@@ -47,7 +47,7 @@
     // hover), the item tapped plays once the page it opens is there: after it is built and the page
     // transition is done, never on the page being left
     var links = nav.querySelectorAll('.pagelink');
-    var mouse = window.matchMedia && matchMedia('(hover: hover)').matches;
+    var mouse = matchMedia('(hover: hover)').matches;
     for (var li = 0; li < links.length; li++) {
       (function (link) {
         if (mouse) {
@@ -828,8 +828,8 @@
   }
   // The device's own day / night (theme-boot.js): followed live; a click on the logo overrides it until
   // the device switches next, and a click back to the device's theme drops the override.
-  var deviceMq = window.matchMedia && matchMedia('(prefers-color-scheme: light)');
-  function deviceTheme() { return deviceMq && deviceMq.matches ? 'light' : 'dark'; }
+  var deviceMq = matchMedia('(prefers-color-scheme: light)');
+  function deviceTheme() { return deviceMq.matches ? 'light' : 'dark'; }
   function applyTheme(next) {
     if (root.getAttribute('data-theme') === next) return;
     root.setAttribute('data-theme', next);
@@ -844,14 +844,10 @@
     } catch (e) { /* not remembered */ }
     applyTheme(next);
   }
-  if (deviceMq) {
-    var onDevice = function () {
-      try { localStorage.removeItem('themePick'); } catch (e) { /* no storage */ }
-      applyTheme(deviceTheme());
-    };
-    if (deviceMq.addEventListener) deviceMq.addEventListener('change', onDevice);
-    else if (deviceMq.addListener) deviceMq.addListener(onDevice);   // older Safari
-  }
+  deviceMq.addEventListener('change', function () {
+    try { localStorage.removeItem('themePick'); } catch (e) { /* no storage */ }
+    applyTheme(deviceTheme());
+  });
   // Another tab switched with its logo, or the device switched there first: the same here
   window.addEventListener('storage', function (e) {
     if (e.key !== 'themePick') return;
@@ -869,7 +865,7 @@
     btn.addEventListener('click', function () {
       btn.classList.add('switched');
       var next = root.getAttribute('data-theme') === 'light' ? 'dark' : 'light';
-      var calm = window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches;
+      var calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
       if (!document.startViewTransition || calm) { setTheme(next); return; }
       var r = btn.getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + r.height / 2;
       var end = Math.hypot(Math.max(x, innerWidth - x), Math.max(y, innerHeight - y));   // to the farthest corner

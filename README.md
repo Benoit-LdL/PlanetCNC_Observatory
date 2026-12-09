@@ -88,7 +88,9 @@ Raspberry Pi
 - **Page** – `web/`. three.js comes from a CDN, so the viewing device needs
   internet for the 3D view; the Pi doesn't. Without it the dashboard works as
   usual and its 3D view says it is unavailable (the Surfacing page loads
-  three.js up front and needs it to open).
+  three.js up front and needs it to open). Browsers from 2020 on work (Safari 14,
+  Chrome 80, Firefox 74); the dashboard and Surfacing need an import map (Safari 16.4,
+  Chrome 89, Firefox 108).
 
 Runtime files (not in git): `settings.json` (includes tokens/passwords,
 mode 600), `logs/`, `timelapses/`, `tuning.json`, `surfacing_*.json`, `history/`, `maintenance.json`,
