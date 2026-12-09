@@ -1,6 +1,9 @@
 // Minimal G-code interpreter for the job preview.
 // Supports G0/G1/G2/G3 (IJK + R, helical), G17/18/19, G20/21, G90/91, G90.1/91.1,
-// G81-G89 drilling cycles (G98/G99) and G53 (skipped, machine coords).
+// G81-G89 drilling cycles (G98/G99) and G92 / G92.1 / G92.2 coordinate offsets (the path stays
+// in the frame it started in, so a G92 shift does not move what is drawn afterwards).
+// Skipped lines, not drawn: G53 (machine coords), G28/G30 (the move to the stored position is not
+// known, so the next move is drawn from the position before it) and G10 (offset tables).
 // Not supported: expressions, # parameters, subroutines/loops, cutter compensation.
 //
 // Big 3D jobs have millions of tiny moves, too many to draw smoothly. The preview keeps their
@@ -31,6 +34,7 @@ export function walkGcode(text, emit) {
   let retractOld = true; // G98
   let cycleR = 0;
   let cycleZ = 0;
+  const off = [0, 0, 0]; // G92 offset: program value + off = position in the frame the path is drawn in
 
   const src = text.split(/\r?\n/);
   for (let i = 0; i < src.length; i++) {
@@ -48,6 +52,7 @@ export function walkGcode(text, emit) {
     }
 
     let skipMove = false;
+    let setOffset = false;
     for (const g of gs) {
       const gi = Math.round(g * 10);
       if (gi === 0 || gi === 10 || gi === 20 || gi === 30) { motion = gi / 10; cycle = null; }
@@ -60,17 +65,24 @@ export function walkGcode(text, emit) {
       else if (gi === 910) absolute = false;
       else if (gi === 901) arcAbsolute = true;
       else if (gi === 911) arcAbsolute = false;
-      else if (gi === 530 || gi === 280 || gi === 300 || gi === 100 || gi === 920) skipMove = true;
+      else if (gi === 920) setOffset = true;
+      else if (gi === 921 || gi === 922) off[0] = off[1] = off[2] = 0;
+      else if (gi === 530 || gi === 280 || gi === 300 || gi === 100) skipMove = true;
       else if (gi === 800) cycle = null;
       else if (gi >= 810 && gi <= 890 && gi % 10 === 0) { cycle = gi / 10; motion = -1; }
       else if (gi === 980) retractOld = true;
       else if (gi === 990) retractOld = false;
     }
+    if (setOffset) {
+      // G92: the current position now reads as the given X/Y/Z, so the offset is the difference.
+      ['X', 'Y', 'Z'].forEach((letter, k) => { if (letter in w) off[k] = cur[k] - w[letter]; });
+      continue;
+    }
     if (skipMove) continue;
 
     const hasXYZ = 'X' in w || 'Y' in w || 'Z' in w;
     const axis = (k, letter) =>
-      letter in w ? (absolute ? w[letter] : cur[k] + w[letter]) : cur[k];
+      letter in w ? (absolute ? w[letter] + off[k] : cur[k] + w[letter]) : cur[k];
 
     if (cycle !== null) {
       if ('R' in w) cycleR = w.R;
@@ -78,8 +90,8 @@ export function walkGcode(text, emit) {
       if (!('X' in w || 'Y' in w)) continue;
       const startZ = cur[2];
       const x = axis(0, 'X'), y = axis(1, 'Y');
-      const r = absolute ? cycleR : startZ + cycleR;
-      const z = absolute ? cycleZ : r + cycleZ;
+      const r = absolute ? cycleR + off[2] : startZ + cycleR;
+      const z = absolute ? cycleZ + off[2] : r + cycleZ;
       const p1 = [x, y, startZ], p2 = [x, y, r], p3 = [x, y, z];
       emit(cur, p1, true, i);
       emit(p1, p2, true, i);
@@ -94,7 +106,7 @@ export function walkGcode(text, emit) {
     const target = [axis(0, 'X'), axis(1, 'Y'), axis(2, 'Z')];
 
     if (motion === 2 || motion === 3) {
-      arcSegments(cur, target, w, motion === 2, plane, arcAbsolute, (a, b) => emit(a, b, false, i));
+      arcSegments(cur, target, w, motion === 2, plane, arcAbsolute, off, (a, b) => emit(a, b, false, i));
     } else {
       emit(cur, target, motion === 0, i);
     }
@@ -103,7 +115,7 @@ export function walkGcode(text, emit) {
   return inches;
 }
 
-function arcSegments(start, end, w, clockwise, plane, arcAbsolute, emit) {
+function arcSegments(start, end, w, clockwise, plane, arcAbsolute, off, emit) {
   // Map to plane coordinates: a/b in-plane axes, c the linear (helix) axis.
   const [ia, ib, ic, ka, kb] =
     plane === 17 ? [0, 1, 2, 'I', 'J'] : plane === 18 ? [2, 0, 1, 'K', 'I'] : [1, 2, 0, 'J', 'K'];
@@ -124,8 +136,8 @@ function arcSegments(start, end, w, clockwise, plane, arcAbsolute, emit) {
     cb = sb + dy / 2 + sign * h * dx / d;
   } else {
     const oa = w[ka] ?? 0, ob = w[kb] ?? 0;
-    ca = arcAbsolute ? oa : sa + oa;
-    cb = arcAbsolute ? ob : sb + ob;
+    ca = arcAbsolute ? oa + off[ia] : sa + oa;
+    cb = arcAbsolute ? ob + off[ib] : sb + ob;
   }
 
   const r = Math.hypot(sa - ca, sb - cb);
