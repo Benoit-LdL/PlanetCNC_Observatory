@@ -9,6 +9,9 @@
 //   onFail(why):        the stream broke off or ended (not called after stop()).
 
 const WINDOW_MS = 2000;
+const MAX_HEADER = 4096;            // bytes a part's headers may take before the stream is called broken
+const MAX_FRAME = 8 * 1024 * 1024;  // largest frame accepted
+const decoder = new TextDecoder();
 
 export function playMjpeg(img, url, { onFps = () => {}, onFail = () => {} } = {}) {
   const ctl = new AbortController();
@@ -39,24 +42,39 @@ export function playMjpeg(img, url, { onFps = () => {}, onFail = () => {} } = {}
     const res = await fetch(url, { cache: 'no-store', signal: ctl.signal });
     if (!res.ok || !res.body) throw new Error(`HTTP ${res.status}`);
     const reader = res.body.getReader();
-    let buf = new Uint8Array(0);
+    // One growing receive buffer: live bytes are buf[start..end]. A chunk is copied in once, a frame is
+    // read out of it (Blob copies it) without slicing, and the rest stays where it is.
+    let buf = new Uint8Array(256 * 1024);
+    let start = 0;
+    let end = 0;
     for (;;) {
       const { value, done } = await reader.read();
       if (done) throw new Error('the stream ended');
-      const joined = new Uint8Array(buf.length + value.length);
-      joined.set(buf);
-      joined.set(value, buf.length);
-      buf = joined;
+      if (end + value.length > buf.length) {
+        if (start) { buf.copyWithin(0, start, end); end -= start; start = 0; }
+        if (end + value.length > buf.length) {
+          const grown = new Uint8Array(Math.max(buf.length * 2, end + value.length));
+          grown.set(buf.subarray(0, end));
+          buf = grown;
+        }
+      }
+      buf.set(value, end);
+      end += value.length;
       // Each part: "--frame\r\nContent-Type: image/jpeg\r\nContent-Length: N\r\n\r\n" + N bytes + "\r\n"
       for (;;) {
-        const head = headerEnd(buf);
-        if (head < 0) break;
-        const m = /content-length:\s*(\d+)/i.exec(new TextDecoder().decode(buf.subarray(0, head)));
+        const head = headerEnd(buf, start, end);
+        if (head < 0) {
+          if (end - start > MAX_HEADER) throw new Error('a frame without a header');
+          break;
+        }
+        const m = /content-length:\s*(\d+)/i.exec(decoder.decode(buf.subarray(start, head)));
         if (!m) throw new Error('a frame without Content-Length');
         const size = +m[1];
-        if (buf.length < head + 4 + size) break;
-        show(buf.slice(head + 4, head + 4 + size));
-        buf = buf.slice(head + 4 + size);
+        if (size > MAX_FRAME) throw new Error('a frame that is too large');
+        if (end < head + 4 + size) break;
+        show(buf.subarray(head + 4, head + 4 + size));
+        start = head + 4 + size;
+        if (start === end) start = end = 0;
       }
     }
   })().catch((e) => {
@@ -75,9 +93,9 @@ export function playMjpeg(img, url, { onFps = () => {}, onFail = () => {} } = {}
   };
 }
 
-/** Index of the "\r\n\r\n" that ends a part's headers, or -1. */
-function headerEnd(b) {
-  for (let i = 0; i + 3 < b.length; i++) {
+/** Index (in b, from `from` up to `to`) of the "\r\n\r\n" that ends a part's headers, or -1. */
+function headerEnd(b, from, to) {
+  for (let i = from; i + 3 < to; i++) {
     if (b[i] === 13 && b[i + 1] === 10 && b[i + 2] === 13 && b[i + 3] === 10) return i;
   }
   return -1;
