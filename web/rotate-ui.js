@@ -2,7 +2,7 @@
 // there, and load it into the machine (/api/tng/send: TNG opens it, nothing starts). The part keeps its
 // place next to the work zero, so the zero is set as for the original. The original file isn't changed.
 
-import { analyseProgram, rotateProgram, normAngle } from './rotate.js';
+import { runRotateJob, normAngle } from './rotate.js';
 import { fetchJson, sentence } from './msg.js';
 import { log } from './log.js';
 
@@ -13,15 +13,25 @@ const HINT = 'Turn it with the buttons, the slider or an angle (+ turns left). T
 
 let hooks = null;
 let src = null;          // the program being turned: {name, text, preview, file}
-let analysis = null;
+let analysis = null;     // what the worker read: {problem, header}, null until it has
 let current = null;      // the rotated program for the angle shown (rotateProgram), null at 0°
 let shownText = null;    // what this bar put in the 3D view, to notice another preview taking over
 let angle = 0;
 let renderTimer = null;
 let doneTimer = null;
 let sending = false;
+let turning = false;     // a rotation is being worked out (rotate-worker.js)
 let changed = false;     // TNG loaded another program since the bar opened
 let prevView = null;
+let session = 0;         // changes when the bar opens or closes: older answers are dropped
+let renderSeq = 0;       // changes at every render: only the newest answer counts
+
+// The reading and turning run in a worker (like the outline), the page keeps the answers only.
+let worker = null;
+let workerFailed = false;
+let reqId = 0;
+const waiting = new Map();   // id -> {job, resolve}
+const local = {};            // the same work on the page, when no worker can start
 
 /**
  * hooks: hasProgram() a program is shown; source() -> {name, text, preview, file} | null; shown() the text
@@ -65,28 +75,24 @@ function message(text, kind = '') {
 function syncSend() {
   const b = $('rotSend');
   const why = sending ? 'Loading…'
-    : !src ? '' : !current ? 'Choose an angle first'
+    : !src ? '' : !analysis ? 'Reading the program…' : turning ? 'Turning…' : !current ? 'Choose an angle first'
     : changed ? 'TNG loaded another program meanwhile: Cancel and start again'
     : hooks.loadBlocked();
   b.disabled = !!why || !src;
   b.title = why || 'Load the rotated program into the machine (TNG; it does not start it)';
 }
 
-function open() {
+async function open() {
   const s = hooks.source();
   if (!s) return;
   clearTimeout(doneTimer);
-  let a;
-  try {
-    a = analyseProgram(s.text);
-  } catch (e) {
-    log.error('rotate: reading the program failed:', e);
-    return;
-  }
+  const mine = ++session;
+  renderSeq++;
   src = s;
-  analysis = a;
+  analysis = null;
   current = null;
   shownText = null;
+  turning = false;
   angle = 0;
   changed = false;
   const bar = $('rotateBar');
@@ -101,17 +107,82 @@ function open() {
   // Seen from above, the turn is plain
   prevView = document.querySelector('.vbtn[data-view].active')?.dataset.view || null;
   document.querySelector('.vbtn[data-view="top"]')?.click();
-  const problem = a.problems.length ? rotateProgram(a, 90, s.name).error : '';
-  for (const el of document.querySelectorAll('#rotateBar [data-rot], #rotAngle, #rotSlider')) el.disabled = !!problem;
-  if (problem) {
-    message(`This program can't be rotated: ${problem}`, 'err');
-  } else if (a.header) {
-    message(`Already turned ${Math.abs(a.header.angle)}° from ${a.header.from || 'the original'}: this turns it further. ${HINT}`);
+  setControls(true);
+  message('Reading the program…');
+  log.info(`rotate: opened for ${s.name}`);
+  syncSend();
+  const res = await request({ op: 'analyse', text: s.text, name: s.name });
+  if (mine !== session) return;   // closed meanwhile
+  if (res.fail) {
+    log.error('rotate: reading the program failed:', res.fail);
+    message(`This program can't be read: ${sentence(res.fail)}`, 'err');
+    return;
+  }
+  analysis = res;
+  setControls(!!res.problem);
+  if (res.problem) {
+    message(`This program can't be rotated: ${res.problem}`, 'err');
+  } else if (res.header) {
+    message(`Already turned ${Math.abs(res.header.angle)}° from ${res.header.from || 'the original'}: this turns it further. ${HINT}`);
   } else {
     message(HINT);
   }
-  log.info(`rotate: opened for ${s.name}`);
   syncSend();
+}
+
+function setControls(disabled) {
+  for (const el of document.querySelectorAll('#rotateBar [data-rot], #rotAngle, #rotSlider')) el.disabled = disabled;
+}
+
+/** One job for the worker (or for the page, when no worker can start) -> its answer: the result, or {fail}. */
+function request(job) {
+  return new Promise((resolve) => {
+    const id = ++reqId;
+    waiting.set(id, { job, resolve });
+    if (!worker && !workerFailed) startWorker();
+    if (worker) worker.postMessage({ id, job });
+    else runHere(id);
+  });
+}
+
+function startWorker() {
+  try {
+    worker = new Worker(new URL('./rotate-worker.js', import.meta.url), { type: 'module' });
+    worker.onmessage = (e) => {
+      const { id, res, fail } = e.data;
+      const w = waiting.get(id);
+      if (!w) return;
+      waiting.delete(id);
+      w.resolve(fail ? { fail } : res);
+    };
+    worker.onerror = (e) => {
+      // The worker couldn't start (old browser): work on the page instead
+      log.warn(`rotate worker failed (${e.message || 'no details'}), turning on the main thread`);
+      worker.terminate();
+      worker = null;
+      workerFailed = true;
+      for (const id of [...waiting.keys()]) runHere(id);
+    };
+  } catch (e) {
+    log.warn('no module worker for rotate:', e);
+    worker = null;
+    workerFailed = true;
+  }
+}
+
+function runHere(id) {
+  setTimeout(() => {
+    const w = waiting.get(id);
+    if (!w) return;
+    waiting.delete(id);
+    try {
+      // A worker that died took the analysis with it: read the program again here
+      if (w.job.op === 'rotate' && !local.a && src) runRotateJob(local, { op: 'analyse', text: src.text, name: src.name });
+      w.resolve(runRotateJob(local, w.job));
+    } catch (e) {
+      w.resolve({ fail: String(e?.message || e) });
+    }
+  });
 }
 
 function setAngle(v, from = '') {
@@ -127,19 +198,29 @@ function fmtLen(v, units) {
   return String(Number(v.toFixed(units === 'in' ? 3 : 1))).replace('-', '−');
 }
 
-function render() {
+async function render() {
   if (!analysis) return;
+  const mine = ++renderSeq;
   if (angle === 0) {
+    turning = false;
     current = null;
     show(src.name, src.text);
     message(HINT);
     syncSend();
     return;
   }
-  const r = rotateProgram(analysis, angle, src.name);
-  if (r.error) {
+  turning = true;
+  // Only said when it takes a while, so a quick turn doesn't flicker
+  const slow = setTimeout(() => { if (mine === renderSeq) message('Turning…'); }, 250);
+  syncSend();
+  const r = await request({ op: 'rotate', angle, name: src.name });
+  clearTimeout(slow);
+  if (mine !== renderSeq) return;   // a newer angle, or closed
+  turning = false;
+  if (r.fail || r.error) {
     current = null;
-    message(r.error, 'err');
+    if (r.fail) log.error('rotate: turning failed:', r.fail);
+    message(r.error || `Could not turn the program: ${sentence(r.fail)}`, 'err');
     syncSend();
     return;
   }
@@ -160,7 +241,7 @@ function show(name, text) {
 }
 
 async function send() {
-  if (!current || sending) return;
+  if (!current || sending || turning) return;
   const { name, text, angle: total } = current;
   sending = true;
   syncSend();
@@ -194,8 +275,14 @@ async function send() {
 /** Forget the rotation; the 3D view is left as it is. */
 function reset(hideBar = true) {
   clearTimeout(renderTimer);
+  session++;
+  renderSeq++;
   src = analysis = current = shownText = null;
+  turning = false;
   angle = 0;
+  // Let the program go (the worker keeps what it read until told)
+  if (worker) worker.postMessage({ id: 0, job: { op: 'free' } });
+  local.a = null;
   if (hideBar) {
     $('rotateBar').hidden = true;
     $('rotateBtn').hidden = false;

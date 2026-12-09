@@ -5,10 +5,11 @@
 //
 //   analyseProgram(text)          once per program: reads it, and lists what can't be rotated safely
 //   rotateProgram(analysis, deg)  quick (each change of the angle): the rotated program
+//   runRotateJob(state, job)      both of them as messages, for rotate-worker.js (big programs freeze the page)
 //
 // Refused, rather than risk a wrong cut: arcs in the XZ or YZ plane (G18, G19), programs that change
-// offsets or the coordinate system themselves (G10 L2/L20, G52, G92, G68, scaling, polar), subprograms,
-// parameters and expressions, rotary or extra axes, and moves to an X or Y the program never gave.
+// offsets or the coordinate system themselves (G10 L2/L20, G52, G92, G68, scaling, polar), subprograms and
+// macro calls (G65, G66), tilted planes (G68.2 to G68.4), parameters and expressions, rotary or extra axes, and moves to an X or Y the program never gave.
 // Moves in machine coordinates (G53) are kept as they are: the machine's own positions don't turn.
 //
 // Lengths are in mm inside; the program's own units (G20/G21) when written.
@@ -203,6 +204,8 @@ export function analyseProgram(text) {
       else if (gi === 100) { if (w.L && (w.L.value === 2 || w.L.value === 20)) bad = 'G10 L2/L20 changes the work offsets'; }
       else if ([520, 920, 921, 922, 923].includes(gi)) bad = `G${g} moves the work zero`;
       else if ([680, 681, 510, 511, 501].includes(gi)) bad = `G${g} rotates, scales or mirrors`;
+      else if (gi === 650 || gi === 660 || gi === 661) bad = `G${g} calls a macro`;
+      else if (gi >= 682 && gi <= 684) bad = `G${g} tilts the plane`;
       else if (gi === 160) bad = 'polar coordinates (G16)';
       else if (gi === 760) bad = 'threading cycle (G76)';
     }
@@ -505,4 +508,28 @@ export function rotateProgram(a, deg, name = 'program.nc') {
       max: [all.maxX / k, all.maxY / k, a.zMax / k],
     },
   };
+}
+
+/**
+ * rotate-worker.js runs these, so a big program doesn't freeze the page; `state` keeps the analysis between jobs.
+ *   {op: 'analyse', text, name} -> {problem ('' = it can be rotated), header: {angle, from} | null}
+ *   {op: 'rotate', angle, name} -> what rotateProgram returns
+ *   {op: 'free'}                -> {}  (lets the analysis go)
+ */
+export function runRotateJob(state, job) {
+  if (job.op === 'free') { state.a = null; return {}; }
+  if (job.op === 'analyse') {
+    state.a = null;
+    const a = analyseProgram(job.text);
+    state.a = a;
+    return {
+      problem: a.problems.length ? rotateProgram(a, 90, job.name).error : '',
+      header: a.header ? { angle: a.header.angle, from: a.header.from } : null,
+    };
+  }
+  if (job.op === 'rotate') {
+    if (!state.a) return { error: 'The program is not read yet.' };
+    return rotateProgram(state.a, job.angle, job.name);
+  }
+  return { error: `Unknown job ${job.op}` };
 }
