@@ -47,7 +47,10 @@ function setMessage(text, kind = '', at = anchor) {
   if (kind === 'ok') msgTimer = setTimeout(() => { box.textContent = ''; }, 6000);
 }
 
+let lastSettings = null;   // as the server last told them: what a failed save puts back on the page
+
 function renderSettings(d) {
+  lastSettings = d;
   if (d.name) {
     $('machineName').textContent = d.name;
     document.title = `Settings – ${d.name}`;
@@ -84,7 +87,9 @@ async function settingsLoad() {
   }
 }
 
-async function settingsSave(changes) {
+/** Save changes; the server answers with the new settings. A failed save puts every control back to what is saved,
+ *  except for the forms (revert false): what was typed in them stays to be corrected. */
+async function settingsSave(changes, revert = true) {
   const at = anchor;   // the control used now: the result goes below it even if another one is used meanwhile
   let res;
   try {
@@ -97,6 +102,7 @@ async function settingsSave(changes) {
     res = { ok: false, message: UNREACHABLE };
   }
   if (res.ok) renderSettings(res);
+  else if (revert && lastSettings) renderSettings(lastSettings);
   setMessage(res.ok ? res.message || 'Saved.' : `Could not save: ${res.message || 'failed'}`, res.ok ? 'ok' : 'err', at);
   // Only the names: the values can be a bot token, an HA token or an MQTT password, and the log is readable on the LAN.
   if (!res.ok) log.warn(`saving settings (${Object.keys(changes).join(', ')}) failed: ${res.message}`);
@@ -105,7 +111,7 @@ async function settingsSave(changes) {
 
 $('nameForm').addEventListener('submit', (e) => {
   e.preventDefault();
-  settingsSave({ name: $('nameInput').value });
+  settingsSave({ name: $('nameInput').value }, false);
 });
 $('camRescanBtn').addEventListener('click', async () => {
   const at = anchor;
@@ -217,7 +223,7 @@ $('camAddBtn').addEventListener('click', () => {
 });
 $('camPhotos').addEventListener('change', (e) => camSave(camList, +e.target.value));
 
-const filesDirSave = (folder) => settingsSave({ files_dir: folder });
+const filesDirSave = (folder) => settingsSave({ files_dir: folder }, false);   // what was typed stays to be corrected
 $('filesDirForm').addEventListener('submit', (e) => {
   e.preventDefault();
   filesDirSave($('filesDirInput').value);
@@ -325,7 +331,7 @@ $('tgForm').addEventListener('submit', (e) => {
   if (chat) changes.telegram_chat = chat;
   if (!token && !chat) { setMessage('Nothing to save: paste a new token or chat id first.'); return; }
   document.activeElement?.blur();
-  settingsSave(changes);
+  settingsSave(changes, false);
 });
 $('tgClearBtn').addEventListener('click', async () => {
   if (await ask({ title: 'Remove the bot?', text: 'The bot token and the chat are forgotten: no more Telegram messages or timelapses.', ok: 'Remove', danger: true })) {
@@ -432,7 +438,7 @@ $('mqttForm').addEventListener('submit', async (e) => {
   if (password || !changes.mqtt_user) changes.mqtt_password = password;
   if (changes.mqtt_host && !$('mqttOn').checked) changes.mqtt_enabled = true;   // saving a broker turns it on
   document.activeElement?.blur();
-  const res = await settingsSave(changes);
+  const res = await settingsSave(changes, false);
   if (res.ok) setTimeout(settingsLoad, 2500);
 });
 $('mqttPassClear').addEventListener('click', async () => {
@@ -508,7 +514,7 @@ $('haForm').addEventListener('submit', async (e) => {
   if (token) changes.ha_token = token;   // empty: keep the saved token
   const at = anchor;
   document.activeElement?.blur();
-  const res = await settingsSave(changes);
+  const res = await settingsSave(changes, false);
   if (res.ok && res.air?.url && res.air?.token_set) {
     shopChoicesLoad();
     airCheck(at);
@@ -523,7 +529,7 @@ $('airForm').addEventListener('submit', async (e) => {
   e.preventDefault();
   const at = anchor;
   document.activeElement?.blur();
-  const res = await settingsSave({ air_prefix: $('airPrefix').value.trim() });
+  const res = await settingsSave({ air_prefix: $('airPrefix').value.trim() }, false);
   if (res.ok && res.air?.url && res.air?.token_set) airCheck(at);
 });
 $('airCheckBtn').addEventListener('click', () => airCheck());
