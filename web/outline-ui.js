@@ -28,6 +28,8 @@ let prefs = { ...DEFAULTS };
 let cut = null;        // what analyseCut found in the program
 let cutId = null;      // ... of which program (its id)
 let trace = null;      // the loops for the current choices
+let traceKey = null;   // the choices that gave `trace`: the loops are only found again when they change
+let marginTimer = 0;   // a margin keystroke waiting to be drawn
 let areaPic = null;    // the cut area as a picture, made once per program
 let worker = null;
 let pending = null;    // {seq, done} of the reading in progress
@@ -60,7 +62,12 @@ export function initOutline(c) {
       render();
     });
   }
-  for (const id of Object.keys(FIELDS)) $(id).addEventListener('input', () => { readFields(); render(); });
+  $('outlineFeed').addEventListener('input', () => { readFields(); render(true); });   // only the time depends on it
+  $('outlineMargin').addEventListener('input', () => {
+    readFields();
+    clearTimeout(marginTimer);
+    marginTimer = setTimeout(() => { marginTimer = 0; render(); }, 150);   // not on every keystroke
+  });
   new ResizeObserver(() => draw()).observe($('outlineCanvas'));
 }
 
@@ -122,6 +129,7 @@ function openDialog() {
   }
   cut = null;
   trace = null;
+  traceKey = null;
   areaPic = null;
   render();
   const text = ctx.programText();
@@ -212,17 +220,26 @@ function readFields() {
   savePrefs();
 }
 
-function render() {
+/** @param {boolean} [factsOnly] only the facts changed (the feed): leave the loops and the picture as they are */
+function render(factsOnly = false) {
+  if (!factsOnly) renderTrace();
+  $('outlineFacts').innerHTML = cut ? factsHtml() : '';
+  $('outlineFollowNote').textContent = cut ? followNote() : '';
+  if (!factsOnly) draw();
+  syncLoad();
+}
+
+function renderTrace() {
   for (const [id, key] of [['outlineShape', 'shape'], ['outlineFollow', 'follow']]) {
     for (const b of $(id).children) b.classList.toggle('active', b.dataset.v === prefs[key]);
   }
-  trace = cut ? outlineLoops(cut, {
-    traceD: prefs.follow === 'edge' ? cut.edgeD : 0, margin: prefs.marginMm / mmPer(), shape: prefs.shape,
-  }) : null;
-  $('outlineFacts').innerHTML = cut ? factsHtml() : '';
-  $('outlineFollowNote').textContent = cut ? followNote() : '';
-  draw();
-  syncLoad();
+  const key = cut ? `${cutId}|${prefs.follow}|${prefs.marginMm}|${prefs.shape}` : null;
+  if (key !== traceKey || (cut && !trace)) {
+    trace = cut ? outlineLoops(cut, {
+      traceD: prefs.follow === 'edge' ? cut.edgeD : 0, margin: prefs.marginMm / mmPer(), shape: prefs.shape,
+    }) : null;
+    traceKey = key;
+  }
 }
 
 function bitText(t) {
@@ -389,6 +406,7 @@ async function post(url, body) {
 }
 
 async function load() {
+  if (marginTimer) { clearTimeout(marginTimer); marginTimer = 0; render(); }   // the trace must match the margin shown
   if (!trace?.loops.length || busy) return;
   const name = ctx.programName() || 'the job';
   const u = unitName();
