@@ -2,6 +2,14 @@
 
 Findings from `audit-2026-12-07.md` that have been fixed. Each entry was moved here from the audit file unchanged, with a resolution note added at the top.
 
+- [x] **Renaming a preset takes two requests (save new, then delete old) with no rollback** `standards` · low · effort S · verified
+  - Resolution (2026-12-09): observatory/surfacing.py, observatory/handler.py, web/materials.js: save takes replaces=old name and drops it in the same locked write; the page sends one request.
+  - Where: [web/materials.js:122-129](../web/materials.js#L122-L129), [observatory/surfacing.py:71-88](../observatory/surfacing.py#L71-L88)
+  - Evidence: `await call({ action: 'save', name, values }); if (!same(name, old)) await call({ action: 'delete', name: old });`. If the delete fails (server restarted, Wi-Fi drops), both names stay and the message reads 'Could not save NewName'. The server already serialises with a lock and rewrites the file on each call.
+  - Impact: Duplicate presets and a misleading error after a network glitch. Two file rewrites per rename.
+  - Fix: Add `{action: 'save', name, values, replaces: old}` (or `action: 'rename'`) to SurfacingPresets.save, removing the old key in the same locked write. Use it from materials.js.
+  - Verifier: materials.js:123-125 sends save, then delete for the old name, inside one try. A failed delete leaves both names and shows 'Could not save <new>'. SurfacingPresets.save/delete (surfacing.py:71-88) each take the lock and rewrite the file. One more problem the finding misses: at MAX_PRESETS (100) a rename fails outright, because save checks the limit while the old name still exists.
+  - ID: `surfacing-rotate-js/7-materials-rename-not-atomic`
 - [x] **Import sends one POST, and so one full JSON rewrite on the SD card, per imported preset** `optimization` · low · effort S · verified
   - Resolution (2026-12-09): observatory/surfacing.py, observatory/handler.py, web/materials.js: new import action saves all entries in one write and returns per-name errors, which the page lists.
   - Where: [web/materials.js:188-195](../web/materials.js#L188-L195), [observatory/surfacing.py:71-80](../observatory/surfacing.py#L71-L80), [observatory/surfacing.py:90-94](../observatory/surfacing.py#L90-L94)
