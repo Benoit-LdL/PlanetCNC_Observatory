@@ -2,6 +2,14 @@
 
 Findings from `audit-2026-12-07.md` that have been fixed. Each entry was moved here from the audit file unchanged, with a resolution note added at the top.
 
+- [x] **The trace loops are recomputed over the whole grid on every keystroke, even for Feed, which doesn't change them** `optimization` · low · effort S · verified
+  - Resolution (2026-12-09): web/outline-ui.js: the loops are cached by cut/follow/margin/shape, Feed edits only refresh the facts, margin typing is debounced 150 ms and load() flushes it.
+  - Where: [web/outline-ui.js:63](../web/outline-ui.js#L63), [web/outline-ui.js:215-226](../web/outline-ui.js#L215-L226), [web/outline.js:276-298](../web/outline.js#L276-L298), [web/outline.js:301-360](../web/outline.js#L301-L360)
+  - Evidence: Each input event runs readFields(), then render(), which calls outlineLoops() (marching squares over W×H ≤ 4e6 cells with 4 reads per cell, a Map of segments, Douglas-Peucker), then factsHtml and a full canvas redraw. Measured with node on desktop: 34-128 ms per call on 4M-cell grids (scratchpad bench.mjs). Feed only affects the 'Time' fact and the G-code.
+  - Impact: Typing in the dialog lags, by a few hundred ms per character on a phone, mostly for nothing (Feed, or the same margin typed again).
+  - Fix: Cache the trace keyed on `${cutId}|${follow}|${margin}|${shape}` and recompute only when that key changes. Debounce margin input by about 150 ms. For Feed, update only #outlineFacts.
+  - Verifier: outline-ui.js:63 runs readFields() and render() on every input event. render() (215-226) always calls outlineLoops() (outline.js:276-298), which runs full-grid marching squares in contours() (301-360) plus simplify, then factsHtml, draw and syncLoad. The feed only feeds the time fact and the G-code, so a cache keyed on follow/margin/shape would skip the work. The timing figures are plausible for about 4M cells.
+  - ID: `tune-outline-history-js/9-outline-recompute-per-keystroke`
 - [x] **G-code word and comment lexing and the Fusion tool-comment rule exist in both gcode_meta.py and tuning.py; tuning compiles its regexes inside the per-line loop** `cleanup` · low · effort S · verified
   - Resolution (2026-12-09): observatory/gcode_text.py (new): shared word and Fusion tool patterns used by gcode_meta.py and tuning.py (tuning precompiles its comment/tool/pass regexes, `l` renamed); comment-extraction rules stay separate on purpose (gcode_meta accepts an unclosed comment, tune.js does not).
   - Where: [observatory/gcode_meta.py:55-58](../observatory/gcode_meta.py#L55-L58), [observatory/gcode_meta.py:565-585](../observatory/gcode_meta.py#L565-L585), [observatory/tuning.py:20](../observatory/tuning.py#L20), [observatory/tuning.py:41-48](../observatory/tuning.py#L41-L48)
