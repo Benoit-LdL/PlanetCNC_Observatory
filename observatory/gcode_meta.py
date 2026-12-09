@@ -430,6 +430,79 @@ class _Raster:
         self._forget_end()
 
 
+def _arc_points(start, end, w, clockwise, plane, scale, arc_absolute):
+    """G2/G3 as the end points of short straight moves from `start` (as web/gcode.js, more coarsely: this is for
+    extents and time). w: the line's words (I J K R P), plane: 17/18/19, scale: mm per unit."""
+    ia, ib, ic, ka, kb = ((0, 1, 2, b"I", b"J") if plane == 17 else (2, 0, 1, b"K", b"I") if plane == 18
+                          else (1, 2, 0, b"J", b"K"))
+    sa, sb, ea, eb = start[ia], start[ib], end[ia], end[ib]
+    if b"R" in w:
+        r = w[b"R"] * scale
+        dx, dy = ea - sa, eb - sb
+        d = math.hypot(dx, dy)
+        if d == 0:
+            yield end
+            return
+        h = math.sqrt(max(r * r - (d / 2) ** 2, 0.0))
+        sign = -1 if clockwise else 1
+        if r < 0:
+            sign, r = -sign, -r
+        ca = sa + dx / 2 - sign * h * dy / d
+        cb = sb + dy / 2 + sign * h * dx / d
+    else:
+        oa, ob = w.get(ka, 0.0) * scale, w.get(kb, 0.0) * scale
+        ca, cb = (oa, ob) if arc_absolute else (sa + oa, sb + ob)
+    r = math.hypot(sa - ca, sb - cb)
+    a0 = math.atan2(sb - cb, sa - ca)
+    a1 = math.atan2(eb - cb, ea - ca)
+    sweep = a1 - a0
+    if clockwise:
+        if sweep >= -1e-9:
+            sweep -= 2 * math.pi
+    elif sweep <= 1e-9:
+        sweep += 2 * math.pi
+    turns = int(round(w.get(b"P", 1)))
+    if turns > 1:
+        sweep += (-2 if clockwise else 2) * math.pi * (turns - 1)
+    n = max(2, min(720, int(math.ceil(abs(sweep) / (math.pi / 18)))))   # 10 degree steps
+    for i in range(1, n + 1):
+        t = i / n
+        p = [0.0, 0.0, 0.0]
+        if i == n:
+            p[ia], p[ib] = ea, eb
+        else:
+            ang = a0 + sweep * t
+            p[ia] = ca + r * math.cos(ang)
+            p[ib] = cb + r * math.sin(ang)
+        p[ic] = start[ic] + (end[ic] - start[ic]) * t
+        yield p
+
+
+def _split_comments(raw):
+    """A line's bytes -> (code, [comment bytes]): the (...) comments and a ; comment are taken out of the code."""
+    code = raw
+    found = []
+    if b"(" in code:
+        found = COMMENT_RE.findall(code)
+        code = COMMENT_RE.sub(b" ", code)
+    semi = code.find(b";")
+    if semi >= 0:
+        found.append(code[semi + 1:])
+        code = code[:semi]
+    return code, found
+
+
+def _tool_list(tool_order, tool_info, tool_seconds):
+    """The tools used (in the order of first use), or those the comments describe: [{t, name, d, ..., seconds}]."""
+    tools = []
+    for t in tool_order or sorted(tool_info):
+        info = tool_info.get(t, {})
+        tools.append(dict({"t": t, "name": info.get("name", ""), "d": info.get("d")},
+                          **{key: v for key, v in info.items() if key not in ("name", "d")},
+                          seconds=round(tool_seconds.get(t, 0.0))))
+    return tools
+
+
 def parse_file(path):
     """Read a G-code file -> (facts, {"s": svg, "l": svg}). Lengths are in the file's units (G20/G21).
 
@@ -535,54 +608,6 @@ def parse_file(path):
                 cut_top = top
         raster.mark(ax, ay, az, bx, by, bz)
 
-    def arc(start, end, w, clockwise):
-        """G2/G3 as short straight moves (as web/gcode.js, more coarsely: this is for extents and time)."""
-        ia, ib, ic, ka, kb = ((0, 1, 2, b"I", b"J") if plane == 17 else (2, 0, 1, b"K", b"I") if plane == 18
-                              else (1, 2, 0, b"J", b"K"))
-        sa, sb, ea, eb = start[ia], start[ib], end[ia], end[ib]
-        if b"R" in w:
-            r = w[b"R"] * scale
-            dx, dy = ea - sa, eb - sb
-            d = math.hypot(dx, dy)
-            if d == 0:
-                move(start, end, False)
-                return
-            h = math.sqrt(max(r * r - (d / 2) ** 2, 0.0))
-            sign = -1 if clockwise else 1
-            if r < 0:
-                sign, r = -sign, -r
-            ca = sa + dx / 2 - sign * h * dy / d
-            cb = sb + dy / 2 + sign * h * dx / d
-        else:
-            oa, ob = w.get(ka, 0.0) * scale, w.get(kb, 0.0) * scale
-            ca, cb = (oa, ob) if arc_absolute else (sa + oa, sb + ob)
-        r = math.hypot(sa - ca, sb - cb)
-        a0 = math.atan2(sb - cb, sa - ca)
-        a1 = math.atan2(eb - cb, ea - ca)
-        sweep = a1 - a0
-        if clockwise:
-            if sweep >= -1e-9:
-                sweep -= 2 * math.pi
-        elif sweep <= 1e-9:
-            sweep += 2 * math.pi
-        turns = int(round(w.get(b"P", 1)))
-        if turns > 1:
-            sweep += (-2 if clockwise else 2) * math.pi * (turns - 1)
-        n = max(2, min(720, int(math.ceil(abs(sweep) / (math.pi / 18)))))   # 10 degree steps
-        prev = start
-        for s in range(1, n + 1):
-            t = s / n
-            p = [0.0, 0.0, 0.0]
-            if s == n:
-                p[ia], p[ib] = ea, eb
-            else:
-                ang = a0 + sweep * t
-                p[ia] = ca + r * math.cos(ang)
-                p[ib] = cb + r * math.sin(ang)
-            p[ic] = start[ic] + (end[ic] - start[ic]) * t
-            move(prev, p, False)
-            prev = p
-
     def comment(text, alone):
         text = text.decode("latin-1").strip()
         if not text:
@@ -602,15 +627,7 @@ def parse_file(path):
         for raw in f:
             lines += 1
             if b"(" in raw or b";" in raw:
-                code = raw
-                found = []
-                if b"(" in code:
-                    found = COMMENT_RE.findall(code)
-                    code = COMMENT_RE.sub(b" ", code)
-                semi = code.find(b";")
-                if semi >= 0:
-                    found.append(code[semi + 1:])
-                    code = code[:semi]
+                code, found = _split_comments(raw)
                 alone = not code.strip()
                 for c in found:
                     comment(c, alone)
@@ -721,7 +738,10 @@ def parse_file(path):
             target = [pos[0] if wx is None else wx, pos[1] if wy is None else wy,
                       pos[2] if wz is None else (wz * scale if absolute else pos[2] + wz * scale)]
             if motion in (2, 3):
-                arc(pos, target, w, motion == 2)
+                prev = pos
+                for p in _arc_points(pos, target, w, motion == 2, plane, scale, arc_absolute):
+                    move(prev, p, False)
+                    prev = p
             else:
                 move(pos, target, motion == 0)
             pos = target
@@ -731,24 +751,20 @@ def parse_file(path):
     units = units or "mm"
     k = 25.4 if units == "in" else 1.0
     rnd = 4 if units == "in" else 3
-    out = lambda v: round(v / k, rnd)
+
+    def out(v):
+        return round(v / k, rnd)
     header = " ".join(comments).lower()
     cam = next((name for word, name in CAM_WORDS if word in header), "")
     if not cam and tool_info:
         cam = "Autodesk Fusion"
-    tools = []
-    for t in tool_order or sorted(tool_info):
-        info = tool_info.get(t, {})
-        tools.append(dict({"t": t, "name": info.get("name", ""), "d": info.get("d")},
-                          **{key: v for key, v in info.items() if key not in ("name", "d")},
-                          seconds=round(tool_seconds.get(t, 0.0))))
     warnings = []
     if no_feed:
         warnings.append("some feed moves have no F: their time is not counted")
     if unsupported:
         warnings.append("not taken into account: %s" % ", ".join(sorted(unsupported)))
     meta = {
-        "lines": lines, "units": units, "tools": tools,
+        "lines": lines, "units": units, "tools": _tool_list(tool_order, tool_info, tool_seconds),
         "extents": ({"min": [out(v) for v in mn], "max": [out(v) for v in mx]} if mn[0] != math.inf else None),
         "cut_extents": ({"min": [out(v) for v in cmn], "max": [out(v) for v in cmx]} if cmn[0] != math.inf else None),
         "depth": out(cmn[2]) if cmn[0] != math.inf else None,
