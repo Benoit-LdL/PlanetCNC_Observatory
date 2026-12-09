@@ -2,6 +2,22 @@
 
 Findings from `audit-2026-12-07.md` that have been fixed. Each entry was moved here from the audit file unchanged, with a resolution note added at the top.
 
+- [x] **Maintenance uses the mt-* class prefix that the Materials page already uses** `standards` · low · effort S · verified
+  - Resolution (2026-12-09): web/maintenance.js + web/style.css: Maintenance classes renamed mt-* to maint-* (with its own .maint-empty), so Materials rules no longer leak in.
+  - Where: [web/maintenance.js:83](../web/maintenance.js#L83), [web/style.css:1382-1434](../web/style.css#L1382-L1434), [web/style.css:1624-1686](../web/style.css#L1624-L1686)
+  - Evidence: style.css's '---------- the Materials page ----------' section defines .mt-wrap, table.mt, .mt-empty and .mt-msg. The Maintenance section (1624-1686) defines .mt-card, .mt-task, .mt-tool and so on. maintenance.js:83 uses class 'mt-empty', so it picks up the Materials rule (padding 16px 8px).
+  - Impact: Styles leak between two unrelated features, and editing one page's CSS can silently change the other.
+  - Fix: Rename the maintenance classes to maint-* (JS template and CSS section), or the materials ones to mat-*.
+  - Verifier: style.css:1382 Materials section defines .mt-empty at 1430 (padding 16px 8px), used by materials.js:65 on a td; Maintenance section 1624-1686 uses .mt-* classes and maintenance.js:83 renders <p class="set-hint mt-empty">, so it inherits the Materials rule. Same as css/11-mt-namespace-collision.
+  - Merged: 2 reviewers reported this issue. The other reports follow, each in full; read them before fixing, because some add parts this one lacks.
+  - Also reported as `css/11-mt-namespace-collision` (in "Stylesheet web/style.css"): **The 'mt' prefix means both Materials and Maintenance, and .mt-empty is shared by both** `cleanup` · low · effort S · verified
+      - Where: [web/style.css:1383-1434](../web/style.css#L1383-L1434), [web/style.css:1624-1686](../web/style.css#L1624-L1686), [web/style.css:1430](../web/style.css#L1430), [web/maintenance.js:1](../web/maintenance.js#L1)
+      - Evidence: Materials uses .mt, .mt-wrap, .mt-msg and .mt-empty (1383-1434). Maintenance uses .mt-card, .mt-body, .mt-task ... .mt-dlg and .mt-form (1624-1686). maintenance.js renders '<p class="set-hint mt-empty">No tasks...' and therefore picks up the Materials rule .mt-empty { padding:16px 8px; color:... } at 1430, which was written for a table cell.
+      - Impact: Changing a style for one page silently affects the other. The maintenance empty state already gets table-cell padding.
+      - Fix: Rename the Maintenance classes to a distinct prefix (for example .mnt-*) or the Materials ones to .mat-*, in style.css, maintenance.js or materials.js, and materials.html. Use a page-specific empty-state class.
+      - Verifier: Materials rules .mt, .mt-wrap, .mt-empty and .mt-msg sit at 1383-1434 (.mt-empty at 1430). Maintenance rules .mt-card through .mt-dlg/.mt-form sit at 1625-1686. maintenance.js:83 renders '<p class="set-hint mt-empty">', and .set-hint (919) sets no padding, so the 16px 8px padding from the table-cell rule applies. The same issue is reported elsewhere in the audit.
+      - ID: `css/11-mt-namespace-collision`
+  - ID: `tune-outline-history-js/24-mt-class-collision`
 - [x] **The trace loops are recomputed over the whole grid on every keystroke, even for Feed, which doesn't change them** `optimization` · low · effort S · verified
   - Resolution (2026-12-09): web/outline-ui.js: the loops are cached by cut/follow/margin/shape, Feed edits only refresh the facts, margin typing is debounced 150 ms and load() flushes it.
   - Where: [web/outline-ui.js:63](../web/outline-ui.js#L63), [web/outline-ui.js:215-226](../web/outline-ui.js#L215-L226), [web/outline.js:276-298](../web/outline.js#L276-L298), [web/outline.js:301-360](../web/outline.js#L301-L360)
