@@ -49,6 +49,33 @@ function setMessage(text, kind = '', at = anchor) {
 
 let lastSettings = null;   // as the server last told them: what a failed save puts back on the page
 
+/** The control a list's redraw can give the keyboard focus back to (a CSS selector; '' when it has no stable address). */
+function focusKey(el) {
+  if (el.id) return '#' + CSS.escape(el.id);
+  const { kind, field, f, job, act } = el.dataset;
+  if (kind) return `input[data-kind="${CSS.escape(kind)}"][data-field="${CSS.escape(field)}"]`;
+  const li = el.closest('li[data-i]');
+  const own = f ? `[data-f="${f}"]` : job ? `[data-job="${job}"]` : act ? `[data-act="${act}"]`
+    : el.matches('.shop-set-name') ? '.shop-set-name' : '';
+  return li && own ? `li[data-i="${li.dataset.i}"] ${own}` : '';
+}
+
+/** Draw a list again (build() sets its innerHTML) without losing the keyboard focus: the control that had it gets
+ *  it back, with what was typed in it and the caret. */
+function redraw(box, build) {
+  const a = document.activeElement;
+  const key = a && a !== box && box.contains(a) ? focusKey(a) : '';
+  const typed = key && a.matches('input:not([type=checkbox])') ? { value: a.value, from: a.selectionStart, to: a.selectionEnd } : null;
+  build();
+  const el = key && box.querySelector(key);
+  if (!el) return;
+  if (typed) {
+    el.value = typed.value;
+    try { el.setSelectionRange(typed.from, typed.to); } catch { /* not a text field */ }
+  }
+  el.focus({ preventScroll: true });
+}
+
 function renderSettings(d) {
   lastSettings = d;
   if (d.name) {
@@ -149,7 +176,7 @@ function renderCameras(d) {
   const def = d.camera_default || {};
   const many = camList.length > 1;
   const remove = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>';
-  $('camSet').innerHTML = camList.map((c, i) => {
+  redraw($('camSet'), () => { $('camSet').innerHTML = camList.map((c, i) => {
     const sizes = [['', `Default (${def.size})`], ...(d.camera_sizes || []).map((v) => [v, v])];
     const rates = [['', `Default (${def.fps} fps)`], ...(d.camera_fps || []).map((v) => [v, `${v} fps`])];
     return `<li data-i="${i}">`
@@ -167,7 +194,7 @@ function renderCameras(d) {
         + '</div>')
       + `<label class="set-check"><input type="checkbox" data-f="view"${c.view ? ' checked' : ''}> On the dashboard</label>`
       + '</li>';
-  }).join('');
+    }).join(''); });
   $('camAddBtn').hidden = !d.has_camera || camList.length >= camMax;
   $('camRescanBtn').disabled = !d.has_camera;
   $('camPhotosRow').hidden = !many;
@@ -186,6 +213,7 @@ function renderCameras(d) {
 
 /** Save the camera list (and the camera for photos); the server answers with the new settings. */
 function camSave(list, photos = camPhotos) {
+  if ($('camSet').contains(anchor)) anchor = $('camSet');   // the list is drawn again: the message goes below it
   return settingsSave({
     camera_list: list.map(({ name, device, size, fps, view }) => ({ name, device, size, fps, view })),
     camera_photos: photos,
@@ -368,17 +396,20 @@ $('tgReplace').addEventListener('change', (e) => settingsSave({ notify_replace: 
 
 /** Settings > Telegram > Messages: per kind of message, whether it is sent and whether silently. */
 function renderTgEvents(events) {
-  $('tgEvents').innerHTML = '<div class="tg-ev head" role="row"><span role="columnheader">Messages</span>'
-    + '<span role="columnheader">Send</span><span role="columnheader">Silent</span></div>'
-    + events.map((e) => `<div class="tg-ev" role="row"><span role="cell">${esc(e.label)}</span>`
-      + `<span role="cell"><input type="checkbox" data-kind="${esc(e.kind)}" data-field="send" aria-label="Send: ${esc(e.label)}"${e.send ? ' checked' : ''}></span>`
-      + `<span role="cell"><input type="checkbox" data-kind="${esc(e.kind)}" data-field="silent" aria-label="Silent: ${esc(e.label)}"${e.silent ? ' checked' : ''}${e.send ? '' : ' disabled'}></span></div>`).join('');
+  redraw($('tgEvents'), () => {
+    $('tgEvents').innerHTML = '<div class="tg-ev head" role="row"><span role="columnheader">Messages</span>'
+      + '<span role="columnheader">Send</span><span role="columnheader">Silent</span></div>'
+      + events.map((e) => `<div class="tg-ev" role="row"><span role="cell">${esc(e.label)}</span>`
+        + `<span role="cell"><input type="checkbox" data-kind="${esc(e.kind)}" data-field="send" aria-label="Send: ${esc(e.label)}"${e.send ? ' checked' : ''}></span>`
+        + `<span role="cell"><input type="checkbox" data-kind="${esc(e.kind)}" data-field="silent" aria-label="Silent: ${esc(e.label)}"${e.silent ? ' checked' : ''}${e.send ? '' : ' disabled'}></span></div>`).join('');
+  });
 }
 $('tgEvents').addEventListener('change', (e) => {
   const box = e.target.closest('input[data-kind]');
   if (!box) return;
   const { kind, field } = box.dataset;
   if (field === 'send') $('tgEvents').querySelector(`input[data-kind="${kind}"][data-field="silent"]`).disabled = !box.checked;
+  anchor = $('tgEvents');   // the list is drawn again: the message goes below it
   settingsSave({ notify_events: { [kind]: { [field]: box.checked } } });
 });
 $('tlOn').addEventListener('change', (e) => settingsSave({ timelapse: e.target.checked }));
@@ -609,12 +640,12 @@ function renderShop(d) {
   if (JSON.stringify(d.shop_devices) !== JSON.stringify(shopDevices) || !list.contains(document.activeElement)) {
     if (pick && list.contains(pick.btn)) pickClose();
     shopDevices = d.shop_devices.map((x) => ({ ...x }));
-    list.innerHTML = shopDevices.map((x, i) => `<li data-i="${i}">${iconBtn(x.icon)}`
+    redraw(list, () => { list.innerHTML = shopDevices.map((x, i) => `<li data-i="${i}">${iconBtn(x.icon)}`
       + `<input class="shop-set-name" value="${esc(x.name)}" placeholder="${esc(shopName(x.entity) || x.entity)}" maxlength="40" spellcheck="false" aria-label="Name on the dashboard">`
       + `<button class="icon-btn" type="button" data-act="up" title="Move up"${i ? '' : ' disabled'}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6"/></svg></button>`
       + `<button class="icon-btn" type="button" data-act="remove" title="Remove from the dashboard"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button>`
       + `<code>${esc(x.entity)}</code>`
-      + `<div class="shop-job">${jobHtml(x)}</div></li>`).join('');
+      + `<div class="shop-job">${jobHtml(x)}</div></li>`).join(''); });
   }
   renderShopAdd();
 }
