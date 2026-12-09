@@ -1559,7 +1559,8 @@ class Handler(BaseHTTPRequestHandler):
         try:
             if action == "save":
                 name, values = store.clean(data.get("name"), data.get("values"))
-                store.save(name, values)
+                replaces = data.get("replaces")   # a rename: the old name goes in the same write
+                store.save(name, values, replaces if isinstance(replaces, str) else None)
                 log_files.info("surfacing %s %s saved: %s (from %s)", store.what, name, values, self.client_address[0])
                 result = {"ok": True, "name": name, "message": "Saved %s" % name}
             elif action == "import":   # many at once, one write of the file

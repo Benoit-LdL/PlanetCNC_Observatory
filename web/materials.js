@@ -1,7 +1,7 @@
 // The /materials page (Stock & Bit in the menu): what the Surfacing page fills in when you pick one, in two tables:
 // - Stock: the cutting values per stock, i.e. per wood (/api/surfacing/presets, surfacing_presets.json);
 // - Surfacing bits: their diameter (/api/surfacing/bits, surfacing_bits.json).
-// Change, add, delete, import and export; renaming is saving under the new name and deleting the
+// Change, add, delete, import and export; renaming is saving under the new name, replacing the
 // old one. Both tables are the same code (libraryTable), told which values they hold.
 
 import { ask } from './dialog.js';
@@ -138,9 +138,8 @@ function libraryTable(card, cfg) {
       const clash = Object.keys(items).find((n) => n !== old && same(n, name));
       if (clash && !await replaceIt(clash)) return;
       try {
-        await call({ action: 'save', name, values });
-        // Renamed: drop the old name (unless only its case changed: saving already replaced it)
-        if (!same(name, old)) await call({ action: 'delete', name: old });
+        // Renamed: the server drops the old name in the same write
+        await call({ action: 'save', name, values, replaces: old });
         message(name === old ? `Saved ${name}.` : `Saved ${old} as ${name}.`, 'ok');
       } catch (err) {
         message(`Could not save ${name}: ${err.message}`, 'err');

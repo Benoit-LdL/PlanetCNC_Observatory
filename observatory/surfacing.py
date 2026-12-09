@@ -69,11 +69,12 @@ class SurfacingPresets:
             out[k] = v
         return name, out
 
-    def save(self, name, values):
+    def save(self, name, values, replaces=None):
+        """Save under `name`; `replaces`: the name it is renamed from, dropped in the same write."""
         with self.lock:
             # A name that differs only in case replaces the existing one (Oak = oak)
             for k in list(self.presets):
-                if k.lower() == name.lower():
+                if k.lower() == name.lower() or k == replaces:
                     del self.presets[k]
             if len(self.presets) >= self.MAX_PRESETS:
                 raise ValueError("at most %d %s" % (self.MAX_PRESETS, self.what_plural))
