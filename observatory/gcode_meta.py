@@ -70,7 +70,7 @@ MAX_HOLES = 1000                 # drilled holes drawn as dots on the picture
 
 _lock = threading.Lock()
 _wake = threading.Condition(_lock)
-_queue = OrderedDict()           # full paths to read (-> True); the smallest file is read first
+_queue = OrderedDict()           # full paths to read (-> size in bytes); the smallest file is read first
 _memory = OrderedDict()          # full path -> cache entry (as in the cache file)
 _busy = None                     # the path being read
 
@@ -175,10 +175,11 @@ def _clean_cache():
 
 # ---------------------------------------------------------------- the worker
 
-def _queue_file(full):
+def _queue_file(full, size):
+    """Queue a file to be read; its size (the caller has just stat'ed it) orders the queue."""
     with _lock:
         if full != _busy and full not in _queue:
-            _queue[full] = True
+            _queue[full] = size
             _wake.notify()
 
 
@@ -192,7 +193,7 @@ def _worker():
                 if not _queue and time.time() - cleaned > CLEAN_EVERY:
                     break
             # The smallest first: a folder's small programs don't wait behind one big 3D job
-            full = min(_queue, key=lambda p: (_stat(p) or (0,))[0]) if _queue else None
+            full = min(_queue, key=_queue.get) if _queue else None
             if full:
                 del _queue[full]
             _busy = full
@@ -267,7 +268,7 @@ def meta_for(full_path):
     entry = _cached(full, key)
     if entry:
         return entry["meta"]
-    _queue_file(full)
+    _queue_file(full, key[0])
     return None
 
 
@@ -298,9 +299,10 @@ def _api_thumb(h):
     if not full:
         return
     size = "l" if h._query("size") == "l" else "s"
-    entry = _cached(full, _stat(full) or (0, 0))
+    key = _stat(full) or (0, 0)
+    entry = _cached(full, key)
     if not entry:
-        _queue_file(full)
+        _queue_file(full, key[0])
         h._json(404, {"ok": False, "pending": True, "message": "not read yet"})
         return
     try:
