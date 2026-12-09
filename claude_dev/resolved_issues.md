@@ -2,6 +2,14 @@
 
 Findings from `audit-2026-12-07.md` that have been fixed. Each entry was moved here from the audit file unchanged, with a resolution note added at the top.
 
+- [x] **analyseCut redoes a full-grid distance transform for each tool, and peaks around 60 MB of arrays** `optimization` · low · effort M · verified
+  - Resolution (2026-12-09): web/outline.js, web/gcode.js: analyseCut merges tools of the same diameter, runs the EDT only on the lines' box plus the radius (in field's memory), reuses the flood queue for the inside field, frees owner, and splits the lines once (walkGcode accepts lines).
+  - Where: [web/outline.js:116-135](../web/outline.js#L116-L135), [web/outline.js:137-172](../web/outline.js#L137-L172), [web/outline.js:41](../web/outline.js#L41), [web/gcode.js:35](../web/gcode.js#L35)
+  - Evidence: For each tool group: field.fill(BIG) over N cells, a scan of all n points, edt() over the full W×H grid, then another N-cell pass. Measured (scratchpad tools.mjs, about 4M cells): 1 tool 597 ms, 2: 701, 4: 1288, 8: 1801 ms. Arrays held at once: field, inside and queue (16 MB each), plus area, owner and outside (4 MB each). The text is split into lines twice (outline.js:41 and inside walkGcode).
+  - Impact: Many-tool jobs take seconds longer to read in the worker (several times that on a phone), and the high memory peak risks the worker running out of memory on low-RAM phones.
+  - Fix: Merge tool groups with the same diameter before the EDT. Run each group's EDT only on its bounding box plus radius. Reuse buffers (e.g. use the queue's memory for `inside`, and free `owner` after edgeGroup is computed). Split the lines once and pass them to walkGcode.
+  - Verifier: For each group, outline.js:116-135 does field.fill(BIG), scans all n points, runs edt() over the full W×H grid and then makes another N-cell pass. The arrays are as stated: field, inside and queue at 4 bytes per cell, area, owner and outside at 1 byte per cell, about 60 MB at 4M cells. The text is split at outline.js:41 for parseTools and again at gcode.js:35 inside walkGcode. Groups are keyed by tool number, so tools with the same diameter could be merged.
+  - ID: `tune-outline-history-js/10-outline-per-tool-edt`
 - [x] **parse_file's time goes to move() and _Raster.mark(), not to the regexes; the per-move builtin calls can be trimmed** `optimization` · low · effort M · verified
   - Resolution (2026-12-09): observatory/gcode_meta.py: move() counts the cut start only after a rapid and uses if-comparisons, _Raster.mark() reuses the previous end cell; output identical on synthetic 300-400k line files, parse about 6% faster (less than the audit's estimate; the rest is per-line and call overhead).
   - Where: [observatory/gcode_meta.py:462-500](../observatory/gcode_meta.py#L462-L500), [observatory/gcode_meta.py:380-404](../observatory/gcode_meta.py#L380-L404), [observatory/gcode_meta.py:585](../observatory/gcode_meta.py#L585)
