@@ -40,6 +40,7 @@ NOTIFY_PROGRESS_STEPS = (0, 5, 10, 20, 25, 50)
 NOTIFY_MINUTES = (0, 5, 10, 15, 30, 60)   # progress message at least this often (0 = only by percentage)
 TIMELAPSE_INTERVALS = (1, 2, 5, 10, 20, 30, 60)
 SETTINGS_LOCK = threading.Lock()
+SETTINGS_REV = [0]   # counts the saves: in the state as settings_rev, so Settings reloads after a change made elsewhere
 # The Telegram messages, in the order Settings shows them: (kind, label, silent by default).
 # All are sent by default. A silent message arrives without sound or vibration.
 NOTIFY_EVENTS = (
@@ -88,6 +89,7 @@ def load_settings():
 def save_settings(changes):
     with SETTINGS_LOCK:
         SETTINGS.update(changes)
+        SETTINGS_REV[0] += 1
         tmp = SETTINGS_FILE + ".tmp"
         # Only this user may read it: it holds the Telegram bot token, the MQTT password and the Home Assistant token.
         with open(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w", encoding="utf-8") as f:

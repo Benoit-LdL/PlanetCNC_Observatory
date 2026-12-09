@@ -48,6 +48,9 @@ function setMessage(text, kind = '', at = anchor) {
 }
 
 let lastSettings = null;   // as the server last told them: what a failed save puts back on the page
+let settingsRev = null;    // the server's count of saves (settings_rev) in them: another one means a change made elsewhere
+let settingsBusy = 0;      // saves and loads under way
+let listBusy = false;      // a camera or shop device list is being saved
 
 /** The control a list's redraw can give the keyboard focus back to (a CSS selector; '' when it has no stable address). */
 function focusKey(el) {
@@ -78,6 +81,7 @@ function redraw(box, build) {
 
 function renderSettings(d) {
   lastSettings = d;
+  if (d.settings_rev !== undefined) settingsRev = d.settings_rev;
   if (d.name) {
     $('machineName').textContent = d.name;
     document.title = `Settings – ${d.name}`;
@@ -103,15 +107,24 @@ function renderSettings(d) {
 }
 
 /** Load and show the settings; returns them (null when the server can't be reached). */
-async function settingsLoad() {
+async function settingsLoad(quiet = false) {
+  settingsBusy++;
   try {
     const d = await (await fetch('/api/settings', { cache: 'no-store' })).json();
     renderSettings(d);
     return d;
   } catch {
-    setMessage(UNREACHABLE, 'err', null);
+    if (!quiet) setMessage(UNREACHABLE, 'err', null);
     return null;
+  } finally {
+    settingsBusy--;
   }
+}
+
+/** Another browser saved something (the state's settings_rev moved on): show it here, unless a save or a load is under way. */
+function settingsOnState(s) {
+  systemOnState(s);
+  if (settingsRev !== null && s?.settings_rev !== undefined && s.settings_rev !== settingsRev && !settingsBusy) settingsLoad(true);
 }
 
 /** Save changes; the server answers with the new settings. A failed save puts every control back to what is saved,
@@ -119,6 +132,7 @@ async function settingsLoad() {
 async function settingsSave(changes, revert = true) {
   const at = anchor;   // the control used now: the result goes below it even if another one is used meanwhile
   let res;
+  settingsBusy++;
   try {
     const r = await fetch('/api/settings', {
       method: 'POST', headers: { 'X-CNC-Control': '1', 'Content-Type': 'application/json' },
@@ -128,6 +142,7 @@ async function settingsSave(changes, revert = true) {
   } catch {
     res = { ok: false, message: UNREACHABLE };
   }
+  settingsBusy--;
   if (res.ok) renderSettings(res);
   else if (revert && lastSettings) renderSettings(lastSettings);
   setMessage(res.ok ? res.message || 'Saved.' : `Could not save: ${res.message || 'failed'}`, res.ok ? 'ok' : 'err', at);
@@ -211,10 +226,25 @@ function renderCameras(d) {
     + (many ? `; add <code>?cam=2</code> for camera 2 (the same on /camera)` : '') + '. See the README.';
 }
 
+/** Save a whole list (cameras, shop devices), one save at a time: a second one would start from the same list as the
+ *  first and undo it. The page shows the saved list when the first one is done, so the change is made again from there. */
+async function listSave(changes) {
+  if (listBusy) {
+    setMessage('Still saving the last change: try again in a moment.');
+    return { ok: false };
+  }
+  listBusy = true;
+  try {
+    return await settingsSave(changes);
+  } finally {
+    listBusy = false;
+  }
+}
+
 /** Save the camera list (and the camera for photos); the server answers with the new settings. */
 function camSave(list, photos = camPhotos) {
   if ($('camSet').contains(anchor)) anchor = $('camSet');   // the list is drawn again: the message goes below it
-  return settingsSave({
+  return listSave({
     camera_list: list.map(({ name, device, size, fps, view }) => ({ name, device, size, fps, view })),
     camera_photos: photos,
   });
@@ -716,7 +746,7 @@ async function shopChoicesLoad() {
 
 async function shopSave(devices, done) {
   if ($('shopSet').contains(anchor)) anchor = $('shopSet');   // the list is drawn again: the message goes below it
-  const res = await settingsSave({ shop_devices: devices.map(({ entity, name, icon, job_on, job_preset, job_off }) =>
+  const res = await listSave({ shop_devices: devices.map(({ entity, name, icon, job_on, job_preset, job_off }) =>
     ({ entity, name, icon, job_on, job_preset, job_off })) });
   if (res.ok && done) setMessage(done, 'ok');
   return res;
@@ -989,6 +1019,6 @@ for (const btn of document.querySelectorAll('.fold-btn')) {
   });
 }
 initSystem();
-followState(systemOnState, 'Settings');   // status, E-stop and the menu, as on the other pages
+followState(settingsOnState, 'Settings');   // status, E-stop and the menu, as on the other pages
 settingsLoad();
 logsLoad();

@@ -35,8 +35,8 @@ from observatory.logs import (LOG, LOGS, LOG_FILE, STREAMS, log_bridge, log_came
                               log_shop, short_agent)
 from observatory.mqtt import MQTT_EVERY
 from observatory.settings import (AIR_DEFAULT_PREFIX, DEFAULT_NAME, MAX_NAME_LENGTH, NOTIFY_EVENTS, NOTIFY_MINUTES,
-                                  NOTIFY_PROGRESS_STEPS, SETTINGS, TIMELAPSE_INTERVALS, TOOL_CAMS, apply_files_dir,
-                                  files_dir_refusal, files_path, norm_path, notify_rule, save_settings)
+                                  NOTIFY_PROGRESS_STEPS, SETTINGS, SETTINGS_REV, TIMELAPSE_INTERVALS, TOOL_CAMS,
+                                  apply_files_dir, files_dir_refusal, files_path, norm_path, notify_rule, save_settings)
 from observatory.shop import SHOP_MAX, mdi_path, shop_devices_clean
 from observatory.surfacing import MAX_SEND_BYTES, SENT_DIR, SURF_LAST_FILE, work_z_offset
 from observatory.system import power_action, system_view
@@ -877,7 +877,7 @@ class Handler(BaseHTTPRequestHandler):
         self._json(200, {"ok": True, "message": "%s set to %s" % (name, preset)})
 
     def _settings_view(self):
-        return {"ok": True, "name": SETTINGS["name"],
+        return {"ok": True, "name": SETTINGS["name"], "settings_rev": SETTINGS_REV[0],
                 "camera": app.CAMERA.choice if app.CAMERA else "none", "camera_cmd": bool(app.CAMERA and app.CAMERA.command),
                 "camera_view": bool(SETTINGS["camera_view"]),
                 "camera_note": CONFIG.camera_note, "cameras": list_cameras() if app.CAMERA else [],

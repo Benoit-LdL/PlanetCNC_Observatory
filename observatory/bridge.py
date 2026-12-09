@@ -15,7 +15,7 @@ from observatory import app, routes
 from observatory.app import CONFIG
 from observatory.camera import camera_state
 from observatory.logs import LOGS, log_bridge, log_machine
-from observatory.settings import SETTINGS, files_rel
+from observatory.settings import SETTINGS, SETTINGS_REV, files_rel
 from observatory.util import to_float
 from observatory.viewers import VIEWERS
 
@@ -368,6 +368,7 @@ class Hub:
         s["camera"], s["camera_problem"] = camera_state()
         s["camera_view"] = bool(SETTINGS["camera_view"])
         s["machine_name"] = SETTINGS["name"]
+        s["settings_rev"] = SETTINGS_REV[0]
         s["tool_view"] = {"enabled": bool(SETTINGS["tool_shape"]), "cam": SETTINGS["tool_cam"]}
         s["log_debug"] = LOGS.debug_enabled()
         s["files_enabled"] = bool(CONFIG.files_dir)
