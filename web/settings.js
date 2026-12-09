@@ -107,8 +107,10 @@ $('nameForm').addEventListener('submit', (e) => {
   settingsSave({ name: $('nameInput').value });
 });
 $('camRescanBtn').addEventListener('click', async () => {
-  await settingsLoad();
-  setMessage($('camHint').textContent.split('. ')[0], 'ok');   // "2 cameras found on the Pi"
+  const d = await settingsLoad();
+  if (!d) return;
+  const n = (d.cameras || []).length;
+  setMessage(`${n} camera${n === 1 ? '' : 's'} found on the Pi`, 'ok');
 });
 $('toolShape').addEventListener('change', (e) => settingsSave({ tool_shape: e.target.checked }));
 $('toolCamSelect').addEventListener('change', (e) => settingsSave({ tool_cam: e.target.value }));
