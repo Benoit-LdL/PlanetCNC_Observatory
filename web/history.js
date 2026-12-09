@@ -173,8 +173,10 @@ function drawPeriodChart() {
   const box = el.histPeriodChart;
   const W = chartWidth(box), H = 200, L = 34, R = 8, T = 10, B = 24;
   box.innerHTML = '';
-  const s = svg('svg', { viewBox: `0 0 ${W} ${H}`, width: W, height: H, class: 'hist-svg', role: 'img',
-    'aria-label': `${measure === 'hours' ? 'Cutting hours' : 'Jobs'} per ${period === 'weeks' ? 'week' : 'month'}` }, box);
+  const s = svg('svg', {
+    viewBox: `0 0 ${W} ${H}`, width: W, height: H, class: 'hist-svg', role: 'group',
+    'aria-label': `${measure === 'hours' ? 'Cutting hours' : 'Jobs'} per ${period === 'weeks' ? 'week' : 'month'}`,
+  }, box);
   const y = (v) => T + (H - T - B) * (1 - v / top);
   for (const v of tk) {
     svg('line', { x1: L, x2: W - R, y1: y(v), y2: y(v), class: 'hist-grid' }, s);
@@ -183,11 +185,17 @@ function drawPeriodChart() {
   const slot = (W - L - R) / rows.length, bw = Math.min(36, slot - 4);
   const every = Math.ceil(48 / slot);
   const tip = el.histPeriodChart.appendChild(document.createElement('div'));
-  tip.className = 'hist-tip';
+  tip.className = 'help-pop hist-tip';   // the app's popup look (style.css .help-pop), placed inside the chart
   tip.hidden = true;
   rows.forEach((r, i) => {
     const x = L + slot * i + (slot - bw) / 2, v = val(r);
-    const g = svg('g', { class: 'hist-barg' }, s);
+    const title = period === 'weeks' ? 'Week of ' + r.label : r.label + ' ' + r.key.slice(0, 4);
+    const detail = `${r.jobs} job${r.jobs === 1 ? '' : 's'} · ${fmtHours(r.hours)} cutting`
+      + ` · ${r.spindle_hours.toFixed(1)} spindle h`;
+    // A bar with a value can be reached with Tab: its week or month and values are read out, and shown as for a pointer
+    const g = svg('g', {
+      class: 'hist-barg', ...(v > 0 && { tabindex: 0, role: 'img', 'aria-label': `${title}: ${detail}` }),
+    }, s);
     if (v > 0) {
       const h = Math.max(2, y(0) - y(v)), rr = Math.min(4, bw / 2, h);
       // Rounded at the top, square on the baseline
@@ -199,14 +207,18 @@ function drawPeriodChart() {
     }
     const show = () => {
       tip.hidden = false;
-      tip.innerHTML = `<b>${esc(period === 'weeks' ? 'Week of ' + r.label : r.label + ' ' + r.key.slice(0, 4))}</b>`
-        + `<span>${r.jobs} job${r.jobs === 1 ? '' : 's'} · ${fmtHours(r.hours)} cutting · ${r.spindle_hours.toFixed(1)} spindle h</span>`;
-      const pct = ((x + bw / 2) / W) * 100;
-      tip.style.left = `clamp(0px, calc(${pct}% - 90px), calc(100% - 180px))`;
+      tip.innerHTML = `<b>${esc(title)}</b><span>${esc(detail)}</span>`;
+      // Centred on the bar, kept inside the chart (the tip is as wide as its text)
+      const sr = s.getBoundingClientRect(), cr = tip.offsetParent.getBoundingClientRect();
+      const mid = sr.left - cr.left + ((x + bw / 2) / W) * sr.width;
+      tip.style.left = `${Math.round(Math.max(0, Math.min(mid - tip.offsetWidth / 2, cr.width - tip.offsetWidth)))}px`;
       g.classList.add('on');
     };
+    const hide = () => { tip.hidden = true; g.classList.remove('on'); };
     g.addEventListener('pointerenter', show);
-    g.addEventListener('pointerleave', () => { tip.hidden = true; g.classList.remove('on'); });
+    g.addEventListener('pointerleave', hide);
+    g.addEventListener('focus', show);
+    g.addEventListener('blur', hide);
   });
   svg('line', { x1: L, x2: W - R, y1: y(0), y2: y(0), class: 'hist-base' }, s);
 }
@@ -382,6 +394,7 @@ function drawJobCharts(box, j) {
     charts.push(lineChart(wrap, se, t, vals));
   }
   // One pointer for all: the time under it, read on every chart
+  let cur = -1;   // the sample the keyboard is on
   for (const c of charts) {
     c.hit.addEventListener('pointermove', (e) => {
       const r = c.svg.getBoundingClientRect();
@@ -389,9 +402,19 @@ function drawJobCharts(box, j) {
       let i = 0;
       while (i < t.length - 1 && t[i + 1] <= tt) i++;
       if (i < t.length - 1 && tt - t[i] > t[i + 1] - tt) i++;
+      cur = i;
       charts.forEach((o) => o.mark(i));
     });
     c.hit.addEventListener('pointerleave', () => charts.forEach((o) => o.mark(-1)));
+    // The same with the keyboard: arrows step through the samples, Home and End jump to the ends
+    c.hit.addEventListener('keydown', (e) => {
+      const to = { ArrowLeft: cur < 0 ? t.length - 1 : cur - 1, ArrowRight: cur + 1, Home: 0, End: t.length - 1 }[e.key];
+      if (to === undefined) return;
+      e.preventDefault();
+      cur = Math.max(0, Math.min(t.length - 1, to));
+      charts.forEach((o) => o.mark(cur));
+    });
+    c.hit.addEventListener('blur', () => { cur = -1; charts.forEach((o) => o.mark(-1)); });
   }
 }
 
@@ -403,11 +426,11 @@ function lineChart(wrap, se, t, vals) {
   const x = (s) => L + (W - L - R) * (s / t1);
   const y = (v) => T + (H - T - B) * (1 - v / top);
   const avg = finite.length ? finite.reduce((a, b) => a + b, 0) / finite.length : 0;
-  wrap.innerHTML = `<div class="hist-series-h"><b>${esc(se.title)}</b><span class="hist-read"></span>
+  wrap.innerHTML = `<div class="hist-series-h"><b>${esc(se.title)}</b><span class="hist-read" aria-live="polite"></span>
     <small>avg ${fmtTick(Math.round(avg * 10) / 10)} · max ${fmtTick(Math.max(...finite))} ${esc(se.unit)}</small></div>`;
   const read = wrap.querySelector('.hist-read');
   const s = svg('svg', {
-    viewBox: `0 0 ${W} ${H}`, width: W, height: H, class: `hist-svg ${se.cls}`, role: 'img',
+    viewBox: `0 0 ${W} ${H}`, width: W, height: H, class: `hist-svg ${se.cls}`, role: 'group',
     'aria-label': `${se.title} over time, ${se.unit}`,
   }, wrap);
   for (const v of tk) {
@@ -431,7 +454,10 @@ function lineChart(wrap, se, t, vals) {
   svg('line', { x1: L, x2: W - R, y1: y(0), y2: y(0), class: 'hist-base' }, s);
   const cross = svg('line', { y1: T, y2: H - B, class: 'hist-cross', visibility: 'hidden' }, s);
   const dot = svg('circle', { r: 4, class: 'hist-dot', visibility: 'hidden' }, s);
-  const hit = svg('rect', { x: L, y: T, width: W - L - R, height: H - T - B, class: 'hist-hit' }, s);
+  const hit = svg('rect', {
+    x: L, y: T, width: W - L - R, height: H - T - B, class: 'hist-hit',
+    tabindex: 0, role: 'img', 'aria-label': `${se.title}: the left and right arrow keys read the values`,
+  }, s);
   return {
     svg: s, hit,
     tAt: (frac) => Math.max(0, Math.min(t1, ((frac * W) - L) / (W - L - R) * t1)),

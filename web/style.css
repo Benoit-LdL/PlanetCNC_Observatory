@@ -1568,11 +1568,11 @@ table.mt.narrow .acts { width: auto; }   /* a 1% cell would stretch the table to
 .hist-bar-fill { fill: var(--md-primary); }
 .hist-barg.on .hist-bar-fill { fill: var(--md-tertiary); }
 .hist-barg.on .hist-hit { fill: color-mix(in srgb, var(--md-on-surface) 6%, transparent); }
-.hist-tip { position: absolute; top: 0; z-index: 2; width: 180px; display: flex; flex-direction: column; gap: 2px; padding: 6px 10px;
-            border-radius: 8px; background: var(--md-surface-container-highest); color: var(--md-on-surface);
-            box-shadow: 0 2px 8px rgba(0, 0, 0, .25); font-size: 12px; pointer-events: none; }
+/* The chart's popup is a .help-pop (the app's popup look), placed inside the chart instead of on the screen */
+.hist-tip { position: absolute; top: 0; z-index: 2; gap: 2px; pointer-events: none; }
 .hist-tip[hidden] { display: none; }
 .hist-tip span { color: var(--md-on-surface-variant); }
+.hist-barg:focus { outline: none; }
 .hist-files { padding: 0 20px 16px; }
 .hist-files .kv { padding: 6px 0; font-size: 13px; }
 .hist-files .kv span { min-width: 0; white-space: normal; overflow-wrap: anywhere; }
