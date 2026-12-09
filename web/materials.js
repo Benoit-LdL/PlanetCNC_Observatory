@@ -111,7 +111,10 @@ function libraryTable(card, cfg) {
   });
 
   $('rows').addEventListener('keydown', (e) => {
-    const save = e.key === 'Enter' && e.target.closest('tr[data-name]')?.querySelector('[data-save]');
+    // Only from a field: on a focused button the browser's own Enter click runs it already
+    if (e.key !== 'Enter' || !e.target.matches('input')) return;
+    const save = e.target.closest('tr[data-name]')?.querySelector('[data-save]');
+    e.preventDefault();
     if (save && !save.disabled) save.click();
   });
 
@@ -161,7 +164,11 @@ function libraryTable(card, cfg) {
       message(`Could not add ${name}: ${err.message}`, 'err');
     }
   });
-  $('add').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('addBtn').click(); });
+  $('add').addEventListener('keydown', (e) => {
+    if (e.key !== 'Enter' || !e.target.matches('input')) return;   // on the Add button itself its own click runs
+    e.preventDefault();
+    $('addBtn').click();
+  });
   $('add').addEventListener('input', (e) => e.target.classList.remove('bad'));
 
   // Export / import: the same format as the file on the Pi, {"presets": {name: values}}.
