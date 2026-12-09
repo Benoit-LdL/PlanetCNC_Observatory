@@ -2,6 +2,14 @@
 
 Findings from `audit-2026-12-07.md` that have been fixed. Each entry was moved here from the audit file unchanged, with a resolution note added at the top.
 
+- [x] **parse_file's time goes to move() and _Raster.mark(), not to the regexes; the per-move builtin calls can be trimmed** `optimization` · low · effort M · verified
+  - Resolution (2026-12-09): observatory/gcode_meta.py: move() counts the cut start only after a rapid and uses if-comparisons, _Raster.mark() reuses the previous end cell; output identical on synthetic 300-400k line files, parse about 6% faster (less than the audit's estimate; the rest is per-line and call overhead).
+  - Where: [observatory/gcode_meta.py:462-500](../observatory/gcode_meta.py#L462-L500), [observatory/gcode_meta.py:380-404](../observatory/gcode_meta.py#L380-L404), [observatory/gcode_meta.py:585](../observatory/gcode_meta.py#L585)
+  - Evidence: Profiled on a synthetic 600k-line, 14.8 MB 3D file (3.0 s on the PC; about 25-30 s on a Pi): move() accounts for about 73% cumulative and mark() about 37%. There are 3.4M math.floor calls (4 per move), and 2.6M max plus 2.0M min calls from the cut extents (cmn/cmx with 3-argument min/max for every feed move). WORD_RE.findall is about 3% and bytes.upper about 2%.
+  - Impact: Big 3D programs take minutes on the Pi (nice'd, so TNG is not hurt), and the row stays 'reading…' that long. An estimated 25-35% could be saved.
+  - Fix: In move(), update the cut extents with if-comparisons only for the end point; the start is the previous end, already counted except right after a rapid. In mark(), carry the end cell of the previous move instead of flooring both ends again. Measure with the same synthetic file before and after.
+  - Verifier: The cited code matches. move() (gcode_meta.py:462-500) calls 3-argument min/max 6 times per feed move, plus max for cut_top. mark() (380-404) floors 4 times per call before its same-cell check. WORD_RE.findall(code.upper()) is at :585. I did not re-run the profile, but the call counts are consistent with 4 floors per move and 3 min plus 3-4 max per feed move. The proposed fixes are sound: carry the previous end cell, and compare only the end point except after a rapid.
+  - ID: `feature-backends/10-gcode-parse-hotspots`
 - [x] **Renaming a preset takes two requests (save new, then delete old) with no rollback** `standards` · low · effort S · verified
   - Resolution (2026-12-09): observatory/surfacing.py, observatory/handler.py, web/materials.js: save takes replaces=old name and drops it in the same locked write; the page sends one request.
   - Where: [web/materials.js:122-129](../web/materials.js#L122-L129), [observatory/surfacing.py:71-88](../observatory/surfacing.py#L71-L88)
