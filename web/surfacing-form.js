@@ -15,7 +15,6 @@ export const CHECK_FIELDS = new Set(['clearTurn', 'cleanEdges']);
 export const SHARED_FIELDS = ['safe', 'clearance', 'clearTurn', 'cleanEdges', 'parkGap', 'dwell'];
 const SHARED_MIN = { safe: 1, clearance: 0, parkGap: 0, dwell: 0 };
 const STORE_KEY = 'obs.surfacing.form';
-const OLD_STORE_KEY = 'planing.form';   // before the page was called Surfacing: read once, then moved
 const SHARED_SAVE_MS = 800;      // the shared settings are saved this long after the last edit
 
 export function readForm() {
@@ -44,12 +43,7 @@ export function remember(p) {
 
 export function recall() {
   try {
-    let saved = localStorage.getItem(STORE_KEY);
-    if (saved === null && (saved = localStorage.getItem(OLD_STORE_KEY)) !== null) {
-      localStorage.setItem(STORE_KEY, saved);
-      localStorage.removeItem(OLD_STORE_KEY);
-    }
-    const form = JSON.parse(saved || 'null');
+    const form = JSON.parse(localStorage.getItem(STORE_KEY) || 'null');
     return form && typeof form === 'object' ? migrateParams(form) : null;   // an older browser copy has the old names
   } catch { return null; }
 }

@@ -8,7 +8,6 @@ __pycache__/
 /tuning.json
 /timelapses/
 /surfacing_*.json
-/planing_*.json
 /sent/
 /history/
 /maintenance.json

@@ -61,7 +61,6 @@ PAGE_ALIASES = {"": "/index.html", "/": "/index.html",
                 "/system": "/system.html",         # versions, updates, reboot / shut down
                 "/history": "/history.html",       # jobs, statistics, maintenance
                 "/settings": "/settings.html"}     # name, camera, Files folder, Telegram, timelapse, logs
-MOVED_PAGES = {"/planing": "/surfacing", "/planing.html": "/surfacing"}   # a page's old name: bookmarks keep working
 # What a page may load (Content-Security-Policy): its own files, and three.js from jsDelivr (script-src). The only
 # inline scripts are the pages' import maps, allowed by their hash (html_csp). A script someone manages to inject
 # into a page therefore does not run. (Framing is handled in end_headers: the camera page may be framed.)
@@ -480,12 +479,6 @@ class Handler(BaseHTTPRequestHandler):
         self.send_json(200, {"lines": app.HUB.console_since(after)})
 
     def _static(self, path):
-        if path in MOVED_PAGES:
-            self.send_response(301)
-            self.send_header("Location", MOVED_PAGES[path])
-            self.send_header("Content-Length", "0")
-            self.end_headers()
-            return
         path = PAGE_ALIASES.get(path, path)
         # realpath + commonpath: a plain startswith(WEB_DIR) also lets a sibling like web-old/ through
         web = os.path.realpath(WEB_DIR)

@@ -94,7 +94,6 @@ def main():
     ap.add_argument("--port", type=int, default=8080)
     ap.add_argument("--token", default=os.environ.get("PCNC_TOKEN", ""),
                     help="shared secret the bridge must send (X-Bridge-Token)")
-    ap.add_argument("--viewer-password", help=argparse.SUPPRESS)  # no longer used; old service files still start
     ap.add_argument("--demo", action="store_true", help="simulate a running machine")
     ap.add_argument("--camera", default=os.environ.get("PCNC_CAMERA", "auto"),
                     help="V4L2 camera device, 'auto' (first camera found) or 'none'; "

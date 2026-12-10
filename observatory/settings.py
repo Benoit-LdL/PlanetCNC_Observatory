@@ -15,7 +15,6 @@ TNG_PROFILE = os.environ.get("PCNC_PROFILE", os.path.expanduser("~/PlanetCNC/Pro
 # Where Settings may put the Files folder (besides --files-dir)
 FILES_DIR_ROOTS = ("~", "/media", "/mnt", "/run/media")
 DEFAULT_NAME = "PlanetCNC"
-OLD_DEFAULT_NAMES = ("CNC Monitor",)   # earlier defaults, saved in settings.json: shown as the new one
 MAX_NAME_LENGTH = 40
 MAX_URL_LENGTH = 1000   # a Home Assistant address or token
 AIR_DEFAULT_PREFIX = "sensor.smart_sen55"   # the air sensors' entity ids start with this (see AirQuality)
@@ -98,8 +97,7 @@ def _opt_list(v):
 
 # files_dir None: what --files-dir says.
 # cameras: [{"name", "device", "size", "fps", "view"}], camera 1 first (None: the defaults, camera 1 following
-# --camera; the entries are cleaned in camera.py). A settings.json from before several cameras has "camera" and
-# "camera_view" instead: load_settings makes them camera 1. camera_photos: the camera (1, 2...) for Telegram
+# --camera; the entries are cleaned in camera.py). camera_photos: the camera (1, 2...) for Telegram
 # and timelapse.
 # shop_devices entries are cleaned in shop.py. notify_events: per message kind
 # {"send": bool, "silent": bool}, where it differs from NOTIFY_EVENTS. mqtt_base "" = planetcnc_observatory/<host name>;
@@ -181,14 +179,6 @@ def load_settings():
                     SETTINGS[k] = clean_setting(k, v)
                 except (ValueError, TypeError, OverflowError) as e:
                     LOG.warning("settings.json: ignoring %s=%r (%s), using the default", k, v, e)
-        if SETTINGS["cameras"] is None and ("camera" in saved or "camera_view" in saved):   # before several cameras
-            SETTINGS["cameras"] = [{"device": saved.get("camera"), "view": saved.get("camera_view", True)}]
-        if "notify_events" not in saved:  # from before the per-message settings: keep what was chosen
-            SETTINGS["notify_events"] = {kind: {"send": False}
-                                         for kind, old in (("pi", "notify_pi"), ("system", "notify_system"))
-                                         if saved.get(old) is False}
-    if SETTINGS["name"] in OLD_DEFAULT_NAMES:
-        SETTINGS["name"] = DEFAULT_NAME
 
 
 def save_settings(changes):

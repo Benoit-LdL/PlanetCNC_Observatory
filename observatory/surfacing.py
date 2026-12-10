@@ -18,9 +18,6 @@ from observatory.util import load_json, write_json
 PRESETS_FILE = os.path.join(DATA_DIR, "surfacing_presets.json")   # material presets of the /surfacing page
 BITS_FILE = os.path.join(DATA_DIR, "surfacing_bits.json")         # surfacing bits of the /surfacing page
 SURF_DEFAULTS_FILE = os.path.join(DATA_DIR, "surfacing_defaults.json")   # the /surfacing page's "More settings"
-# Their names before the page was called Surfacing (Planing): renamed when found, see SurfacingPresets
-OLD_PRESETS_FILE = os.path.join(DATA_DIR, "planing_presets.json")
-OLD_BITS_FILE = os.path.join(DATA_DIR, "planing_bits.json")
 SURF_LAST_FILE = os.path.join(DATA_DIR, "surfacing_last.json")   # the last surfacing program loaded (Surface more)
 MAX_PARAMS_JSON = 8000   # characters of the form's values (surfacing.params) kept for Surface more
 Z_TOLERANCE = 0.005      # mm: the Z zero may differ this much from when the last program was loaded
@@ -35,16 +32,10 @@ class SurfacingPresets:
     MAX_NAME = 40
 
     def __init__(self, path, keys=("rpm", "feed", "plunge", "stepdown", "stepover"), what="material",
-                 what_plural="materials", old_path=None):
+                 what_plural="materials"):
         self.path, self.keys, self.what, self.what_plural = path, keys, what, what_plural
         self.lock = threading.Lock()
         self.presets = {}
-        if old_path and os.path.isfile(old_path) and not os.path.exists(path):
-            try:   # saved under the page's old name (Planing): keep them under the new one
-                os.replace(old_path, path)
-                log_files.info("renamed %s to %s", os.path.basename(old_path), os.path.basename(path))
-            except OSError as e:
-                log_files.warning("cannot rename %s to %s: %s", old_path, path, e)
         presets = load_json(path, "starting without surfacing %s" % what_plural, lambda data: {
             str(k): v for k, v in data.get("presets", {}).items() if isinstance(v, dict)})
         if presets is not None:
@@ -326,8 +317,8 @@ def _api_presets_change(h, store):
 def setup():
     """Create this feature's stores (app.PRESETS, BITS, SURF_DEFAULTS, SURF_LAST) and register its routes
     (observatory/routes.py). Called by server.py."""
-    app.PRESETS = SurfacingPresets(PRESETS_FILE, old_path=OLD_PRESETS_FILE)
-    app.BITS = SurfacingPresets(BITS_FILE, keys=("d",), what="bit", what_plural="bits", old_path=OLD_BITS_FILE)
+    app.PRESETS = SurfacingPresets(PRESETS_FILE)
+    app.BITS = SurfacingPresets(BITS_FILE, keys=("d",), what="bit", what_plural="bits")
     app.SURF_DEFAULTS = SurfacingDefaults(SURF_DEFAULTS_FILE)
     app.SURF_LAST = SurfacingLast(SURF_LAST_FILE)
     routes.get("/api/surfacing/presets", lambda h: h.send_json(200, {"ok": True, "presets": app.PRESETS.list()}))

@@ -392,8 +392,6 @@ def describe_error(e):
     if isinstance(e, urllib.error.HTTPError) and e.code == 403:
         return ("server rejected the bridge - TOKEN must match server.py --token "
                 "(without a token, server and TNG must be on the same machine)")
-    if isinstance(e, urllib.error.HTTPError) and e.code == 401:
-        return "server asked for a password - the bridge must not go through --viewer-password auth"
     if isinstance(e, NETWORK_ERRORS):
         reason = getattr(e, "reason", e)
         return "cannot reach %s (%s) - is server.py running there and SERVER_URL right?" % (SERVER_URL, reason)
