@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Fake Telegram</title>
+<style>
+  :root { color-scheme: light dark; --bg: #dfe7ee; --bot: #fff; --you: #e1fec6; --text: #111; --muted: #6b7785; --btn: #f1f5f9; --accent: #2a8bd6; }
+  @media (prefers-color-scheme: dark) { :root { --bg: #0e1621; --bot: #182533; --you: #2b5278; --text: #f0f4f8; --muted: #8b9bab; --btn: #22303f; --accent: #5ab0ff; } }
+  * { box-sizing: border-box; }
+  body { margin: 0; height: 100vh; display: flex; flex-direction: column; background: var(--bg); color: var(--text); font: 14px/1.4 system-ui, sans-serif; }
+  header { padding: 10px 16px; background: var(--bot); display: flex; gap: 12px; align-items: center; }
+  header b { flex: 1; } header small { color: var(--muted); }
+  #log { flex: 1; overflow-y: auto; padding: 16px; display: flex; flex-direction: column; gap: 8px; }
+  .m { max-width: min(520px, 85%); padding: 8px 12px; border-radius: 12px; background: var(--bot); white-space: pre-wrap; word-wrap: break-word; }
+  .m.you { align-self: flex-end; background: var(--you); }
+  .m.note { align-self: center; background: rgba(0,0,0,.55); color: #fff; font-size: 12px; border-radius: 16px; }
+  .m.gone { opacity: .4; } .m.gone::before { content: "deleted · "; color: var(--muted); }
+  .meta { font-size: 11px; color: var(--muted); margin-top: 2px; text-align: right; }
+  .m img, .m video { display: block; max-width: 100%; border-radius: 8px; margin-bottom: 6px; }
+  .kb { display: flex; flex-direction: column; gap: 4px; margin-top: 6px; }
+  .kb button { padding: 7px; border: 0; border-radius: 8px; background: var(--btn); color: var(--accent); font: inherit; cursor: pointer; }
+  form { display: flex; gap: 8px; padding: 10px 16px; background: var(--bot); flex-wrap: wrap; }
+  form input { flex: 1; min-width: 160px; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--muted); background: transparent; color: var(--text); font: inherit; }
+  form button { padding: 8px 12px; border-radius: 8px; border: 1px solid var(--muted); background: transparent; color: var(--accent); font: inherit; cursor: pointer; }
+  code { font-size: 12px; }
+</style></head><body>
+<header><b>Fake Telegram · chat with @observatory_dev_bot</b><small>dev/fake_telegram.py</small><button id="clear" type="button">Clear</button></header>
+<div id="log"></div>
+<form id="say"><span id="cmds"></span><button id="limit" type="button">Next send: 429 (retry in 3 s)</button><input id="text" placeholder="Message or command, e.g. /status" autocomplete="off"><button>Send</button></form>
+<script>
+let seq = -1;
+const log = document.getElementById('log');
+const esc = (t) => String(t).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+// The bot's text is Telegram HTML: keep only its tags (b, i, u, s, code, pre, a)
+const html = (t) => esc(t).replace(/&lt;(\/?)(b|i|u|s|code|pre|a)( href=&quot;[^&]*&quot;)?&gt;/g, (m, slash, tag, href) =>
+  '<' + slash + tag + (href ? href.replace(/&quot;/g, '"') : '') + '>');
+async function load() {
+  let d;
+  try { d = await (await fetch('/dev/chat')).json(); } catch { log.innerHTML = '<div class="m note">Fake Telegram is not reachable.</div>'; seq = -1; return; }
+  if (d.seq === seq) return;
+  seq = d.seq;
+  const atEnd = log.scrollTop + log.clientHeight >= log.scrollHeight - 30;
+  log.innerHTML = d.messages.map((m) => {
+    const file = !m.file ? '' : m.kind === 'photo' ? `<img src="${m.file}" alt="photo">`
+      : `<video src="${m.file}" controls muted autoplay loop playsinline></video>`;
+    const kb = (m.buttons || []).map((row) => row.map((b) =>
+      `<button data-m="${m.id}" data-data="${esc(b.callback_data || '')}">${esc(b.text)}</button>`).join('')).join('');
+    return `<div class="m ${m.from}${m.gone ? ' gone' : ''}">${file}${m.from === 'bot' ? html(m.text) : esc(m.text)}`
+      + (kb ? `<div class="kb">${kb}</div>` : '')
+      + (m.from !== 'note' ? `<div class="meta">${m.t}${m.edited ? ' · edited ' + m.edited : ''}${m.silent ? ' · silent' : ''}${m.size ? ' · ' + Math.round(m.size / 1024) + ' KB' : ''}</div>` : '')
+      + '</div>';
+  }).join('') || '<div class="m note">No messages yet. Type /start or /status below.</div>';
+  document.getElementById('cmds').innerHTML = d.commands.map((c) => `<button type="button" data-cmd="/${esc(c.command)}">/${esc(c.command)} <small>${esc(c.description)}</small></button>`).join(' ');
+  if (atEnd) log.scrollTop = log.scrollHeight;
+}
+const post = (what, d) => fetch('/dev/' + what, { method: 'POST', body: JSON.stringify(d) }).then(load, () => {});
+document.getElementById('say').addEventListener('submit', (e) => {
+  e.preventDefault();
+  const t = document.getElementById('text');
+  if (t.value.trim()) post('say', { text: t.value });
+  t.value = '';
+});
+document.addEventListener('click', (e) => {
+  const b = e.target.closest('button');
+  if (!b) return;
+  if (b.dataset.m) post('tap', { message_id: Number(b.dataset.m), data: b.dataset.data });
+  else if (b.dataset.cmd) post('say', { text: b.dataset.cmd });
+  else if (b.id === 'clear') post('clear', {});
+  else if (b.id === 'limit') post('limit', { count: 1, retry_after: 3 });
+});
+load(); setInterval(load, 1000);
+</script></body></html>

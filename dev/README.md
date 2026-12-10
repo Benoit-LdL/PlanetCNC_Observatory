@@ -25,7 +25,7 @@ stay on this computer).
 - **The machine:** `server.py --demo` runs a job in a loop: the position, the
   G-code line, progress, the Console, the E-stop (it holds for a few seconds,
   as if someone released it at the machine). It acts as TNG for loading
-  programs: **Load into machine** (Surfacing, Surface more, the Files tab)
+  programs: **Load into machine** (Surfacing, Surface more, Rotate, Trace outline, the Files tab)
   shows the program and the machine waits with it, as TNG does. Its page
   (`/dev`) has what you'd do at the machine:
   - **Start the loaded program** (it runs once, then waits again);

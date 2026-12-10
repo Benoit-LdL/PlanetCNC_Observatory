@@ -21,6 +21,7 @@ What it does:
 - Rotate: turn the loaded program on the stock by any angle (about Z), see it in the 3D view, and load
   it into the machine. The part keeps its place next to the work zero; the original file stays as it is.
 - Surfacing: generate, simulate and load a program to flatten rough stock.
+- Stock & Bit page: your stock materials and bits, used by Surfacing.
 - Trace outline: one button on the Job card loads a short program that follows the outer edge of the
   loaded job in X and Y at the machine's current height, spindle off, using the bit sizes from the CAM
   program: see where it will cut on leftover stock before cutting. "Back to the job" loads the job again.
@@ -93,11 +94,19 @@ Raspberry Pi
   Chrome 89, Firefox 108).
 
 Runtime files (not in git): `settings.json` (includes tokens/passwords,
-mode 600), `logs/`, `timelapses/`, `tuning.json`, `surfacing_*.json`, `history/`, `maintenance.json`,
-`gcode_cache/`, `demo-data/` (what `--demo` saves).
+mode 600), `logs/`, `timelapses/`, `tuning.json`, `surfacing_*.json`, `sent/`, `history/`, `maintenance.json`,
+`outline/`, `outline_last.json`, `gcode_cache/`, `demo-data/` (what `--demo` saves).
 
 For development without a machine: `python dev/run.py` (fake TNG, Home
 Assistant and Telegram), see [dev/README.md](dev/README.md).
+
+### Conventions
+
+- Python standard library only (3.8+), and no build step: `web/` is served as it is.
+- Never truncate UI text (no `text-overflow: ellipsis`): let it wrap.
+- No `title=` tooltips for hover information: use the styled `.help-pop` popup
+  (`web/tooltip.js` turns `title` attributes into it).
+- Test with `python dev/run.py --data <a new scratch folder>`, and never with the real data or `dev/data`.
 
 ## Installation
 
@@ -284,7 +293,7 @@ where listed. Settings made in the page take precedence.
 | `--camera-fps` | | 15 | |
 | `--camera-cmd` | `PCNC_CAMERA_CMD` | – | Command writing MJPEG to stdout, e.g. `rpicam-vid -t 0 -n --codec mjpeg -o -`. |
 | `--more-camera-cmd` | | – | The same for camera 2 (then 3...); may be given several times. |
-| `--files-dir` | `PCNC_FILES_DIR` | ~/Desktop | `none` hides the Files tab. Settings can move it to a folder below your home folder or on a USB drive (never the home folder itself, a hidden folder, or the app's or TNG's profile folder): anyone on the network can read and replace what is in it. Any other folder is chosen here. |
+| `--files-dir` | `PCNC_FILES_DIR` | auto (Desktop, else the home folder) | `none` hides the Files tab. Settings can move it to a folder below your home folder or on a USB drive (never the home folder itself, a hidden folder, or the app's or TNG's profile folder): anyone on the network can read and replace what is in it. Any other folder is chosen here. |
 | `--allow-host` | | – | Another DNS name you open the page by (a name from your router, Tailscale...); may be given several times. IP numbers, names without a dot (`pi`, `localhost`, the Pi's name) and private names (`*.local`, `*.lan`, `*.home.arpa`, `*.ts.net`...) always work; any other name gets a 421 that says so. |
 | `--line-offset` | | 0 | Fix a G-code highlight that's always off by one. |
 | `--log-dir` | `PCNC_LOG_DIR` | logs/ | `none` logs to the journal only. |
@@ -292,6 +301,8 @@ where listed. Settings made in the page take precedence.
 | `--log-keep-days` | | 30 | |
 | `--debug` | | off | Detailed logging. |
 | `--demo` | | off | Simulated machine. |
+| | `PCNC_DATA_DIR` | app folder | Environment only: where settings, history and the other runtime files are kept. |
+| | `PCNC_PROFILE` | `~/PlanetCNC/Profiles/Default` | Environment only: the TNG profile folder (`update.sh` and the server). |
 
 Bridge settings (another server address, a token) go in
 `Profiles/Default/Scripts/observatory_bridge.json`, next to the bridge script,

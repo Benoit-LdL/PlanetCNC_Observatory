@@ -2,7 +2,7 @@
 
 Not needed on the Pi. On a PC with Google Chrome (or Edge: --browser msedge):
 
-    pip install playwright
+    pip install -r tools/requirements-dev.txt     (playwright)
     python dev/run.py --port 8097 --data <a new throwaway folder> --reset   # in one terminal
     python tools/screenshots.py                                              # in another
 

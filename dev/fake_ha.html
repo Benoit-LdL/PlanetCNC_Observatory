@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Fake Home Assistant</title>
+<style>
+  :root { color-scheme: light dark; --bg: #f4f6fa; --card: #fff; --line: #d5dbe5; --text: #1b2330; --muted: #5d6878; --accent: #0b6bcb; }
+  @media (prefers-color-scheme: dark) { :root { --bg: #11151c; --card: #1a2029; --line: #2c3542; --text: #e4e9f0; --muted: #98a3b3; --accent: #5aa9ff; } }
+  body { margin: 0; padding: 16px; background: var(--bg); color: var(--text); font: 14px/1.4 system-ui, sans-serif; }
+  h1 { font-size: 20px; margin: 0 0 4px; } h2 { font-size: 15px; margin: 0 0 10px; }
+  p.note { color: var(--muted); margin: 0 0 16px; max-width: 760px; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(330px, 1fr)); gap: 16px; max-width: 1100px; }
+  section { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; }
+  table { width: 100%; border-collapse: collapse; } td { padding: 4px 6px; border-top: 1px solid var(--line); }
+  td:first-child { color: var(--muted); } input[type=number] { width: 80px; }
+  button { font: inherit; padding: 4px 10px; border-radius: 6px; border: 1px solid var(--line); background: transparent; color: var(--text); cursor: pointer; }
+  button:hover { border-color: var(--accent); } button.on { background: var(--accent); color: #fff; border-color: var(--accent); }
+  .row { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; margin-bottom: 10px; }
+  code { font-size: 12px; color: var(--muted); } .state { font-weight: 600; } .unavailable { color: #d33; }
+  ul { margin: 0; padding-left: 18px; color: var(--muted); font-size: 13px; }
+</style></head><body>
+<h1>Fake Home Assistant</h1>
+<p class="note">Dev mode's stand-in for Home Assistant (dev/fake_ha.py). The dashboard reads these values and switches these
+devices as it would with the real one. Changes here show in the dashboard within about 10 s (air) or 5 s (devices).</p>
+<div class="grid">
+<section><h2>Air quality (SEN55)</h2>
+  <div class="row">Set all: <button data-air="clean">Clean</button><button data-air="raised">Raised</button><button data-air="high">High</button></div>
+  <table id="air"></table>
+  <div class="row" style="margin-top:10px"><label><input type="checkbox" id="jitter"> Readings wobble a little (like a real sensor)</label></div>
+  <div class="row"><label><input type="checkbox" id="stuck"> Sensor stops reporting (its readings keep their time and get old)</label></div>
+</section>
+<section><h2>Devices</h2><table id="dev"></table>
+  <p class="note" style="margin:10px 0 0">Unavailable: the plug is unplugged. Remove: the entity is deleted in Home Assistant.</p></section>
+<section><h2>Home Assistant</h2>
+  <div class="row"><label><input type="checkbox" id="offline"> Offline: every call fails (HTTP 503)</label></div>
+  <h2 style="margin-top:12px">Services called</h2><ul id="calls"></ul></section>
+</div>
+<script>
+const SEN = 'sensor.smart_sen55_';
+const NAMES = { pm_1_0um_weight_concentration: 'PM1', pm_2_5um_weight_concentration: 'PM2.5', pm_4_0um_weight_concentration: 'PM4',
+  pm_10_0um_weight_concentration: 'PM10', temperature: 'Temperature', humidity: 'Humidity', voc: 'VOC index', nox: 'NOx index' };
+const esc = (t) => String(t).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const set = (d) => fetch('/dev/set', { method: 'POST', body: JSON.stringify(d) }).then(load);
+let editing = null;
+async function load() {
+  let d;
+  try { d = await (await fetch('/dev/state')).json(); } catch { document.getElementById('calls').innerHTML = '<li>not reachable</li>'; return; }
+  if (!document.activeElement || document.activeElement.tagName !== 'INPUT' || document.activeElement.type !== 'number') {
+    document.getElementById('air').innerHTML = Object.keys(NAMES).map((k) => { const st = d.states[SEN + k];
+      return `<tr><td>${NAMES[k]}</td><td><input type="number" step="any" aria-label="${esc(NAMES[k])}" data-sensor="${SEN + k}" value="${esc(st.state)}"> ${esc(st.attributes.unit_of_measurement || '')}</td></tr>`; }).join('');
+  }
+  const devs = Object.entries(d.states).filter(([k]) => !k.startsWith('sensor.'));
+  document.getElementById('dev').innerHTML = devs.map(([k, st]) => `<tr><td>${esc(st.attributes.friendly_name || k)}<br><code>${esc(k)}</code></td>`
+    + `<td class="state ${st.state}">${esc(st.state)}${st.attributes.preset_mode ? ' · ' + esc(st.attributes.preset_mode) : ''}${st.attributes.percentage ? ' · ' + st.attributes.percentage + ' %' : ''}</td></tr>`
+    + `<tr><td colspan="2" style="border-top:0"><div class="row" style="margin:0 0 4px">`
+    + ['on', 'off', 'unavailable'].map((s) => `<button data-entity="${esc(k)}" data-state="${s}" class="${st.state === s ? 'on' : ''}">${s}</button>`).join('')
+    + `<button data-remove="${esc(k)}">remove</button></div></td></tr>`).join('')
+    + d.removed.map((k) => `<tr><td><s>${esc(k)}</s></td><td>removed <button data-restore="${esc(k)}">put back</button></td></tr>`).join('');
+  document.getElementById('offline').checked = d.options.offline;
+  document.getElementById('jitter').checked = d.options.jitter;
+  document.getElementById('stuck').checked = d.options.stuck;
+  document.getElementById('calls').innerHTML = d.calls.slice().reverse().map((c) => `<li>${c.t} ${esc(c.call)} ${esc(c.entity)}</li>`).join('') || '<li>none yet</li>';
+}
+document.addEventListener('click', (e) => {
+  const b = e.target.closest('button'); if (!b) return;
+  if (b.dataset.air) set({ air: b.dataset.air });
+  else if (b.dataset.entity) set({ entity: b.dataset.entity, state: b.dataset.state });
+  else if (b.dataset.remove) set({ remove: b.dataset.remove });
+  else if (b.dataset.restore) set({ restore: b.dataset.restore });
+});
+document.addEventListener('change', (e) => {
+  if (e.target.dataset.sensor) { set({ entity: e.target.dataset.sensor, state: e.target.value }); e.target.blur(); }
+  if (['offline', 'jitter', 'stuck'].includes(e.target.id)) set({ [e.target.id]: e.target.checked });
+});
+load(); setInterval(load, 1500);
+</script></body></html>

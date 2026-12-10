@@ -5,6 +5,7 @@
     python dev/run.py --port 8190  another port (the fakes take the next two)
     python dev/run.py --idle       the machine waits instead of cutting its demo part
     python dev/run.py --data DIR   keep what it saves in DIR instead of dev/data (a second dev mode, tests)
+    python dev/run.py --no-camera  no test-picture camera (also when ffmpeg is missing)
     python dev/run.py --two-cameras   a second test-picture camera, to try switching between cameras
 
 What runs:
@@ -43,7 +44,7 @@ from fake_ha import TOKEN as HA_TOKEN   # noqa: E402  (the fakes are next to thi
 from fake_telegram import CHAT_ID       # noqa: E402
 
 # The dev settings, written at the first start (and after --reset); what you change in Settings is kept
-def first_settings(ha_port, tg_port):
+def first_settings(ha_port):
     return {
         "name": "Dev machine",
         "ha_url": "http://127.0.0.1:%d" % ha_port, "ha_token": HA_TOKEN, "air_prefix": "sensor.smart_sen55",
@@ -143,7 +144,7 @@ def main():
     settings = os.path.join(data, "settings.json")
     if not os.path.exists(settings):
         with open(settings, "w", encoding="utf-8") as f:
-            json.dump(first_settings(ha_port, tg_port), f, indent=2)
+            json.dump(first_settings(ha_port), f, indent=2)
     else:   # another --port: the fakes moved with it
         with open(settings, encoding="utf-8") as f:
             s = json.load(f)
@@ -205,7 +206,10 @@ def main():
             pass
         for p in procs:
             if p.poll() is None:
-                p.send_signal(signal.SIGINT) if os.name != "nt" else p.terminate()
+                if os.name != "nt":
+                    p.send_signal(signal.SIGINT)
+                else:
+                    p.terminate()
         for p in procs:
             try:
                 p.wait(5)

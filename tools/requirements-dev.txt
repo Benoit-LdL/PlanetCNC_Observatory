@@ -1,0 +1,2 @@
+# Only for tools/screenshots.py (not needed on the Pi); also needs Chrome or Edge
+playwright

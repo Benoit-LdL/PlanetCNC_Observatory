@@ -51,7 +51,8 @@ SIZE = {'SCALAR': 1, 'VEC2': 2, 'VEC3': 3, 'VEC4': 4}
 
 
 def read_glb(path):
-    data = open(path, 'rb').read()
+    with open(path, 'rb') as f:
+        data = f.read()
     magic, _, _ = struct.unpack_from('<4sII', data, 0)
     if magic != b'glTF':
         sys.exit('%s is not a .glb file' % path)
@@ -171,7 +172,9 @@ def read_obj(path):
     material's: its Kd in the .mtl file next to it (the one the .obj names, or else one with the
     .obj's own name), or else the one in its name, as Autodesk Fusion writes it ("Opaque(89,89,89)")."""
     pos, tris, col, mtl, lib = array('f'), array('I'), None, None, None
-    for line in open(path, encoding='utf-8', errors='replace'):
+    with open(path, encoding='utf-8', errors='replace') as f:
+        lines = f.readlines()
+    for line in lines:
         if line.startswith('mtllib ') and lib is None:
             lib = os.path.join(os.path.dirname(path), line.split(None, 1)[1].strip())
         elif line.startswith('usemtl ') and mtl is None:
@@ -190,7 +193,9 @@ def read_obj(path):
         lib = os.path.splitext(path)[0] + '.mtl'
     if mtl and os.path.isfile(lib):
         current = None
-        for line in open(lib, encoding='utf-8', errors='replace'):
+        with open(lib, encoding='utf-8', errors='replace') as f:
+            lines = f.readlines()
+        for line in lines:
             w = line.split()
             if w[:1] == ['newmtl']:
                 current = ' '.join(w[1:])
@@ -270,6 +275,7 @@ def main():
 
     groups = {g: [array('f'), bytearray(), array('I')] for g in ('frame', 'gantry', 'carriage', 'zaxis')}
     report = {g: [0, 0, 0] for g in groups}
+
     def add(g, pos, idx, col, dy=0.0):
         report[g][0] += 1
         report[g][1] += len(idx) // 3
@@ -288,6 +294,14 @@ def main():
     slide = [(k[3][2], k[4][2]) for k in kept if k[5] == 'extrusion' and group_of(k[3], k[4], frame_top) == 'zaxis']
     slide_mid = (min(a for a, _ in slide) + max(b for _, b in slide)) / 2 if slide else None
 
+    def lift(z, g, what, e, frame_top, slide_mid):
+        """How far up a vertex at height z moves for --z-extra e, in group g."""
+        if g == 'gantry':   # the side plates grow above the frame; the beam goes up
+            return e if z > frame_top else 0.0
+        if g == 'zaxis' and what != 'spindle' and slide_mid is not None and z > slide_mid:
+            return 2 * e    # the Z slide's upper half: the gantry's extra height, and its own
+        return e
+
     nose = None
     for pos, idx, col, lo, hi, what in kept:
         if what == 'spindle' and hi[2] - lo[2] >= 200:
@@ -295,13 +309,7 @@ def main():
         g = group_of(lo, hi, frame_top)
         e = args.z_extra
         if e and g != 'frame':
-            def lift(z):
-                if g == 'gantry':   # the side plates grow above the frame; the beam goes up
-                    return e if z > frame_top else 0.0
-                if g == 'zaxis' and what != 'spindle' and slide_mid is not None and z > slide_mid:
-                    return 2 * e    # the Z slide's upper half: the gantry's extra height, and its own
-                return e
-            pos = array('f', (v + lift(v) if k % 3 == 2 else v for k, v in enumerate(pos)))
+            pos = array('f', (v + lift(v, g, what, e, frame_top, slide_mid) if k % 3 == 2 else v for k, v in enumerate(pos)))
         add(g, pos, idx, col)
         if what == 'spindle' and (nose is None or lo[2] + e - shift[2] < nose[2]):
             nose = ((lo[0] + hi[0]) / 2 - shift[0], (lo[1] + hi[1]) / 2 - shift[1], lo[2] + e - shift[2])

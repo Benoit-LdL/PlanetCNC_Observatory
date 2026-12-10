@@ -5,7 +5,9 @@ instead of on your phone, and you can type commands and press its buttons there:
 
 Open http://localhost:<port>/ to see the chat. The app is pointed at it with PCNC_TELEGRAM_API. It answers the
 methods the app uses (getMe, setMyCommands, getUpdates, sendMessage, sendPhoto, sendAnimation, editMessageText,
-deleteMessage, answerCallbackQuery). Python standard library only; it listens on this computer only (127.0.0.1).
+deleteMessage, answerCallbackQuery). Like Telegram it refuses text over 4096 and captions over 1024 characters
+(400), and the chat page's 429 button makes the next send answer 429 with parameters.retry_after, to try the
+app's retry. Its page is dev/fake_telegram.html. Python standard library only; it listens on this computer only (127.0.0.1).
 """
 import json
 import sys
@@ -15,7 +17,7 @@ from email.parser import BytesParser
 from email.policy import HTTP
 from urllib.parse import parse_qs
 
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from _fakehttp import FakeHandler, serve
 
 CHAT_ID = 1000            # the chat dev/run.py writes into the dev settings
 USER = {"id": CHAT_ID, "first_name": "Dev", "username": "dev"}
@@ -25,6 +27,7 @@ UPDATES = []              # what getUpdates hands out: {"update_id", "message" |
 FILES = {}                # message id -> (content type, bytes): photos and timelapses
 COMMANDS = []             # the bot's command menu (setMyCommands)
 COUNTER = {"msg": 0, "update": 0, "seq": 0}
+LIMIT = {"count": 0, "retry_after": 3}   # the next sends answer 429 (set from the chat page or POST /dev/limit)
 KEEP = 200                # messages kept (the page shows this many); older ones go, with their files
 
 
@@ -69,25 +72,15 @@ def _buttons(fields):
         return []
 
 
-class Handler(BaseHTTPRequestHandler):
-    def log_message(self, *a):
-        pass
-
-    def _send(self, code, body, ctype="application/json"):
-        data = body if isinstance(body, bytes) else json.dumps(body).encode("utf-8")
-        self.send_response(code)
-        self.send_header("Content-Type", ctype)
-        self.send_header("Content-Length", str(len(data)))
-        self.send_header("Cache-Control", "no-store")
-        self.end_headers()
-        self.wfile.write(data)
+class Handler(FakeHandler):
+    page = "fake_telegram.html"
 
     def _ok(self, result):
         self._send(200, {"ok": True, "result": result})
 
     def do_GET(self):
         if self.path in ("/", "/index.html"):
-            self._send(200, PAGE.encode("utf-8"), "text/html; charset=utf-8")
+            self._page()
         elif self.path.startswith("/dev/chat"):
             with LOCK:
                 self._send(200, {"seq": COUNTER["seq"], "messages": list(MESSAGES.values()), "commands": COMMANDS})
@@ -122,9 +115,21 @@ class Handler(BaseHTTPRequestHandler):
                 COUNTER["seq"] += 1
                 self._ok(True)
             elif method in ("sendMessage", "sendPhoto", "sendAnimation", "sendVideo", "sendDocument"):
+                text = fields.get("text") or fields.get("caption") or ""
+                if LIMIT["count"] > 0:
+                    LIMIT["count"] -= 1
+                    self._send(429, {"ok": False, "error_code": 429, "description": "Too Many Requests: retry after %d" % LIMIT["retry_after"],
+                                     "parameters": {"retry_after": LIMIT["retry_after"]}})
+                    return
+                if method == "sendMessage" and len(text) > 4096:
+                    self._send(400, {"ok": False, "error_code": 400, "description": "Bad Request: message is too long"})
+                    return
+                if method != "sendMessage" and len(fields.get("caption") or "") > 1024:
+                    self._send(400, {"ok": False, "error_code": 400, "description": "Bad Request: message caption is too long"})
+                    return
                 kind = {"sendPhoto": "photo", "sendAnimation": "animation", "sendVideo": "video",
                         "sendDocument": "document"}.get(method)
-                m = _add(**{"from": "bot", "text": fields.get("text") or fields.get("caption") or "", "kind": kind,
+                m = _add(**{"from": "bot", "text": text, "kind": kind,
                             "buttons": _buttons(fields), "silent": fields.get("disable_notification") == "True"})
                 if files:
                     FILES[m["id"]] = next(iter(files.values()))
@@ -170,6 +175,8 @@ class Handler(BaseHTTPRequestHandler):
                 if m:
                     _update("callback_query", {"id": str(time.time_ns()), "from": USER, "data": str(d.get("data") or ""),
                                                "message": {"message_id": m["id"], "chat": dict(USER, type="private")}})
+            elif what == "limit":
+                LIMIT.update(count=int(d.get("count") or 0), retry_after=int(d.get("retry_after") or 3))
             elif what == "clear":
                 MESSAGES.clear()
                 FILES.clear()
@@ -177,80 +184,11 @@ class Handler(BaseHTTPRequestHandler):
         self._send(200, {"ok": True})
 
 
-PAGE = r"""<!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Fake Telegram</title>
-<style>
-  :root { color-scheme: light dark; --bg: #dfe7ee; --bot: #fff; --you: #e1fec6; --text: #111; --muted: #6b7785; --btn: #f1f5f9; --accent: #2a8bd6; }
-  @media (prefers-color-scheme: dark) { :root { --bg: #0e1621; --bot: #182533; --you: #2b5278; --text: #f0f4f8; --muted: #8b9bab; --btn: #22303f; --accent: #5ab0ff; } }
-  * { box-sizing: border-box; }
-  body { margin: 0; height: 100vh; display: flex; flex-direction: column; background: var(--bg); color: var(--text); font: 14px/1.4 system-ui, sans-serif; }
-  header { padding: 10px 16px; background: var(--bot); display: flex; gap: 12px; align-items: center; }
-  header b { flex: 1; } header small { color: var(--muted); }
-  #log { flex: 1; overflow-y: auto; padding: 16px; display: flex; flex-direction: column; gap: 8px; }
-  .m { max-width: min(520px, 85%); padding: 8px 12px; border-radius: 12px; background: var(--bot); white-space: pre-wrap; word-wrap: break-word; }
-  .m.you { align-self: flex-end; background: var(--you); }
-  .m.note { align-self: center; background: rgba(0,0,0,.55); color: #fff; font-size: 12px; border-radius: 16px; }
-  .m.gone { opacity: .4; } .m.gone::before { content: "deleted · "; color: var(--muted); }
-  .meta { font-size: 11px; color: var(--muted); margin-top: 2px; text-align: right; }
-  .m img, .m video { display: block; max-width: 100%; border-radius: 8px; margin-bottom: 6px; }
-  .kb { display: flex; flex-direction: column; gap: 4px; margin-top: 6px; }
-  .kb button { padding: 7px; border: 0; border-radius: 8px; background: var(--btn); color: var(--accent); font: inherit; cursor: pointer; }
-  form { display: flex; gap: 8px; padding: 10px 16px; background: var(--bot); flex-wrap: wrap; }
-  form input { flex: 1; min-width: 160px; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--muted); background: transparent; color: var(--text); font: inherit; }
-  form button { padding: 8px 12px; border-radius: 8px; border: 1px solid var(--muted); background: transparent; color: var(--accent); font: inherit; cursor: pointer; }
-  code { font-size: 12px; }
-</style></head><body>
-<header><b>Fake Telegram · chat with @observatory_dev_bot</b><small>dev/fake_telegram.py</small><button id="clear" type="button">Clear</button></header>
-<div id="log"></div>
-<form id="say"><span id="cmds"></span><input id="text" placeholder="Message or command, e.g. /status" autocomplete="off"><button>Send</button></form>
-<script>
-let seq = -1;
-const log = document.getElementById('log');
-const esc = (t) => String(t).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
-// The bot's text is Telegram HTML: keep only its tags (b, i, u, s, code, pre, a)
-const html = (t) => esc(t).replace(/&lt;(\/?)(b|i|u|s|code|pre|a)( href=&quot;[^&]*&quot;)?&gt;/g, (m, slash, tag, href) =>
-  '<' + slash + tag + (href ? href.replace(/&quot;/g, '"') : '') + '>');
-async function load() {
-  const d = await (await fetch('/dev/chat')).json();
-  if (d.seq === seq) return;
-  seq = d.seq;
-  const atEnd = log.scrollTop + log.clientHeight >= log.scrollHeight - 30;
-  log.innerHTML = d.messages.map((m) => {
-    const file = !m.file ? '' : m.kind === 'photo' ? `<img src="${m.file}" alt="photo">`
-      : `<video src="${m.file}" controls muted autoplay loop playsinline></video>`;
-    const kb = (m.buttons || []).map((row) => row.map((b) =>
-      `<button data-m="${m.id}" data-data="${esc(b.callback_data || '')}">${esc(b.text)}</button>`).join('')).join('');
-    return `<div class="m ${m.from}${m.gone ? ' gone' : ''}">${file}${m.from === 'bot' ? html(m.text) : esc(m.text)}`
-      + (kb ? `<div class="kb">${kb}</div>` : '')
-      + (m.from !== 'note' ? `<div class="meta">${m.t}${m.edited ? ' · edited ' + m.edited : ''}${m.silent ? ' · silent' : ''}${m.size ? ' · ' + Math.round(m.size / 1024) + ' KB' : ''}</div>` : '')
-      + '</div>';
-  }).join('') || '<div class="m note">No messages yet. Type /start or /status below.</div>';
-  document.getElementById('cmds').innerHTML = d.commands.map((c) => `<button type="button" data-cmd="/${esc(c.command)}" title="${esc(c.description)}">/${esc(c.command)}</button>`).join(' ');
-  if (atEnd) log.scrollTop = log.scrollHeight;
-}
-const post = (what, d) => fetch('/dev/' + what, { method: 'POST', body: JSON.stringify(d) }).then(load);
-document.getElementById('say').addEventListener('submit', (e) => {
-  e.preventDefault();
-  const t = document.getElementById('text');
-  if (t.value.trim()) post('say', { text: t.value });
-  t.value = '';
-});
-document.addEventListener('click', (e) => {
-  const b = e.target.closest('button');
-  if (!b) return;
-  if (b.dataset.m) post('tap', { message_id: Number(b.dataset.m), data: b.dataset.data });
-  else if (b.dataset.cmd) post('say', { text: b.dataset.cmd });
-  else if (b.id === 'clear') post('clear', {});
-});
-load(); setInterval(load, 1000);
-</script></body></html>"""
+
 
 
 def main():
-    port = int(sys.argv[1]) if len(sys.argv) > 1 else 8092
-    print("Fake Telegram on http://localhost:%d" % port, flush=True)
-    ThreadingHTTPServer(("127.0.0.1", port), Handler).serve_forever()
+    serve(int(sys.argv[1]) if len(sys.argv) > 1 else 8092, Handler, "Fake Telegram")
 
 
 if __name__ == "__main__":
