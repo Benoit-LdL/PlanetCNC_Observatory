@@ -4,8 +4,8 @@ shop.py). Home Assistant over MQTT is in mqtt.py."""
 
 import http.client
 import json
-import urllib.error
-import urllib.request
+import threading
+import urllib.parse
 
 from observatory.settings import SETTINGS
 
@@ -17,23 +17,69 @@ def ha_configured():
     return bool(SETTINGS["ha_url"] and SETTINGS["ha_token"])
 
 
+_LOCAL = threading.local()   # one kept-alive connection per thread (air, shop, request threads): no TCP set-up per entity
+
+
+def _connection(url):
+    """This thread's connection to Home Assistant at `url` (the base address from Settings), opened if needed."""
+    conn = getattr(_LOCAL, "conn", None)
+    if conn is not None and _LOCAL.url == url:
+        return conn, True
+    _drop()
+    parts = urllib.parse.urlsplit(url)
+    if parts.scheme not in ("http", "https") or not parts.hostname:
+        raise ValueError("unknown url type: %s" % url)
+    cls = http.client.HTTPSConnection if parts.scheme == "https" else http.client.HTTPConnection
+    _LOCAL.conn, _LOCAL.url = cls(parts.hostname, parts.port, timeout=8), url
+    return _LOCAL.conn, False
+
+
+def _drop():
+    conn = getattr(_LOCAL, "conn", None)
+    _LOCAL.conn = _LOCAL.url = None
+    if conn is not None:
+        try:
+            conn.close()
+        except OSError:
+            pass
+
+
 def ha_request(path, body=None):
-    """GET `path` from Home Assistant, or POST `body` (JSON) to it, and return the answer's JSON.
+    """GET `path` from Home Assistant, or POST `body` (JSON) to it, and return the answer's JSON. The connection is
+    kept open between calls (opened again when Home Assistant closed it or the address changed).
 
     Raises RuntimeError with a message for people.
     """
-    req = urllib.request.Request(SETTINGS["ha_url"] + path, headers={
-        "Authorization": "Bearer " + SETTINGS["ha_token"], "Accept": "application/json",
-        **({"Content-Type": "application/json"} if body is not None else {})},
-        data=None if body is None else json.dumps(body).encode("utf-8"))
+    url = SETTINGS["ha_url"]
+    headers = {"Authorization": "Bearer " + SETTINGS["ha_token"], "Accept": "application/json",
+               **({"Content-Type": "application/json"} if body is not None else {})}
+    data = None if body is None else json.dumps(body).encode("utf-8")
     try:
-        with urllib.request.urlopen(req, timeout=8) as r:
-            return json.loads(r.read() or b"null")
-    except urllib.error.HTTPError as e:
-        if e.code == 401:
+        for attempt in (0, 1):
+            conn, reused = _connection(url)
+            try:
+                conn.request("GET" if body is None else "POST", urllib.parse.urlsplit(url).path + path,
+                             body=data, headers=headers)
+                r = conn.getresponse()
+                raw = r.read()
+            except (http.client.RemoteDisconnected, BrokenPipeError, ConnectionResetError):
+                _drop()
+                if reused and attempt == 0:   # Home Assistant closed the idle connection: once more on a new one
+                    continue
+                raise
+            break
+        if r.will_close:
+            _drop()
+        if r.status == 401:
             raise RuntimeError("Home Assistant refused the token (401)")
-        raise RuntimeError("Home Assistant answered HTTP %d" % e.code) from e
-    except (urllib.error.URLError, OSError, http.client.HTTPException) as e:  # e.g. a reply cut off half way
+        if r.status >= 400:
+            raise RuntimeError("Home Assistant answered HTTP %d" % r.status)
+        return json.loads(raw or b"null")
+    except RuntimeError:
+        raise
+    except (OSError, http.client.HTTPException) as e:  # e.g. a reply cut off half way
+        _drop()
         raise RuntimeError("cannot reach Home Assistant: %s" % getattr(e, "reason", e))
     except ValueError:
+        _drop()
         raise RuntimeError("Home Assistant sent something that isn't JSON - is the address right?")

@@ -101,7 +101,8 @@ def shop_devices_clean(value, fetch=False):
         raise ValueError("shop_devices: a list")
     known = dict(MDI_CACHE)   # the drawings at hand: downloaded, or saved with a device
     for d in value if not fetch else SETTINGS["shop_devices"] or []:
-        if isinstance(d, dict) and SHOP_MDI.match(str(d.get("icon") or "")) and SHOP_PATH.match(str(d.get("path") or "")):
+        if (isinstance(d, dict) and SHOP_MDI.match(str(d.get("icon") or ""))
+                and SHOP_PATH.match(str(d.get("path") or ""))):
             known.setdefault(d["icon"], d["path"])
     out, seen = [], set()
     for d in value:

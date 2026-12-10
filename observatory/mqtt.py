@@ -456,6 +456,18 @@ class HomeAssistant:
         s = app.HUB.machine()   # just the machine's fields: snapshot() would run every feature's state function
         with app.HUB.cond:
             started = app.HUB.job_started
+        online = s["bridge_online"]
+        v = self._machine_values(s, started, now)
+        if now - self.system_at < SETTINGS["mqtt_system_every"] - 0.5:   # not due yet: _publish skips these
+            return v, "online" if online else "offline"
+        self.system_at = now
+        v.update(self._system_values(now))
+        if app.UPDATER:
+            v.update(self._software())
+        return v, "online" if online else "offline"
+
+    def _machine_values(self, s, started, now):
+        """The machine's entities (status, job, tool...) from its state `s`."""
         online, job = s["bridge_online"], bool(s.get("job"))
         status = ("Offline" if not online else "E-stop" if s.get("estop") else "Paused" if s.get("paused")
                   else "Running" if s.get("running") else "Idle")
@@ -464,7 +476,7 @@ class HomeAssistant:
         left = s.get("time_to_end")
         inch = 25.4 if s.get("units") == "in" else 1.0
         tool = int(s.get("tool") or 0)
-        v = {
+        return {
             "status": (status, None),
             "job": ("ON" if job else "OFF", None),
             "program": (job_name(s["file"]) if s.get("file") else None, {"path": s.get("file") or ""}),
@@ -481,9 +493,9 @@ class HomeAssistant:
             "spindle": (_r(s.get("spindle") or 0, 0), None),
             "feed": (_r((s.get("feed") or 0) * inch, 0), None),
         }
-        if now - self.system_at < SETTINGS["mqtt_system_every"] - 0.5:   # not due yet: _publish skips these
-            return v, "online" if online else "offline"
-        self.system_at = now
+
+    def _system_values(self, now):
+        """The Pi's entities (CPU, memory, disk, network...), read every mqtt_system_every seconds."""
         sys_ = (app.SYSTEM.latest if app.SYSTEM else None) or {}
         net, when = self.network
         if now - when >= max(5, SETTINGS["mqtt_system_every"] - 1):
@@ -497,9 +509,10 @@ class HomeAssistant:
             return _r(100.0 * sys_[used] / sys_[total]) if sys_.get(total) else None
 
         boot = boot_time()
-        v.update({
+        return {
             "cpu_use": (_r(sys_.get("cpu")), None),
-            "ram_use": (pct("mem_used", "mem_total"), {"total_mb": int(sys_["mem_total"] / 2**20)} if sys_.get("mem_total") else {}),
+            "ram_use": (pct("mem_used", "mem_total"),
+                        {"total_mb": int(sys_["mem_total"] / 2**20)} if sys_.get("mem_total") else {}),
             "cpu_temperature": (_r(sys_.get("temp")), None),
             "disk_use": (pct("disk_used", "disk_total"),
                          {"total_gb": round(sys_["disk_total"] / 2**30, 1)} if sys_.get("disk_total") else {}),
@@ -512,10 +525,7 @@ class HomeAssistant:
             "wifi_signal": (net.get("wifi_dbm"), {k: net.get("wifi_" + k) for k in ("freq", "bitrate")
                                                   if net.get("wifi_" + k) is not None}),
             "wifi_quality": (net.get("wifi_quality"), None),
-        })
-        if app.UPDATER:
-            v.update(self._software())
-        return v, "online" if online else "offline"
+        }
 
     @staticmethod
     def _software():

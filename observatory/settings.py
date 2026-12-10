@@ -1,6 +1,7 @@
 """Settings changed from the dashboard, kept in settings.json in the data folder (DATA_DIR), and the
 Files folder they choose."""
 
+import copy
 import json
 import os
 import threading
@@ -20,27 +21,111 @@ AIR_DEFAULT_PREFIX = "sensor.smart_sen55"   # the air sensors' entity ids start 
 # Which CAM program wrote the G-code, for reading the tool sizes from its comments (see gcode.js).
 TOOL_CAMS = {"fusion": "Autodesk Fusion"}
 
-# camera / files_dir None: what --camera / --files-dir say.
-# cameras: [{"name", "device", "size", "fps", "view"}], camera 1 first (None: only "camera" and "camera_view",
-# from before several cameras: camera 1; see camera.py). "camera" and "camera_view" are still written: camera 1's
-# device, and whether any camera is on the dashboard. camera_photos: the camera (1, 2...) for Telegram and timelapse.
-SETTINGS = {"name": DEFAULT_NAME, "camera": None, "camera_view": True, "cameras": None, "camera_photos": 1,
-            "log_debug": False, "files_dir": None,
-            "tool_shape": True, "tool_cam": "fusion",
-            # Telegram notifications and the job timelapse (see Notifier, Timelapse)
-            "telegram_token": "", "telegram_chat": "", "notify_progress": 10, "notify_minutes": 0,
-            "notify_photos": True, "notify_replace": True,
-            # per message kind: {"send": bool, "silent": bool}, where it differs from NOTIFY_EVENTS
-            "notify_events": {},
-            "timelapse": True, "timelapse_interval": 2,
-            # Home Assistant over MQTT (see HomeAssistant); mqtt_base "" = planetcnc_observatory/<host name>
-            "mqtt_enabled": False, "mqtt_host": "", "mqtt_port": 1883, "mqtt_user": "", "mqtt_password": "",
-            "mqtt_prefix": "homeassistant", "mqtt_base": "", "mqtt_machine_every": 5, "mqtt_system_every": 30,
-            # Home Assistant's REST API: the air quality (see AirQuality) and the shop devices (see ShopDevices)
-            "ha_url": "", "ha_token": "", "air_prefix": AIR_DEFAULT_PREFIX, "shop_devices": []}
 NOTIFY_PROGRESS_STEPS = (0, 5, 10, 20, 25, 50)
 NOTIFY_MINUTES = (0, 5, 10, 15, 30, 60)   # progress message at least this often (0 = only by percentage)
 TIMELAPSE_INTERVALS = (1, 2, 5, 10, 20, 30, 60)
+
+
+# The schema: every setting with its default and a clean function (value -> the value to keep, or ValueError).
+# One table for the defaults (SETTINGS), for load_settings (a bad value from an old or hand-edited settings.json is
+# dropped with a warning) and for the dashboard's checks (handler.py can call clean_setting(key, value)).
+def _bool(v):
+    return bool(v)
+
+
+def _str(maxlen=200):
+    def clean(v):
+        if not isinstance(v, str):
+            raise ValueError("not text")
+        return v.strip()[:maxlen] if maxlen else v
+    return clean
+
+
+def _opt_str(v):
+    return None if v is None else _str(1000)(v)
+
+
+def _int_in(lo, hi):
+    def clean(v):
+        if isinstance(v, bool) or not isinstance(v, (int, float, str)):
+            raise ValueError("not a number")
+        n = int(v)
+        if not lo <= n <= hi:
+            raise ValueError("not from %d to %d" % (lo, hi))
+        return n
+    return clean
+
+
+def _choice(allowed):
+    def clean(v):
+        if isinstance(v, bool) or not isinstance(v, (int, float, str)):
+            raise ValueError("not a number")
+        n = int(v)
+        if n not in allowed:
+            raise ValueError("not one of %s" % (allowed,))
+        return n
+    return clean
+
+
+def _one_of(allowed):
+    def clean(v):
+        if v not in allowed:
+            raise ValueError("not one of %s" % (tuple(allowed),))
+        return v
+    return clean
+
+
+def _dict(v):
+    if not isinstance(v, dict):
+        raise ValueError("not an object")
+    return v
+
+
+def _list(v):
+    if not isinstance(v, list):
+        raise ValueError("not a list")
+    return v
+
+
+def _opt_list(v):
+    return None if v is None else _list(v)
+
+
+# camera / files_dir None: what --camera / --files-dir say.
+# cameras: [{"name", "device", "size", "fps", "view"}], camera 1 first (None: only "camera" and "camera_view",
+# from before several cameras: camera 1; see camera.py; the entries are cleaned there). "camera" and "camera_view" are
+# still written: camera 1's device, and whether any camera is on the dashboard. camera_photos: the camera (1, 2...) for
+# Telegram and timelapse. shop_devices entries are cleaned in shop.py. notify_events: per message kind
+# {"send": bool, "silent": bool}, where it differs from NOTIFY_EVENTS. mqtt_base "" = planetcnc_observatory/<host name>;
+# the mqtt_*_every choices are MQTT_EVERY in mqtt.py (checked by handler.py).
+SCHEMA = {
+    "name": (DEFAULT_NAME, _str(MAX_NAME_LENGTH)),
+    "camera": (None, _opt_str), "camera_view": (True, _bool), "cameras": (None, _opt_list),
+    "camera_photos": (1, _int_in(1, 99)),
+    "log_debug": (False, _bool), "files_dir": (None, _opt_str),
+    "tool_shape": (True, _bool), "tool_cam": ("fusion", _one_of(TOOL_CAMS)),
+    # Telegram notifications and the job timelapse (see Notifier, Timelapse)
+    "telegram_token": ("", _str()), "telegram_chat": ("", _str()),
+    "notify_progress": (10, _choice(NOTIFY_PROGRESS_STEPS)), "notify_minutes": (0, _choice(NOTIFY_MINUTES)),
+    "notify_photos": (True, _bool), "notify_replace": (True, _bool), "notify_events": ({}, _dict),
+    "timelapse": (True, _bool), "timelapse_interval": (2, _choice(TIMELAPSE_INTERVALS)),
+    # Home Assistant over MQTT (see HomeAssistant)
+    "mqtt_enabled": (False, _bool), "mqtt_host": ("", _str(253)), "mqtt_port": (1883, _int_in(1, 65535)),
+    "mqtt_user": ("", _str()), "mqtt_password": ("", _str(None)),
+    "mqtt_prefix": ("homeassistant", _str(120)), "mqtt_base": ("", _str(120)),
+    "mqtt_machine_every": (5, _int_in(1, 3600)), "mqtt_system_every": (30, _int_in(1, 3600)),
+    # Home Assistant's REST API: the air quality (see AirQuality) and the shop devices (see ShopDevices)
+    "ha_url": ("", _str(1000)), "ha_token": ("", _str(1000)), "air_prefix": (AIR_DEFAULT_PREFIX, _str()),
+    "shop_devices": ([], _list),
+}
+SETTINGS = {k: copy.deepcopy(default) for k, (default, _) in SCHEMA.items()}
+
+
+def clean_setting(key, value):
+    """`value` cleaned for setting `key` (see SCHEMA), or ValueError."""
+    return SCHEMA[key][1](value)
+
+
 SETTINGS_LOCK = threading.Lock()
 SETTINGS_REV = [0]   # counts the saves: in the state as settings_rev, so Settings reloads after a change made elsewhere
 # The Telegram messages, in the order Settings shows them: (kind, label, silent by default).
@@ -69,6 +154,7 @@ def notify_rule(kind):
 
 
 def load_settings():
+    """Read settings.json into SETTINGS, keeping the default of a value that is missing or not valid (SCHEMA)."""
     try:
         with open(SETTINGS_FILE, encoding="utf-8") as f:
             saved = json.load(f)
@@ -78,13 +164,16 @@ def load_settings():
         LOG.warning("cannot read %s: %s - using default settings", SETTINGS_FILE, e)
         return
     if isinstance(saved, dict):
-        SETTINGS.update({k: v for k, v in saved.items() if k in SETTINGS})
+        for k, v in saved.items():
+            if k in SCHEMA:
+                try:
+                    SETTINGS[k] = clean_setting(k, v)
+                except (ValueError, TypeError, OverflowError) as e:
+                    LOG.warning("settings.json: ignoring %s=%r (%s), using the default", k, v, e)
         if "notify_events" not in saved:  # from before the per-message settings: keep what was chosen
             SETTINGS["notify_events"] = {kind: {"send": False}
                                          for kind, old in (("pi", "notify_pi"), ("system", "notify_system"))
                                          if saved.get(old) is False}
-    if not isinstance(SETTINGS["notify_events"], dict):
-        SETTINGS["notify_events"] = {}
     if SETTINGS["name"] in OLD_DEFAULT_NAMES:
         SETTINGS["name"] = DEFAULT_NAME
 
@@ -180,6 +269,7 @@ def files_path(rel):
 
 def apply_files_dir():
     """Use the folder chosen in Settings, or --files-dir if none is chosen, it is gone or it is not allowed."""
+    _REL_CACHE.clear()
     choice = SETTINGS["files_dir"]
     refused = files_dir_refusal(choice) if choice and os.path.isdir(choice) else ""
     if choice and os.path.isdir(choice) and not refused:
@@ -202,11 +292,19 @@ def norm_path(p):
     return os.path.normcase(os.path.realpath(p))
 
 
+_REL_CACHE = {}   # (program path, Files folder) -> files_rel result: realpath() walks the disk, and this is per snapshot
+
+
 def files_rel(p):
     """Path of `p` inside the Files folder, or "" when it's elsewhere."""
     if not p or not CONFIG.files_dir:
         return ""
-    full, root = norm_path(p), norm_path(CONFIG.files_dir)
-    if full == root or not _inside(full, root):
-        return ""
-    return os.path.relpath(full, root).replace(os.sep, "/")
+    key = (p, CONFIG.files_dir)   # the Files folder is in the key, so choosing another one needs no clearing
+    rel = _REL_CACHE.get(key)
+    if rel is None:
+        full, root = norm_path(p), norm_path(CONFIG.files_dir)
+        rel = "" if full == root or not _inside(full, root) else os.path.relpath(full, root).replace(os.sep, "/")
+        if len(_REL_CACHE) >= 16:
+            _REL_CACHE.clear()
+        _REL_CACHE[key] = rel
+    return rel

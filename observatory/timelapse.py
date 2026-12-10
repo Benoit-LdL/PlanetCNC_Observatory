@@ -15,7 +15,7 @@ import time
 
 from observatory import app
 from observatory.app import DATA_DIR
-from observatory.camera import SNAPSHOT_WARMUP, photo_camera
+from observatory.camera import CAMERA_IDLE_STOP, SNAPSHOT_WAIT, SNAPSHOT_WARMUP, photo_camera
 from observatory.gcode_text import WORD_STR_RE
 from observatory.logs import log_timelapse
 from observatory.settings import SETTINGS
@@ -27,6 +27,7 @@ TIMELAPSE_KEEP_BYTES = 500 * 2**20   # ...and no more than this much of them (th
 TIMELAPSE_MAX_FRAMES = 300      # frames kept per job: more are thinned out while recording
 TIMELAPSE_SECONDS = 20          # aimed length of the finished video
 TIMELAPSE_WIDTH = 960
+CAMERA_LEAD = SNAPSHOT_WARMUP + 3.0   # asked for this long before a photo when let go between photos (start-up)
 TOOL_UP_SETTLE = 0.3            # the tool must have been lifted this long (s), so the camera's picture shows it
 TOOL_UP_POLL = 0.1
 # Averages each picture with its neighbours (ffmpeg >= 4.2): the moving tool becomes a faint blur
@@ -138,6 +139,7 @@ class Timelapse:
     def _record(self, rec):
         cam = rec["cam"]
         cam.add_client()
+        held = True   # False while the camera is let go between two photos (a long interval)
         n = 0
         try:
             with app.HUB.cond:
@@ -150,9 +152,21 @@ class Timelapse:
                 log_timelapse.info("timelapse: no retract height found in the program, photos on time only")
             else:
                 log_timelapse.info("timelapse: photos preferably with the tool above Z %.3f", rec["clear_z"])
-            next_shot = time.time() + SNAPSHOT_WARMUP
+            next_shot, asked = time.time() + SNAPSHOT_WARMUP, 0.0
             while True:
+                if not held:
+                    # Let go of the camera between photos: ffmpeg stops and encodes nothing. Ask for it again in time
+                    if not rec["stop"].wait(max(0.0, next_shot - CAMERA_LEAD - time.time())):
+                        cam.add_client()
+                        held, asked = True, time.time()
                 stopped = rec["stop"].wait(max(0.0, next_shot - time.time()))
+                if not held:   # stopped while it was let go: the last photo needs it
+                    cam.add_client()
+                    held, asked = True, time.time()
+                if asked:
+                    with cam.cond:   # a picture from after it was asked for, not the last one from before
+                        cam.cond.wait_for(lambda: cam.frame_time >= asked + SNAPSHOT_WARMUP, timeout=SNAPSHOT_WAIT)
+                    asked = 0.0
                 # A photo is due: take it once the tool is lifted, or after one more interval anyway
                 if not stopped and rec["clear_z"] is not None:
                     stopped = self._wait_tool_up(rec, next_shot + rec["interval"])
@@ -181,8 +195,12 @@ class Timelapse:
                     log_timelapse.info("timelapse: long job, now a photo every %d s", rec["interval"])
                 # Not two photos of the same moment when the last one waited for the tool
                 next_shot = max(next_shot + rec["interval"], time.time() + rec["interval"] / 2)
+                if next_shot - time.time() > CAMERA_IDLE_STOP + CAMERA_LEAD + 5.0:
+                    cam.remove_client()
+                    held = False
         finally:
-            cam.remove_client()
+            if held:
+                cam.remove_client()
 
     def take(self):
         """End the recording (a job that starts next can record at once) and return it for finish(), or None."""
@@ -233,7 +251,8 @@ class Timelapse:
             (base + ".mp4", ["-vf", TIMELAPSE_BLEND + scale] + mp4),
             (base + ".mp4", ["-vf", scale] + mp4),       # an ffmpeg too old to blend
             # ffmpeg without H.264: a GIF (bigger, but Telegram shows it the same way)
-            (base + ".gif", ["-vf", "scale='min(480,iw)':-2:flags=lanczos,split[a][b];[a]palettegen[p];[b][p]paletteuse"]),
+            (base + ".gif", ["-vf", "scale='min(480,iw)':-2:flags=lanczos,split[a][b];[a]palettegen[p];"
+                                    "[b][p]paletteuse"]),
         ]
         t0 = time.time()
         for out, opts in attempts:
