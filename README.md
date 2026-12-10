@@ -317,6 +317,20 @@ Don't edit `planetcnc_bridge.py` in the profile: every update replaces it.
 An edit of `SERVER_URL` or `TOKEN` made there earlier is moved into this file
 by the next `update.sh`.
 
+## Running the tests
+
+Standard library only, offline, about a second:
+
+```
+python -m unittest discover -s tests -v
+```
+
+They compile every module, check that no syntax newer than Python 3.8 is used, and start the server in
+dev mode on a free port in 19380-19399 (temporary data folder, no camera) to check `/api/state`, a
+settings round trip, HEAD refusal on `/api/events`, the bridge's token and path containment. GitHub
+Actions (`.github/workflows/ci.yml`) runs them on Python 3.8 and the current 3.x, plus `flake8` with the
+`.flake8` config (errors only for now).
+
 ## Logs
 
 **Settings → Logs** in the page, `logs/server.log` on the Pi, or

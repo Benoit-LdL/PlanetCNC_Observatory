@@ -230,7 +230,10 @@ def write_glb(path, groups, extras):
         lo, hi = bounds(pos)
         a_pos = add(pos.tobytes(), 34962, 5126, 'VEC3', len(pos) // 3, list(lo), list(hi))
         a_col = add(bytes(col), 34962, 5121, 'VEC3', len(col) // 3, normalized=True)
-        a_idx = add(idx.tobytes(), 34963, 5125, 'SCALAR', len(idx))
+        if len(pos) // 3 <= 65535:   # 16-bit indices are plain glTF 2.0 (no loader support needed) and half the size
+            a_idx = add(array('H', idx).tobytes(), 34963, 5123, 'SCALAR', len(idx))
+        else:
+            a_idx = add(idx.tobytes(), 34963, 5125, 'SCALAR', len(idx))
         meshes.append({'name': name, 'primitives': [{'attributes': {'POSITION': a_pos, 'COLOR_0': a_col}, 'indices': a_idx}]})
         nodes.append({'name': name, 'mesh': len(meshes) - 1})
     gltf = {'asset': {'version': '2.0', 'generator': 'Observatory tools/machine_model.py'},
