@@ -9,7 +9,7 @@ still due, never during a job (after it instead).
 
 The state hook only adds up time in memory (it runs with the hub's lock held); this module's thread
 checks the tasks and saves maintenance.json (in app.DATA_DIR) every 5 minutes while the counters move,
-at the end of a job, and at exit.
+at the end of a job, and at exit (not when the server restarts after an update: it ends without running exit hooks).
 """
 
 import atexit
@@ -32,6 +32,7 @@ REMIND_EVERY = 86400   # s: a task still due is reminded again after this long
 LOG_KEEP = 20          # done-log entries kept per task
 
 # What a task can count: (key, label, unit)
+MAX_TASKS = 100
 KINDS = (
     ("spindle", "Spindle hours", "h"),
     ("job", "Job hours", "h"),
@@ -258,7 +259,11 @@ class Maintenance:
         warn = min(90, max(0, warn if warn is not None else 10))
         with self.lock:
             task = self._find(data.get("id")) if data.get("id") else None
+            if task is None and data.get("id"):
+                return None, "no such task"
             if task is None:
+                if len(self.tasks) >= MAX_TASKS:
+                    return None, "at most %d tasks" % MAX_TASKS
                 task = self._new_task(name, kind, interval, notes, tool, warn)
                 self.tasks.append(task)
             else:
@@ -419,7 +424,7 @@ def api_task(handler):
     if data is None:
         return
     task_id, error = app.MAINTENANCE.put_task(data)
-    handler._json(400 if error else 200, {"ok": False, "error": error} if error else {"ok": True, "id": task_id})
+    handler._json((404 if error == "no such task" else 400) if error else 200, {"ok": False, "error": error} if error else {"ok": True, "id": task_id})
 
 
 def api_delete(handler):
@@ -441,7 +446,7 @@ def api_counter(handler):
     if data is None:
         return
     error = app.MAINTENANCE.set_counter(data)
-    handler._json(400 if error else 200, {"ok": False, "error": error} if error else {"ok": True})
+    handler._json((404 if error == "no such task" else 400) if error else 200, {"ok": False, "error": error} if error else {"ok": True})
 
 
 def setup():

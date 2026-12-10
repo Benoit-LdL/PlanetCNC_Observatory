@@ -78,7 +78,8 @@ def load_settings():
     if isinstance(saved, dict):
         SETTINGS.update({k: v for k, v in saved.items() if k in SETTINGS})
         if "notify_events" not in saved:  # from before the per-message settings: keep what was chosen
-            SETTINGS["notify_events"] = {kind: {"send": False} for kind, old in (("pi", "notify_pi"), ("system", "notify_system"))
+            SETTINGS["notify_events"] = {kind: {"send": False}
+                                         for kind, old in (("pi", "notify_pi"), ("system", "notify_system"))
                                          if saved.get(old) is False}
     if not isinstance(SETTINGS["notify_events"], dict):
         SETTINGS["notify_events"] = {}
@@ -87,18 +88,35 @@ def load_settings():
 
 
 def save_settings(changes):
+    """Write the settings with `changes`; memory changes only once the file is written. A "notify_events"
+    change is {kind: {"send"/"silent": bool}}: merged here, under the lock, into the saved rules."""
     with SETTINGS_LOCK:
-        SETTINGS.update(changes)
-        SETTINGS_REV[0] += 1
+        new = dict(SETTINGS, **changes)
+        if "notify_events" in changes:
+            events = {k: dict(v) for k, v in (SETTINGS["notify_events"] or {}).items()}
+            for kind, rule in changes["notify_events"].items():
+                events.setdefault(kind, {}).update(rule)
+            new["notify_events"] = events
         tmp = SETTINGS_FILE + ".tmp"
-        # Only this user may read it: it holds the Telegram bot token, the MQTT password and the Home Assistant token.
-        with open(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w", encoding="utf-8") as f:
-            json.dump(SETTINGS, f, indent=2)
         try:
-            os.chmod(tmp, 0o600)  # also when the file existed with wider rights
+            # Only this user may read it: it holds the Telegram bot token, the MQTT password and the Home Assistant token.
+            with open(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w", encoding="utf-8") as f:
+                json.dump(new, f, indent=2)
+                f.flush()
+                os.fsync(f.fileno())
+            try:
+                os.chmod(tmp, 0o600)  # also when the file existed with wider rights
+            except OSError:
+                pass
+            os.replace(tmp, SETTINGS_FILE)
         except OSError:
-            pass
-        os.replace(tmp, SETTINGS_FILE)
+            try:
+                os.remove(tmp)
+            except OSError:
+                pass
+            raise
+        SETTINGS.update(new)
+        SETTINGS_REV[0] += 1
 
 
 def _real(p):

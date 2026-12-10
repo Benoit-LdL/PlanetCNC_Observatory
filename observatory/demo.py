@@ -2,10 +2,11 @@
 loaded from the dashboard, answering the commands the bridge would."""
 
 import math
+import os
 import threading
 import time
 
-from observatory import app
+from observatory import app, routes
 from observatory.bridge import OPEN_PROTOCOL
 
 
@@ -132,7 +133,7 @@ def demo_estop(pos, line_no, line_count):
 
 # The demo machine's travel, in machine coordinates (work = machine - DEMO_OFFSET)
 DEMO_LIMITS = {"min": [0.0, 0.0, -110.0], "max": [800.0, 600.0, 0.0]}
-DEMO_OFFSET = [120.0, 80.0, -40.0]   # machine - work; dev mode can move the Z zero (/api/dev/rezero)
+DEMO_OFFSET = [120.0, 80.0, -40.0]   # machine - work; dev mode can move the Z zero (/api/dev/machine, action zero)
 DEMO_RUNNING = False
 
 
@@ -223,3 +224,55 @@ def run_demo(idle=False):
                 break
             demo_idle(pos, line_count, line_count)
             time.sleep(0.1)
+
+
+def _api_dev_page(h):
+    """Dev mode's page for the simulated machine (dev/machine.html): stop, start, move the Z zero."""
+    try:
+        with open(os.path.join(app.APP_DIR, "dev", "machine.html"), "rb") as f:
+            h._send(200, f.read(), "text/html; charset=utf-8")
+    except OSError:
+        h._send(404, "dev/machine.html not found", "text/plain")
+
+
+def _api_dev_machine(h):
+    """Dev mode only: what the operator would do at the machine. {"action": "stop" | "start" | "demo" |
+    "zero", "z": mm}: stop the job and wait; start the loaded program; back to the demo part in a loop;
+    move the Z zero by z mm (as if Z were set again: to try Surface more's check)."""
+    if not DEMO_RUNNING:
+        h._json(404, {"ok": False, "message": "not found"})
+        return
+    data = h.json_body()
+    if data is None:
+        return
+    try:
+        action, z = str(data.get("action") or ""), float(data.get("z") or 0)
+    except (ValueError, TypeError):
+        h._json(400, {"ok": False, "message": "expected {action, z}"})
+        return
+    if action == "stop":
+        DEMO["hold"] = True
+        msg = "job stopped, the machine waits"
+    elif action == "start":
+        DEMO_START.set()
+        DEMO["hold"] = False
+        msg = "started: %s" % os.path.basename(DEMO["path"])
+    elif action == "demo":
+        demo_own()
+        DEMO["hold"] = False
+        DEMO_START.set()
+        msg = "back to the demo part, in a loop"
+    elif action == "zero" and math.isfinite(z) and z:
+        DEMO_OFFSET[2] += z      # machine - work: the same machine height now reads z mm lower in work Z
+        msg = "Z zero moved by %+.3f mm" % z
+    else:
+        h._json(400, {"ok": False, "message": "unknown action"})
+        return
+    app.HUB.log("info", "Dev machine: %s" % msg)
+    h._json(200, {"ok": True, "message": msg, "file": DEMO["path"], "hold": DEMO["hold"], "zOffset": -DEMO_OFFSET[2]})
+
+
+def setup():
+    """Dev mode only (server.py): the page and the endpoint that drive the simulated machine."""
+    routes.GET["/dev"] = _api_dev_page
+    routes.POST["/api/dev/machine"] = _api_dev_machine

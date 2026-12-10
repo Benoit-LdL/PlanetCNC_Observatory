@@ -24,13 +24,12 @@ import zlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, quote, urlparse
 
-from observatory import app, demo, routes
-from observatory.app import APP_DIR, CONFIG, DEV_MODE, WEB_DIR
+from observatory import app, routes
+from observatory.app import CONFIG, WEB_DIR
 from observatory.bridge import BRIDGE_SPEC, ESTOP_PROTOCOL, OPEN_PROTOCOL, derive_state
 from observatory.camera import (CAMERA_FPS, CAMERA_KEEPALIVE, CAMERA_SIZES, DEFAULTS as CAMERA_DEFAULTS, MAX_CAMERAS,
                                 camera_by_number, camera_entries, camera_snapshot, clean_entry, list_cameras,
                                 photo_camera, sync_cameras)
-from observatory.demo import DEMO, DEMO_OFFSET, DEMO_START, demo_own
 from observatory.ha_api import ha_configured
 from observatory.logs import (LOG, LOGS, LOG_FILE, STREAMS, log_bridge, log_camera, log_client, log_files, log_http,
                               log_shop, short_agent)
@@ -58,6 +57,8 @@ SSE_TOUCH_EVERY = 5.0          # a live connection tells VIEWERS it is there thi
 SSE_FEED = {"key": None, "entry": None}   # the last state built for the live streams: see sse_entry
 AIR_AGES = ("age", "reading_age", "down_for")   # the air quality's fields that change with the clock (air.py view)
 SSE_FEED_LOCK = threading.Lock()
+MAX_LOG_ENTRIES = 200          # log lines taken from one bridge update or browser report
+MAX_LOG_MSG = 4000             # characters kept of each
 SEND_CHUNK = 1 << 20           # _send writes this much at a time: IDLE_TIMEOUT applies to each write
 GZIP_MIN_BYTES = 600           # smaller files are sent as they are
 GZIP_TYPES = ("text/", "application/json", "application/javascript", "image/svg+xml")  # worth compressing
@@ -338,13 +339,6 @@ class Handler(BaseHTTPRequestHandler):
             self._json(200, {"ok": True, "presets": app.PRESETS.list()})
         elif path == "/api/surfacing/bits":
             self._json(200, {"ok": True, "presets": app.BITS.list()})
-        elif path == "/dev" and DEV_MODE:
-            # Dev mode's page for the simulated machine (dev/machine.html): stop, start, move the Z zero
-            try:
-                with open(os.path.join(APP_DIR, "dev", "machine.html"), "rb") as f:
-                    self._send(200, f.read(), "text/html; charset=utf-8")
-            except OSError:
-                self._send(404, "dev/machine.html not found", "text/plain")
         elif path == "/api/surfacing/last":
             state = app.HUB.machine()
             self._json(200, {"ok": True, "last": app.SURF_LAST.get(),
@@ -402,10 +396,6 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/tng/send":
             if self._require_writer():
                 self._tng_send()
-            return
-        if path == "/api/dev/machine" and DEV_MODE and demo.DEMO_RUNNING:
-            if self._require_writer():
-                self._dev_machine()
             return
         if path == "/api/telegram/test":
             if self._require_writer():
@@ -519,13 +509,13 @@ class Handler(BaseHTTPRequestHandler):
     def _bridge_log(self, entries):
         """Log lines the bridge collected in TNG (sent with its next update, so also those from
         while it couldn't reach the server)."""
-        for e in entries[:200]:
+        for e in entries[:MAX_LOG_ENTRIES]:
             if not isinstance(e, dict):
                 continue
             level = {"debug": logging.DEBUG, "warn": logging.WARNING, "error": logging.ERROR}.get(e.get("level"),
                                                                                                   logging.INFO)
             late = time.time() - to_float(e.get("t"), time.time())
-            log_bridge.log(level, "[TNG] %s%s", str(e.get("msg", ""))[:4000],
+            log_bridge.log(level, "[TNG] %s%s", str(e.get("msg", ""))[:MAX_LOG_MSG],
                            " (at %s)" % time.strftime("%H:%M:%S", time.localtime(e["t"])) if late > 3 else "")
 
     def _client_log(self):
@@ -550,7 +540,7 @@ class Handler(BaseHTTPRequestHandler):
                 level = {"debug": logging.DEBUG, "warn": logging.WARNING,
                          "error": logging.ERROR}.get(e.get("level"), logging.INFO)
                 late = now - to_float(e.get("t"), now)  # sent later, e.g. after the connection came back
-                log_client.log(level, "[%s] %s%s", who, str(e.get("msg", ""))[:4000],
+                log_client.log(level, "[%s] %s%s", who, str(e.get("msg", ""))[:MAX_LOG_MSG],
                                " (page time %s)" % time.strftime("%H:%M:%S", time.localtime(e["t"])) if late > 5 else "")
         if len(entries) > allowed:
             log_client.warning("[%s] %d log lines dropped (more than %d per minute)", who,
@@ -640,40 +630,6 @@ class Handler(BaseHTTPRequestHandler):
             return
         result = self._open_in_tng(full)
         self._json(200 if result["ok"] else 409, result)
-
-    def _dev_machine(self):
-        """Dev mode only: what the operator would do at the machine. {"action": "stop" | "start" | "demo" |
-        "zero", "z": mm}: stop the job and wait; start the loaded program; back to the demo part in a loop;
-        move the Z zero by z mm (as if Z were set again: to try Surface more's check)."""
-        data = self.json_body()
-        if data is None:
-            return
-        try:
-            action, z = str(data.get("action") or ""), float(data.get("z") or 0)
-        except (ValueError, TypeError):
-            self._json(400, {"ok": False, "message": "expected {action, z}"})
-            return
-        if action == "stop":
-            DEMO["hold"] = True
-            msg = "job stopped, the machine waits"
-        elif action == "start":
-            DEMO_START.set()
-            DEMO["hold"] = False
-            msg = "started: %s" % os.path.basename(DEMO["path"])
-        elif action == "demo":
-            demo_own()
-            DEMO["hold"] = False
-            DEMO_START.set()
-            msg = "back to the demo part, in a loop"
-        elif action == "zero" and math.isfinite(z) and z:
-            DEMO_OFFSET[2] += z      # machine - work: the same machine height now reads z mm lower in work Z
-            msg = "Z zero moved by %+.3f mm" % z
-        else:
-            self._json(400, {"ok": False, "message": "unknown action"})
-            return
-        app.HUB.log("info", "Dev machine: %s" % msg)
-        self._json(200, {"ok": True, "message": msg, "file": DEMO["path"], "hold": DEMO["hold"],
-                         "zOffset": -DEMO_OFFSET[2]})
 
     def _tng_send(self):
         """POST /api/tng/send {"name": "surface.nc", "text": "<G-code>"}: load a program in TNG without
@@ -1059,10 +1015,8 @@ class Handler(BaseHTTPRequestHandler):
             if not isinstance(asked, dict) or any(k not in kinds or not isinstance(v, dict) for k, v in asked.items()):
                 self._json(400, {"ok": False, "message": "notify_events: unknown message kind"})
                 return
-            events = {k: dict(v) for k, v in (SETTINGS["notify_events"] or {}).items()}
-            for kind, rule in asked.items():
-                events.setdefault(kind, {}).update({f: bool(rule[f]) for f in ("send", "silent") if f in rule})
-            changes["notify_events"] = events
+            changes["notify_events"] = {kind: {f: bool(rule[f]) for f in ("send", "silent") if f in rule}
+                                        for kind, rule in asked.items()}   # merged by save_settings, under its lock
         # A saved secret must not follow a changed address: it would be sent to whatever answers there now (anyone
         # on the network could point it at their own computer). Type it again with the new address.
         removed = []

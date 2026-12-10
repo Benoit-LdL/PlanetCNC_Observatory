@@ -50,11 +50,13 @@ def setup():
 
 def _norm(p):
     """norm_path, remembered for the last few paths (it asks the file system)."""
-    if p not in _norm_cache:
+    v = _norm_cache.get(p)
+    if v is None:
+        v = norm_path(p)
         if len(_norm_cache) > 8:
             _norm_cache.clear()
-        _norm_cache[p] = norm_path(p)
-    return _norm_cache[p]
+        _norm_cache[p] = v
+    return v
 
 
 def _plain(p):
@@ -91,7 +93,7 @@ def _api_load(h):
     if not text.strip():
         h._json(400, {"ok": False, "message": "empty program"})
         return
-    if len(text) > MAX_BYTES:
+    if len(text.encode("utf-8")) > MAX_BYTES:
         h._json(413, {"ok": False, "message": "a trace program larger than %d MB" % (MAX_BYTES // 2**20)})
         return
     state = app.HUB.machine()

@@ -123,11 +123,14 @@ class TuningLog:
                                    for v in (values if isinstance(values, list) else []) if isinstance(v, dict)]})
         return out
 
-    def _save(self):
+    def _save(self, entries=None):
+        """Write `entries` (default: the current ones); they replace the current ones only once written."""
+        entries = self.entries if entries is None else entries
         tmp = self.path + ".tmp"
         with open(tmp, "w", encoding="utf-8") as f:
-            json.dump({"entries": self.entries}, f, indent=1)
+            json.dump({"entries": entries}, f, indent=1)
         os.replace(tmp, self.path)
+        self.entries = entries
         self.seq += 1
 
     def list(self):
@@ -139,27 +142,24 @@ class TuningLog:
             entry["id"] = "%x" % int(time.time() * 1000)
             while any(e["id"] == entry["id"] for e in self.entries):
                 entry["id"] += "x"
-            self.entries.append(entry)
-            del self.entries[:-self.MAX_ENTRIES]
-            self._save()
+            self._save((self.entries + [entry])[-self.MAX_ENTRIES:])
             return entry
 
     def update(self, entry_id, changes):
         with self.lock:
             for e in self.entries:
                 if e["id"] == entry_id:
-                    e.update(changes)
-                    self._save()
-                    return dict(e)
+                    new = dict(e, **changes)
+                    self._save([new if x is e else x for x in self.entries])
+                    return dict(new)
         return None
 
     def delete(self, entry_id):
         with self.lock:
-            n = len(self.entries)
-            self.entries = [e for e in self.entries if e["id"] != entry_id]
-            if len(self.entries) == n:
+            kept = [e for e in self.entries if e["id"] != entry_id]
+            if len(kept) == len(self.entries):
                 return False
-            self._save()
+            self._save(kept)
             return True
 
     def job_started(self, path):

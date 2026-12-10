@@ -64,7 +64,7 @@ from observatory.air import AirQuality
 from observatory.app import APP_DIR, CONFIG, DATA_DIR, DEV_MODE
 from observatory.bridge import Hub, watch_bridge
 from observatory.camera import setup_cameras
-from observatory.demo import demo_commands, run_demo
+from observatory.demo import demo_commands, run_demo, setup as demo_setup
 from observatory.handler import Handler, Server
 from observatory.logs import LOG, LOGS, heartbeat, log_files, log_update
 from observatory.mqtt import HomeAssistant
@@ -179,6 +179,8 @@ def main():
     history.setup()
     maintenance.setup()
     outline.setup()
+    if DEV_MODE:
+        demo_setup()   # dev mode's page and endpoint for the simulated machine
 
     if args.demo:
         if not app.SYSTEM:

@@ -73,13 +73,11 @@ class SurfacingPresets:
         """Save under `name`; `replaces`: the name it is renamed from, dropped in the same write."""
         with self.lock:
             # A name that differs only in case replaces the existing one (Oak = oak)
-            for k in list(self.presets):
-                if k.lower() == name.lower() or k == replaces:
-                    del self.presets[k]
-            if len(self.presets) >= self.MAX_PRESETS:
+            new = {k: v for k, v in self.presets.items() if k.lower() != name.lower() and k != replaces}
+            if len(new) >= self.MAX_PRESETS:
                 raise ValueError("at most %d %s" % (self.MAX_PRESETS, self.what_plural))
-            self.presets[name] = values
-            self._write()
+            new[name] = values
+            self._write(new)
 
     def import_many(self, items, replace):
         """Save many at once, with one write of the file. items: {name: values}; a name that is already
@@ -106,27 +104,23 @@ class SurfacingPresets:
                 trial[name] = values
                 added.append(name)
             if added:
-                old, self.presets = self.presets, trial
-                try:
-                    self._write()
-                except OSError:
-                    self.presets = old
-                    raise
+                self._write(trial)
         return added, errors
 
     def delete(self, name):
         with self.lock:
             if name not in self.presets:
                 return False
-            del self.presets[name]
-            self._write()
+            self._write({k: v for k, v in self.presets.items() if k != name})
             return True
 
-    def _write(self):
+    def _write(self, presets):
+        """Write `presets`; they replace the current ones only once written."""
         tmp = self.path + ".tmp"
         with open(tmp, "w", encoding="utf-8") as f:
-            json.dump({"presets": self.presets}, f, indent=1, sort_keys=True)
+            json.dump({"presets": presets}, f, indent=1, sort_keys=True)
         os.replace(tmp, self.path)
+        self.presets = presets
 
 
 class SurfacingDefaults:
@@ -176,12 +170,13 @@ class SurfacingDefaults:
     def update(self, values):
         """Merge the (cleaned) values in and write the file; returns all of them."""
         with self.lock:
-            self.values.update(values)
+            new = dict(self.values, **values)
             tmp = self.path + ".tmp"
             with open(tmp, "w", encoding="utf-8") as f:
-                json.dump({"values": self.values}, f, indent=1, sort_keys=True)
+                json.dump({"values": new}, f, indent=1, sort_keys=True)
             os.replace(tmp, self.path)
-            return dict(self.values)
+            self.values = new
+            return dict(new)
 
 
 def work_z_offset(state):

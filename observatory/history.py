@@ -588,13 +588,30 @@ def api_timelapse(h):
             h._send(416, b"", ctype, {"Content-Range": "bytes */%d" % size})
             return
         code = 206
-    with open(path, "rb") as f:
-        f.seek(start)
-        body = f.read(end - start + 1)
     extra = {"Accept-Ranges": "bytes", "Content-Disposition": 'inline; filename="%s"' % os.path.basename(path)}
     if code == 206:
         extra["Content-Range"] = "bytes %d-%d/%d" % (start, end, size)
-    h._send(code, body, ctype, extra)
+    # Streamed in pieces (a phone asking 'bytes=0-' wants the whole video), and not read at all for HEAD
+    h.send_response(code)
+    h.send_header("Content-Type", ctype)
+    h.send_header("Content-Length", str(end - start + 1))
+    h.send_header("Cache-Control", "no-store")
+    for k, v in extra.items():
+        h.send_header(k, v)
+    if h.close_connection:
+        h.send_header("Connection", "close")
+    h.end_headers()
+    if h.command == "HEAD":
+        return
+    with open(path, "rb") as f:
+        f.seek(start)
+        left = end - start + 1
+        while left > 0:
+            chunk = f.read(min(left, 1 << 18))
+            if not chunk:
+                break
+            h.wfile.write(chunk)
+            left -= len(chunk)
 
 
 def api_stats(h):
