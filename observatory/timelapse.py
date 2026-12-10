@@ -10,6 +10,7 @@ import os
 import re
 import shutil
 import subprocess
+import tempfile
 import threading
 import time
 
@@ -27,6 +28,11 @@ TIMELAPSE_KEEP_BYTES = 500 * 2**20   # ...and no more than this much of them (th
 TIMELAPSE_MAX_FRAMES = 300      # frames kept per job: more are thinned out while recording
 TIMELAPSE_SECONDS = 20          # aimed length of the finished video
 TIMELAPSE_WIDTH = 960
+# The photos of a job are kept in RAM (/dev/shm) while there is room: about 600 photos can wait there at once, and
+# writing them to the SD card all job long wears it. Otherwise they go to the data folder as before.
+SHM_DIR = "/dev/shm"
+SHM_PREFIX = "planetcnc-frames-"
+SHM_MIN_AVAILABLE = 400 * 2**20      # bytes of free memory (MemAvailable) needed to use it
 CAMERA_LEAD = SNAPSHOT_WARMUP + 3.0   # asked for this long before a photo when let go between photos (start-up)
 TOOL_UP_SETTLE = 0.3            # the tool must have been lifted this long (s), so the camera's picture shows it
 TOOL_UP_POLL = 0.1
@@ -34,6 +40,36 @@ TOOL_UP_POLL = 0.1
 TIMELAPSE_BLEND = "tmix=frames=3:weights='1 2 1',"
 
 _COMMENT = re.compile(r"\(.*?\)|;.*")
+
+
+def memory_available():
+    """MemAvailable in bytes (0 where /proc/meminfo has none)."""
+    try:
+        with open("/proc/meminfo") as f:
+            for line in f:
+                if line.startswith("MemAvailable:"):
+                    return int(line.split()[1]) * 1024
+    except (OSError, ValueError, IndexError):
+        pass
+    return 0
+
+
+def frames_folder():
+    """A new folder for a job's photos: in RAM when there is room (see SHM_DIR), else in the data folder.
+    None when neither can be made."""
+    stamp = int(time.time())
+    if memory_available() >= SHM_MIN_AVAILABLE and os.access(SHM_DIR, os.W_OK):
+        try:
+            return tempfile.mkdtemp(prefix="%s%d-" % (SHM_PREFIX, stamp), dir=SHM_DIR)
+        except OSError as e:
+            log_timelapse.warning("timelapse: cannot use %s, the photos go to the SD card: %s", SHM_DIR, e)
+    folder = os.path.join(TIMELAPSE_DIR, ".frames-%d" % stamp)
+    try:
+        os.makedirs(folder)
+    except OSError as e:
+        log_timelapse.error("timelapse: cannot create %s: %s", folder, e)
+        return None
+    return folder
 
 
 def retract_height(text):
@@ -91,6 +127,12 @@ class Timelapse:
                     shutil.rmtree(e.path, ignore_errors=True)
         except OSError as e:
             log_timelapse.warning("timelapse folder %s: %s", TIMELAPSE_DIR, e)
+        try:
+            for e in os.scandir(SHM_DIR):   # the same, kept in RAM
+                if e.is_dir() and e.name.startswith(SHM_PREFIX):
+                    shutil.rmtree(e.path, ignore_errors=True)
+        except OSError:
+            pass   # no /dev/shm here
 
     def start(self, job_file):
         cam = photo_camera()   # the camera chosen for photos in Settings
@@ -99,11 +141,8 @@ class Timelapse:
         with self.lock:
             if self.rec:
                 return
-            folder = os.path.join(TIMELAPSE_DIR, ".frames-%d" % time.time())
-            try:
-                os.makedirs(folder)
-            except OSError as e:
-                log_timelapse.error("timelapse: cannot create %s: %s", folder, e)
+            folder = frames_folder()
+            if not folder:
                 return
             self.rec = {"dir": folder, "file": job_file, "started": time.time(), "stop": threading.Event(),
                         "frames": [], "interval": float(SETTINGS["timelapse_interval"]), "lifted": 0,
