@@ -1,5 +1,6 @@
 """Feeds and steps: the log of programs adjusted in the dashboard's Feeds & steps window (tuning.json in
-the data folder), and reading a program's operations as that window does."""
+the data folder), its API (/api/tuning, at the end of the file), and reading a program's operations as that window
+does."""
 
 import json
 import math
@@ -8,10 +9,11 @@ import re
 import threading
 import time
 
+from observatory import app, routes
 from observatory.app import DATA_DIR
 from observatory.gcode_text import FUSION_TOOL_RE, WORD_STR_RE
 from observatory.logs import log_files
-from observatory.settings import norm_path
+from observatory.settings import files_path, norm_path
 from observatory.util import job_finished, set_aside_corrupt
 
 
@@ -21,6 +23,9 @@ TUNE_HEADER_START = "(--- Feeds and steps adjusted on the CNC dashboard"
 TUNE_HEADER_END = "(--- end of adjustments ---)"
 COMMENT_RE = re.compile(r"\(([^)]*)\)")
 TUNE_PASS_RE = re.compile(r"(extra|original) pass ", re.I)   # comments the Feeds & steps window adds: not operations
+MAX_OPS_JSON = 200000    # characters of the operations of one 'add' request
+MAX_SOURCE = 300         # characters kept of an entry's source and base (the CAM program it came from)
+MAX_NOTE = 1000          # ... and of its note
 
 
 def program_operations(text):
@@ -116,7 +121,8 @@ class TuningLog:
             if not isinstance(op, dict):
                 continue
             values = op.get("values")
-            out.append({"op": int(num(op.get("op"))), "name": text(op.get("name"), 200), "tool": text(op.get("tool"), 200),
+            out.append({"op": int(num(op.get("op"))), "name": text(op.get("name"), 200),
+                        "tool": text(op.get("tool"), 200),
                         "skipped": op.get("skipped") is True,
                         "values": [{"what": text(v.get("what"), 100), "unit": text(v.get("unit"), 20),
                                     "fusion": num(v.get("fusion")), "now": num(v.get("now"))}
@@ -190,3 +196,67 @@ class TuningLog:
                         log_files.error("cannot save the feeds log: %s", err)
                     return e.get("name", "")
         return None
+
+
+# ----- the API (observatory/routes.py) -----
+
+def _api_list(h):
+    entries, seq = app.TUNING.list()
+    h.send_json(200, {"ok": True, "entries": entries, "seq": seq})
+
+
+def _api_change(h):
+    data = h.json_body()
+    if data is None:
+        return
+    action = data.get("action")
+    try:
+        if action == "add":
+            rel = str(data.get("path", ""))
+            full = files_path(rel)
+            if not full or not os.path.isfile(full):
+                h.send_json(404, {"ok": False, "message": "file not found"})
+                return
+            ops = data.get("ops")
+            if not isinstance(ops, list) or len(json.dumps(ops)) > MAX_OPS_JSON:
+                h.send_json(400, {"ok": False, "message": "invalid operations"})
+                return
+            entry = app.TUNING.add({"time": time.time(), "name": os.path.basename(full), "path": rel, "abs": full,
+                                    "source": str(data.get("source", ""))[:MAX_SOURCE],
+                                    "base": str(data.get("base", ""))[:MAX_SOURCE],
+                                    "units": "in" if data.get("units") == "in" else "mm",
+                                    "ops": TuningLog.clean_ops(ops),
+                                    "status": "", "note": str(data.get("note", ""))[:MAX_NOTE], "runs": []})
+            log_files.info("feeds log: %s adjusted from %s (from %s)", rel, entry["source"], h.client_address[0])
+            result = (200, {"ok": True, "entry": entry})
+        elif action == "update":
+            changes = {}
+            if "status" in data:
+                if data["status"] not in TuningLog.STATUSES:
+                    h.send_json(400, {"ok": False, "message": "invalid status"})
+                    return
+                changes["status"] = data["status"]
+            if "note" in data:
+                changes["note"] = str(data["note"])[:MAX_NOTE]
+            e = app.TUNING.update(str(data.get("id", "")), changes)
+            result = (200 if e else 404, {"ok": bool(e), "entry": e, "message": "" if e else "entry not found"})
+        elif action == "delete":
+            ok = app.TUNING.delete(str(data.get("id", "")))
+            result = (200 if ok else 404, {"ok": ok, "message": "deleted" if ok else "entry not found"})
+        else:
+            h.send_json(400, {"ok": False, "message": "unknown action"})
+            return
+    except OSError as e:
+        log_files.error("cannot save the feeds log: %s", e)
+        h.send_json(500, {"ok": False, "message": "could not save: %s" % e})
+        return
+    app.HUB.push()  # every open dashboard reloads the log
+    h.send_json(*result)
+
+
+def setup():
+    """Create this feature's log (app.TUNING) and register its routes (observatory/routes.py). Called by server.py."""
+    app.TUNING = TuningLog(TUNING_FILE)
+    routes.STATE["tuning_seq"] = lambda: app.TUNING.seq if app.TUNING else 0
+    routes.get("/api/tuning", _api_list)
+    routes.post("/api/tuning", _api_change)

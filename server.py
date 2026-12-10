@@ -10,7 +10,16 @@ Standard library only - no pip install required.
 This file only starts the server: main() reads the options and creates the parts, which are in observatory/:
     app.py         shared paths, options, and the running objects (app.HUB, app.CAMERA...)
     bridge.py      what the bridge reads from TNG; the hub: machine state, program, commands, console
-    handler.py     the web server: pages, the dashboard's API, live streams, files, settings, logs
+    handler.py     the web server: what every request goes through, the live streams, the pages, the bridge's posts
+    routes.py      which path is answered by what: the table handler.py looks a request up in, and what the features
+                   below add to the server: API paths, state fields, state hooks
+    files_api.py   the Files tab: list, download, zip, upload, delete, move, new folder, rename
+    settings_api.py  the Settings window: what it shows, checking and saving a change
+    tng_api.py     the E-stop, and loading a program in TNG (open a file, send a program)
+    programs.py    writing a program for TNG and loading it; the file-name rules
+    shop_api.py    the shop devices' API
+    system_api.py  the System page's and the updates' API
+    logs_api.py    the log files and the browsers' log reports
     settings.py    the dashboard's settings (settings.json) and the Files folder
     camera.py      the USB cameras through ffmpeg (one or more), and still pictures from them
     logs.py        logging, live connection counts, the status line in the log
@@ -21,9 +30,8 @@ This file only starts the server: main() reads the options and creates the parts
     timelapse.py   the job timelapse
     ha_api.py      Home Assistant's REST API, used by air.py (air quality) and shop.py (shop devices)
     mqtt.py        Home Assistant over MQTT
-    tuning.py      the feeds log of the Feeds & steps window
-    surfacing.py   what the Surfacing page keeps: presets, bits, defaults, last program
-    routes.py      what the features below add to the server: API paths, state fields, state hooks
+    tuning.py      the feeds log of the Feeds & steps window, and its API
+    surfacing.py   the Surfacing page's presets, bits, defaults, last program, and its API
     history.py     the job history and statistics (the History page)
     maintenance.py maintenance reminders: spindle hours, bits, lubrication, filters
     gcode_meta.py  G-code files' size, tools, extents and thumbnail, for the Files tab
@@ -59,7 +67,8 @@ import subprocess
 import sys
 import threading
 
-from observatory import app, gcode_meta, history, maintenance, outline, routes, system
+from observatory import (app, files_api, gcode_meta, history, logs_api, maintenance, outline, settings_api, shop_api,
+                         surfacing, system, system_api, tng_api, tuning)
 from observatory.air import AirQuality
 from observatory.app import APP_DIR, CONFIG, DATA_DIR, DEV_MODE
 from observatory.bridge import Hub, watch_bridge
@@ -71,12 +80,9 @@ from observatory.mqtt import HomeAssistant
 from observatory.pi import DemoStats, SystemStats
 from observatory.settings import SETTINGS, apply_files_dir, load_settings
 from observatory.shop import ShopDevices, load_shop_devices
-from observatory.surfacing import (BITS_FILE, OLD_BITS_FILE, OLD_PRESETS_FILE, PRESETS_FILE, SURF_DEFAULTS_FILE,
-                                   SURF_LAST_FILE, SurfacingDefaults, SurfacingLast, SurfacingPresets)
 from observatory.system import OsPackages, startup_notices
 from observatory.telegram import Notifier
 from observatory.timelapse import Timelapse
-from observatory.tuning import TUNING_FILE, TuningLog
 from observatory.updates import Updater
 from observatory.util import lan_address
 
@@ -144,11 +150,8 @@ def main():
             log_files.warning("folder %s not found, file view disabled", files_dir)
     apply_files_dir()
 
-    app.TUNING = TuningLog(TUNING_FILE)
-    app.PRESETS = SurfacingPresets(PRESETS_FILE, old_path=OLD_PRESETS_FILE)
-    app.BITS = SurfacingPresets(BITS_FILE, keys=("d",), what="bit", what_plural="bits", old_path=OLD_BITS_FILE)
-    app.SURF_DEFAULTS = SurfacingDefaults(SURF_DEFAULTS_FILE)
-    app.SURF_LAST = SurfacingLast(SURF_LAST_FILE)
+    tuning.setup()      # their stores and routes: before the bridge's thread, which reads app.TUNING
+    surfacing.setup()
     threading.Thread(target=watch_bridge, name="watch-bridge", daemon=True).start()
     threading.Thread(target=heartbeat, name="heartbeat", daemon=True).start()
     if SystemStats.available():
@@ -158,8 +161,8 @@ def main():
         app.UPDATER.refresh(fetch=False)
     else:
         app.UPDATES_OFF_REASON = ("off in dev mode: the app folder is a working copy" if DEV_MODE else
-                              "git is not installed (sudo apt install git)" if not shutil.which("git") else
-                              "%s is not a git clone - see README" % APP_DIR)
+                                  "git is not installed (sudo apt install git)" if not shutil.which("git") else
+                                  "%s is not a git clone - see README" % APP_DIR)
         log_update.warning(app.UPDATES_OFF_REASON)
     if OsPackages.available() and not args.demo:
         app.OS_PACKAGES = OsPackages()
@@ -173,8 +176,13 @@ def main():
     app.HA = HomeAssistant(args.port)
     app.AIR = AirQuality()
     app.SHOP = ShopDevices()
-    routes.STATE_HOOKS.append(app.SHOP.on_state)   # its job automations (turn on at a job, off after)
-    # Features that add their own API paths and state fields (observatory/routes.py)
+    # What serves the dashboard's API, and the features that add paths and state fields (observatory/routes.py)
+    shop_api.setup()   # also its job automations (turn on at a job, off after)
+    files_api.setup()
+    settings_api.setup()
+    tng_api.setup()
+    system_api.setup()
+    logs_api.setup()
     gcode_meta.setup()
     history.setup()
     maintenance.setup()
@@ -208,7 +216,7 @@ def main():
     def on_term(*_):
         if app.NOTIFY and not system.STOP_ANNOUNCED:
             app.NOTIFY.system("\U0001f534 <b>Observatory is stopping</b>: the Raspberry Pi is shutting down or "
-                          "rebooting, or the service was stopped.", now=True)
+                              "rebooting, or the service was stopped.", now=True)
         sys.exit(0)
     signal.signal(signal.SIGTERM, on_term)
     try:

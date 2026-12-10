@@ -1,11 +1,14 @@
-"""What the Surfacing page keeps in the data folder: its material presets and bits, its "More settings",
-the last program it loaded into TNG (for Surface more), and the programs sent to TNG without saving."""
+"""The Surfacing page's side of the server: what it keeps in the data folder (its material presets and bits, its
+"More settings", the last program it loaded into TNG, for Surface more), their API (below the classes), and the rules of
+Surface more that /api/tng/send (tng_api.py) applies to a program sent from the page."""
 
 import json
 import math
 import os
 import threading
+import time
 
+from observatory import app, routes
 from observatory.app import DATA_DIR
 from observatory.logs import log_files
 from observatory.util import set_aside_corrupt
@@ -17,9 +20,9 @@ SURF_DEFAULTS_FILE = os.path.join(DATA_DIR, "surfacing_defaults.json")   # the /
 # Their names before the page was called Surfacing (Planing): renamed when found, see SurfacingPresets
 OLD_PRESETS_FILE = os.path.join(DATA_DIR, "planing_presets.json")
 OLD_BITS_FILE = os.path.join(DATA_DIR, "planing_bits.json")
-SENT_DIR = os.path.join(DATA_DIR, "sent")    # programs loaded in TNG without being saved (/api/tng/send)
 SURF_LAST_FILE = os.path.join(DATA_DIR, "surfacing_last.json")   # the last surfacing program loaded (Surface more)
-MAX_SEND_BYTES = 20 * 2**20
+MAX_PARAMS_JSON = 8000   # characters of the form's values (surfacing.params) kept for Surface more
+Z_TOLERANCE = 0.005      # mm: the Z zero may differ this much from when the last program was loaded
 
 
 class SurfacingPresets:
@@ -219,3 +222,134 @@ class SurfacingLast:
             os.replace(tmp, self.path)
             self.last = last
             return dict(last)
+
+
+def check_send(surf):
+    """(finalTop, top) of the surfacing information that comes with a program sent from the /surfacing page
+    (what it was made from, kept for Surface more); raises ValueError when it isn't what the page sends."""
+    try:
+        if not isinstance(surf.get("params"), dict) or len(json.dumps(surf["params"])) > MAX_PARAMS_JSON:
+            raise ValueError
+        final_top, top = float(surf["finalTop"]), float(surf["top"])
+        if not (math.isfinite(final_top) and math.isfinite(top)):
+            raise ValueError
+    except (ValueError, TypeError, KeyError, AttributeError):
+        raise ValueError("surfacing: expected params, finalTop and top")
+    return final_top, top
+
+
+def more_refusal(last, z_offset, final_top):
+    """Why Surface more must not go ahead, or "". It continues from where the last program ended, from the same Z
+    zero: refused if Z was set again since (it would cut from the wrong height), or if it doesn't go deeper than
+    before. `last`: SurfacingLast.get(); z_offset: work_z_offset() now; final_top: where this program's last pass is."""
+    if not last:
+        return "there is no earlier surfacing program to continue from"
+    if z_offset is None or last.get("zOffset") is None:
+        return "TNG doesn't report the machine's position: can't check the Z zero"
+    if abs(z_offset - last["zOffset"]) > Z_TOLERANCE:
+        return ("Z zero is %.3g mm %s than when %s was loaded (Z was set again): Surface more would cut "
+                "from the wrong height - make a new program with the form instead"
+                % (abs(z_offset - last["zOffset"]), "lower" if z_offset > last["zOffset"] else "higher",
+                   last.get("name")))
+    if final_top >= float(last.get("finalTop", 0)) - 1e-6:
+        return "it must go deeper than the last program (Z%s)" % last.get("finalTop")
+    return ""
+
+
+def remember_loaded(result, name, surf, final_top, top, z_offset, state, last):
+    """A surfacing program was loaded in TNG (result["ok"]): keep what it was made from for Surface more, and
+    put it in `result` as "surfacing_last". `last`: the program it continues when `surf` says more, else None."""
+    more = bool(surf.get("more"))
+    record = {"name": name, "time": time.time(), "params": surf["params"], "top": top, "finalTop": final_top,
+              "zOffset": z_offset, "tool": state.get("tool"),
+              "first": last.get("first") or last.get("name") if more else name,
+              "more": (int(last.get("more") or 0) + 1) if more else 0}
+    try:
+        result["surfacing_last"] = app.SURF_LAST.set(record)
+    except OSError as e:
+        log_files.error("cannot save %s: %s", SURF_LAST_FILE, e)
+    log_files.info("surfacing program loaded: %s, last pass at Z%s%s", name, final_top,
+                   " (Surface more, from Z%s)" % last.get("finalTop") if more else "")
+
+
+# ----- the API (observatory/routes.py) -----
+
+def _api_last(h):
+    state = app.HUB.machine()
+    h.send_json(200, {"ok": True, "last": app.SURF_LAST.get(),
+                      "now": {"zOffset": work_z_offset(state), "tool": state.get("tool"),
+                              "online": state["bridge_online"]}})
+
+
+def _api_defaults_change(h):
+    """Save the /surfacing page's "More settings": {"values": {key: value, ...}}, any of them."""
+    data = h.json_body()
+    if data is None:
+        return
+    try:
+        values = app.SURF_DEFAULTS.clean(data.get("values"))
+    except (ValueError, AttributeError) as e:
+        h.send_json(400, {"ok": False, "message": str(e) if isinstance(e, ValueError) else "invalid values"})
+        return
+    try:
+        saved = app.SURF_DEFAULTS.update(values)
+    except OSError as e:
+        log_files.error("cannot save the surfacing defaults: %s", e)
+        h.send_json(500, {"ok": False, "message": "could not save: %s" % e})
+        return
+    log_files.info("surfacing defaults saved: %s (from %s)", values, h.client_address[0])
+    h.send_json(200, {"ok": True, "values": saved})
+
+
+def _api_presets_change(h, store):
+    """Save, import or delete a material or a bit (store: app.PRESETS or app.BITS)."""
+    data = h.json_body()
+    if data is None:
+        return
+    action = data.get("action")
+    try:
+        if action == "save":
+            name, values = store.clean(data.get("name"), data.get("values"))
+            replaces = data.get("replaces")   # a rename: the old name goes in the same write
+            store.save(name, values, replaces if isinstance(replaces, str) else None)
+            log_files.info("surfacing %s %s saved: %s (from %s)", store.what, name, values, h.client_address[0])
+            result = {"ok": True, "name": name, "message": "Saved %s" % name}
+        elif action == "import":   # many at once, one write of the file
+            added, errors = store.import_many(data.get("presets"), data.get("replace") is True)
+            log_files.info("surfacing %s imported: %d saved, %d refused (from %s)", store.what_plural,
+                           len(added), len(errors), h.client_address[0])
+            result = {"ok": True, "added": len(added), "errors": errors, "message": "Imported %d" % len(added)}
+        elif action == "delete":
+            name = str(data.get("name", ""))
+            if not store.delete(name):
+                h.send_json(404, {"ok": False, "message": "no %s called %s" % (store.what, name)})
+                return
+            log_files.info("surfacing %s %s deleted (from %s)", store.what, name, h.client_address[0])
+            result = {"ok": True, "message": "Deleted %s" % name}
+        else:
+            h.send_json(400, {"ok": False, "message": "unknown action"})
+            return
+    except ValueError as e:
+        h.send_json(400, {"ok": False, "message": str(e)})
+        return
+    except OSError as e:
+        log_files.error("cannot save the surfacing %s: %s", store.what_plural, e)
+        h.send_json(500, {"ok": False, "message": "could not save: %s" % e})
+        return
+    h.send_json(200, dict(result, presets=store.list()))
+
+
+def setup():
+    """Create this feature's stores (app.PRESETS, BITS, SURF_DEFAULTS, SURF_LAST) and register its routes
+    (observatory/routes.py). Called by server.py."""
+    app.PRESETS = SurfacingPresets(PRESETS_FILE, old_path=OLD_PRESETS_FILE)
+    app.BITS = SurfacingPresets(BITS_FILE, keys=("d",), what="bit", what_plural="bits", old_path=OLD_BITS_FILE)
+    app.SURF_DEFAULTS = SurfacingDefaults(SURF_DEFAULTS_FILE)
+    app.SURF_LAST = SurfacingLast(SURF_LAST_FILE)
+    routes.get("/api/surfacing/presets", lambda h: h.send_json(200, {"ok": True, "presets": app.PRESETS.list()}))
+    routes.get("/api/surfacing/bits", lambda h: h.send_json(200, {"ok": True, "presets": app.BITS.list()}))
+    routes.get("/api/surfacing/last", _api_last)
+    routes.get("/api/surfacing/defaults", lambda h: h.send_json(200, {"ok": True, "values": app.SURF_DEFAULTS.get()}))
+    routes.post("/api/surfacing/presets", lambda h: _api_presets_change(h, app.PRESETS))
+    routes.post("/api/surfacing/bits", lambda h: _api_presets_change(h, app.BITS))
+    routes.post("/api/surfacing/defaults", _api_defaults_change)

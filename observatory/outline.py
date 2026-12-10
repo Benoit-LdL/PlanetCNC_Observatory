@@ -14,18 +14,19 @@ trace is kept. A trace run isn't a job: History and Telegram leave it out (is_tr
 
 import json
 import os
-import re
 import threading
 import time
 
 from observatory import app, routes
 from observatory.app import DATA_DIR
 from observatory.logs import log_files
+from observatory.programs import open_in_tng, safe_name, write_program
 from observatory.settings import norm_path
 
 OUTLINE_DIR = os.path.join(DATA_DIR, "outline")          # the trace program (only the latest)
 LAST_FILE = os.path.join(DATA_DIR, "outline_last.json")  # {"file": the trace, "of": the job before it, "time"}
 MAX_BYTES = 2 * 2**20                                    # a trace is a few hundred lines
+MAX_NAME = 80                                            # characters of the job's name kept in the trace's
 
 _lock = threading.Lock()
 _last = None          # as LAST_FILE
@@ -43,8 +44,8 @@ def setup():
         pass
     except (OSError, ValueError) as e:
         log_files.warning("cannot read %s: %s - Back to the job starts with the next trace", LAST_FILE, e)
-    routes.POST["/api/outline/load"] = _api_load
-    routes.POST["/api/outline/back"] = _api_back
+    routes.post("/api/outline/load", _api_load, slow_ok=True)
+    routes.post("/api/outline/back", _api_back, slow_ok=True)
     routes.STATE["outline"] = _state
 
 
@@ -91,42 +92,31 @@ def _api_load(h):
         return
     text = str(data.get("text") or "")
     if not text.strip():
-        h._json(400, {"ok": False, "message": "empty program"})
+        h.send_json(400, {"ok": False, "message": "empty program"})
         return
     if len(text.encode("utf-8")) > MAX_BYTES:
-        h._json(413, {"ok": False, "message": "a trace program larger than %d MB" % (MAX_BYTES // 2**20)})
+        h.send_json(413, {"ok": False, "message": "a trace program larger than %d MB" % (MAX_BYTES // 2**20)})
         return
     state = app.HUB.machine()
     job = state.get("file") or ""
     if state.get("running"):
-        h._json(409, {"ok": False, "message": "the machine is running - trace it when it has stopped"})
+        h.send_json(409, {"ok": False, "message": "the machine is running - trace it when it has stopped"})
         return
     if not job:
-        h._json(409, {"ok": False, "message": "TNG has no program loaded"})
+        h.send_json(409, {"ok": False, "message": "TNG has no program loaded"})
         return
     if is_trace(job):
-        h._json(409, {"ok": False, "message": "the outline is already loaded - load the job again first"})
+        h.send_json(409, {"ok": False, "message": "the outline is already loaded - load the job again first"})
         return
     stem = os.path.splitext(os.path.basename(job.replace("\\", "/")))[0]
-    name = re.sub(r'[<>:"|?*\x00-\x1f]', "_", stem).lstrip(".")[:80] or "job"
-    full = os.path.join(OUTLINE_DIR, name + "-outline.nc")
+    name = safe_name(stem, "job", MAX_NAME)
     with _lock:
         try:
-            os.makedirs(OUTLINE_DIR, exist_ok=True)
-            for old in os.listdir(OUTLINE_DIR):      # keep only this trace
-                if old != os.path.basename(full):
-                    try:
-                        os.remove(os.path.join(OUTLINE_DIR, old))
-                    except OSError:
-                        pass
-            tmp = full + ".part"
-            with open(tmp, "w", encoding="utf-8", newline="\n") as f:
-                f.write(text)
-            os.replace(tmp, full)
+            full = write_program(OUTLINE_DIR, name + "-outline.nc", text)   # the only trace kept
         except OSError as e:
-            h._json(500, {"ok": False, "message": "could not write the trace: %s" % e})
+            h.send_json(500, {"ok": False, "message": "could not write the trace: %s" % e})
             return
-        result = h._open_in_tng(full)
+        result = open_in_tng(h, full)
         if result["ok"]:
             last = {"file": full, "of": job, "time": time.time()}
             try:
@@ -140,20 +130,20 @@ def _api_load(h):
             log_files.info("outline of %s loaded: %s", job, full)
     result["name"] = os.path.basename(full)
     result["of"] = os.path.basename(job)
-    h._json(200 if result["ok"] else 409, result)
+    h.send_json(200 if result["ok"] else 409, result)
 
 
 def _api_back(h):
-    if h._read_body() is None:   # the body isn't used; this answers a bad Content-Length or a huge body
+    if h.read_body() is None:   # the body isn't used; this answers a bad Content-Length or a huge body
         return
     last = _last
     if not last:
-        h._json(409, {"ok": False, "message": "no outline was loaded: no job to go back to"})
+        h.send_json(409, {"ok": False, "message": "no outline was loaded: no job to go back to"})
         return
     if not os.path.isfile(last["of"]):
-        h._json(409, {"ok": False, "message": "%s is no longer there - load it at the machine"
-                                              % os.path.basename(last["of"])})
+        h.send_json(409, {"ok": False, "message": "%s is no longer there - load it at the machine"
+                                                  % os.path.basename(last["of"])})
         return
-    result = h._open_in_tng(last["of"])
+    result = open_in_tng(h, last["of"])
     result["name"] = os.path.basename(last["of"])
-    h._json(200 if result["ok"] else 409, result)
+    h.send_json(200 if result["ok"] else 409, result)
