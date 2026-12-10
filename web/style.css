@@ -1823,3 +1823,6 @@ table.mt.narrow .acts { width: auto; }   /* a 1% cell would stretch the table to
 
 /* Text for screen readers only (the page headings). */
 .sr-only { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+
+/* "A new version is installed": shown on a page that cannot reload yet (nav.js watchVersion). */
+.new-version { position: fixed; left: 50%; bottom: 16px; transform: translateX(-50%); z-index: 50; display: flex; align-items: center; gap: 12px; padding: 8px 8px 8px 16px; border-radius: var(--r-m); background: var(--md-surface-container-high); color: var(--md-on-surface); box-shadow: 0 2px 8px rgba(0, 0, 0, .4); font-size: var(--fs-body-m); }

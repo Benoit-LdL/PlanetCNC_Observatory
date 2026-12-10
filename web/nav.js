@@ -174,11 +174,44 @@ function renderAir(air) {
   saveTopbar({ air });
 }
 
+/** A page left open keeps the JS it was loaded with: after an update (or a rollback) the server reports another
+ *  installed version (state.update.current). The page then reloads, as soon as nothing is being done in it (no
+ *  dialog, no field being edited, no job running: a wall tablet gets the new version by itself); until then a
+ *  bar offers the reload. s: a state, or part of one (only what changed is sent). */
+let loadedVersion = null, versionTimer = 0, jobRunning = false;
+const pageBusy = () => jobRunning
+  || document.querySelector('dialog[open]')
+  || document.activeElement?.matches?.('input, textarea, select, [contenteditable]');
+function showReloadBar() {
+  if (document.getElementById('newVersion')) return;
+  const bar = document.createElement('div');
+  bar.id = 'newVersion';
+  bar.className = 'new-version';
+  bar.setAttribute('role', 'status');
+  bar.innerHTML = 'A new version is installed. <button type="button" class="vbtn tonal">Reload</button>';
+  bar.querySelector('button').addEventListener('click', () => location.reload());
+  document.body.appendChild(bar);
+}
+export function watchVersion(s) {
+  if (s && 'running' in s) jobRunning = !!s.running;
+  const sha = s?.update?.current;
+  if (!sha) return;
+  if (!loadedVersion) { loadedVersion = sha; return; }
+  if (sha === loadedVersion || versionTimer) return;
+  const tryReload = () => {
+    if (!pageBusy()) { location.reload(); return; }
+    showReloadBar();
+    versionTimer = setTimeout(tryReload, 5000);
+  };
+  tryReload();
+}
+
 /** Show on the System item whether updates are waiting, the machine's name and the Pi's health
  *  (from /api/state). */
 let lastSystem;   // the Pi's health as last drawn: it changes every few seconds, the messages come 5-10 times a second
 const setHidden = (el, hidden) => { if (el.hidden !== hidden) el.hidden = hidden; };   // not on every message: a same-value write still counts as a change
 export function navOnState(s) {
+  watchVersion(s);
   if (s?.machine_name) {
     const el = document.getElementById('machineName');
     if (el && el.textContent !== s.machine_name) el.textContent = s.machine_name;

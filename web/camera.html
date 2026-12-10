@@ -70,7 +70,7 @@
 <script src="tooltip.js"></script>
 <script type="module">
 import { cameraPlayer } from './mjpeg.js';
-import { viewerQuery } from './nav.js';
+import { viewerQuery, watchVersion } from './nav.js';
 import './log.js';   // errors on this page reach the server log
 {
   const $ = (id) => document.getElementById(id);
@@ -98,7 +98,8 @@ import './log.js';   // errors on this page reach the server log
   }
   async function poll() {
     try {
-      const s = await (await fetch('/api/state?only=cameras,camera,machine_name&' + viewerQuery('camera'), { cache: 'no-store' })).json();
+      const s = await (await fetch('/api/state?only=cameras,camera,machine_name,update&' + viewerQuery('camera'), { cache: 'no-store' })).json();
+      watchVersion(s);
       // Every camera (state.cameras), or camera 1 alone from an older server
       const list = Array.isArray(s.cameras) ? s.cameras
         : [{ n: 1, name: 'Camera', on: !!s.camera, live: !!s.camera?.live }];
