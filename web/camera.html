@@ -71,6 +71,7 @@
 <script type="module">
 import { cameraPlayer } from './mjpeg.js';
 import { viewerQuery } from './nav.js';
+import './log.js';   // errors on this page reach the server log
 {
   const $ = (id) => document.getElementById(id);
   const cam = $('cam');
