@@ -114,11 +114,11 @@ function frame() {
       last lines; stopped otherwise.</p>
     <div class="hist-tiles" id="histTiles"></div>
     <div class="hist-chart-head">
-      <div class="seg hist-seg" role="group" aria-label="Period">
+      <div class="seg" role="group" aria-label="Period">
         <button type="button" class="vbtn" data-period="weeks">Weeks</button>
         <button type="button" class="vbtn" data-period="months">Months</button>
       </div>
-      <div class="seg hist-seg" role="group" aria-label="Measure">
+      <div class="seg" role="group" aria-label="Measure">
         <button type="button" class="vbtn" data-measure="hours">Hours</button>
         <button type="button" class="vbtn" data-measure="jobs">Jobs</button>
       </div>
