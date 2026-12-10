@@ -13,6 +13,7 @@ import { initHelp } from './help.js';
 import { followState } from './nav.js';
 import { initSystem, systemOnState } from './system-ui.js';
 import { sentence, fetchJson, UNREACHABLE } from './msg.js';
+import { loadBlockReason } from './load-reason.js';
 import { STOCK_KEYS, presetsApi, findClash } from './presets.js';
 
 const $ = (id) => document.getElementById(id);
@@ -516,9 +517,7 @@ function onState(s) {
     bed = next;
     viewer.setBed(bed);
     setText($('bedNote'), bed ? 'Box: machine travel' : '');
-    tngLoad = !s.bridge_online ? 'TNG is not connected'
-      : (s.bridge_protocol || 1) < 4 ? 'The bridge in TNG is too old to load programs: install the update, or restart TNG'
-      : s.running ? 'The machine is running: load it when it has stopped' : '';
+    tngLoad = loadBlockReason(s);
     syncButtons();
     if ($('moreDlg').open) {   // Surface more checks the Z zero, the tool, TNG and the travel again: only when one changed
       const key = JSON.stringify([lastNow, tngLoad, bed]);

@@ -15,6 +15,10 @@
     "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
 } }
 </script>
+<!-- Always used: fetched together instead of one level after the other (the tune/rotate/outline windows load on first use) -->
+<link rel="modulepreload" href="gcode.js">
+<link rel="modulepreload" href="nav.js">
+<link rel="modulepreload" href="system-ui.js">
 </head>
 <body>
 <header class="topbar">
@@ -55,8 +59,8 @@
       <div class="card-head">
         <h2>Position</h2>
         <div class="tabs" role="group" aria-label="Coordinates">
-          <button type="button" class="tab active" data-coord="work">Work</button>
-          <button type="button" class="tab" data-coord="machine">Machine</button>
+          <button type="button" class="tab active" data-coord="work" aria-pressed="true">Work</button>
+          <button type="button" class="tab" data-coord="machine" aria-pressed="false">Machine</button>
         </div>
       </div>
       <div class="dro" id="dro"></div>
@@ -78,7 +82,7 @@
       </div>
       <p class="set-hint" id="outlineWhy" hidden></p>
       <span class="file" id="fileName" title="">No program loaded</span>
-      <div class="progress" role="progressbar" aria-label="Job progress"><i id="jobBar"></i></div>
+      <div class="progress" role="progressbar" aria-label="Job progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><i id="jobBar"></i></div>
       <div class="job">
         <div class="job-row"><span>Line</span><b id="lineInfo">– / –</b></div>
         <div class="job-row"><span>Started</span><b id="startInfo">–</b></div>
@@ -104,9 +108,9 @@
         <button type="button" class="vbtn" data-view="right" title="Right (YZ)">Right</button>
       </div>
       <span class="sep"></span>
-      <button type="button" class="vbtn toggle" id="followBtn" title="Keep the tool in the middle">Follow</button>
-      <button type="button" class="vbtn toggle active" id="traceBtn" title="Show where the tool really went">Trace</button>
-      <button type="button" class="vbtn toggle active" id="machineBtn" title="Show the machine: the frame, and the gantry and the spindle following the tool">Machine</button>
+      <button type="button" class="vbtn toggle" id="followBtn" aria-pressed="false" title="Keep the tool in the middle">Follow</button>
+      <button type="button" class="vbtn toggle active" id="traceBtn" aria-pressed="true" title="Show where the tool really went">Trace</button>
+      <button type="button" class="vbtn toggle active" id="machineBtn" aria-pressed="true" title="Show the machine: the frame, and the gantry and the spindle following the tool">Machine</button>
       <button type="button" class="vbtn tonal rot-btn" id="rotateBtn" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4v7h-7"/></svg>Rotate</button>
       <span class="muted" id="rotWhy" aria-live="polite" hidden></span>
       <input type="file" id="fileInput" accept=".nc,.ngc,.gcode,.gc,.tap,.cnc,.txt" hidden>
@@ -148,12 +152,13 @@
 
   <!-- ===== G-code / Console / Files / Feeds ===== -->
   <section class="panel code-panel" id="sidePanel" aria-label="Program, console and files">
-    <div class="ptabs" role="tablist">
-      <button type="button" class="ptab active" data-ptab="code" role="tab">G-code</button>
-      <button type="button" class="ptab" data-ptab="console" role="tab">Console <i class="badge" id="consoleBadge" hidden></i></button>
-      <button type="button" class="ptab" data-ptab="files" id="filesTab" role="tab" hidden>Files</button>
-      <button type="button" class="ptab" data-ptab="feeds" id="feedsTab" role="tab" hidden title="Adjusted feeds and steps, and what worked">Feeds</button>
+    <div class="ptabs" role="tablist" aria-label="Program, console and files">
+      <button type="button" class="ptab active" id="codeTab" data-ptab="code" role="tab" aria-selected="true" aria-controls="code">G-code</button>
+      <button type="button" class="ptab" id="consoleTab" data-ptab="console" role="tab" aria-selected="false" aria-controls="console" tabindex="-1">Console <i class="badge" id="consoleBadge" hidden></i></button>
+      <button type="button" class="ptab" data-ptab="files" id="filesTab" role="tab" aria-selected="false" aria-controls="filesPanel" tabindex="-1" hidden>Files</button>
+      <button type="button" class="ptab" data-ptab="feeds" id="feedsTab" role="tab" aria-selected="false" aria-controls="tunePanel" tabindex="-1" hidden title="Adjusted feeds and steps, and what worked">Feeds</button>
     </div>
+    <p class="set-hint" id="featureMsg" role="alert" hidden></p>   <!-- a window that could not be loaded (app.js) -->
     <div class="panel-actions">
       <button type="button" class="vbtn text" id="resumeBtn" hidden>Follow line</button>
       <button type="button" class="vbtn tonal" id="tuneLoadedBtn" hidden title="Change feeds and step height of the loaded program (saved as a new file)">Feeds &amp; steps</button>
@@ -162,11 +167,11 @@
       <button type="button" class="vbtn text" id="filesMkdirBtn" hidden title="Make a new folder here">New folder</button>
       <button type="button" class="vbtn tonal" id="filesUploadBtn" hidden title="Upload files to this folder">Upload</button>
     </div>
-    <div class="code" id="code"><div class="code-spacer" id="codeSpacer"></div><div class="code-rows" id="codeRows"></div></div>
-    <div class="console" id="console" hidden>
+    <div class="code" id="code" role="tabpanel" aria-labelledby="codeTab"><div class="code-spacer" id="codeSpacer"></div><div class="code-rows" id="codeRows"></div></div>
+    <div class="console" id="console" role="tabpanel" aria-labelledby="consoleTab" hidden>
       <div class="console-log" id="consoleLog" role="log" aria-live="polite"></div>
     </div>
-    <div class="files-panel" id="filesPanel" hidden data-drop="">
+    <div class="files-panel" id="filesPanel" role="tabpanel" aria-labelledby="filesTab" hidden data-drop="">
       <div class="files-bar"><span class="crumbs" id="filesCrumbs">Files</span></div>
       <input type="file" id="filesUploadInput" multiple hidden>
       <div class="files-body" id="filesBody">

@@ -43,7 +43,7 @@ const local = {};            // the same work on the page, when no worker can st
  */
 export function initRotate(h) {
   hooks = h;
-  $('rotateBtn').addEventListener('click', open);
+  $('rotateBtn').addEventListener('click', openRotate);
   $('rotCancel').addEventListener('click', () => close(true));
   $('rotSend').addEventListener('click', send);
   for (const b of document.querySelectorAll('#rotateBar [data-rot]')) {
@@ -107,7 +107,8 @@ function syncSend() {
   if (tip !== sendTip) { sendTip = tip; b.title = tip; }   // not read back: tooltip.js moves a hovered title aside
 }
 
-async function open() {
+/** Opens the bar (the button does; app.js calls it for the first click, which loads this file). */
+export async function openRotate() {
   const s = hooks.source();
   if (!s) return;
   clearTimeout(doneTimer);

@@ -107,11 +107,14 @@ export async function openTune(path, stoppedLine = 0) {
   $('tuneSave').disabled = true;
   $('tunePreview').disabled = true;
   if (!$('tuneDlg').open) $('tuneDlg').showModal();
-  let text;
+  // The dashboard already holds the program TNG has loaded: no second download of it
+  let text = hooks.programText?.(path) || '';
   try {
-    const r = await fetch('/api/files/download?inline=1&path=' + encodeURIComponent(path), { cache: 'no-store' });
-    if (!r.ok) throw new Error(`HTTP ${r.status}`);
-    text = await r.text();
+    if (!text) {
+      const r = await fetch('/api/files/download?inline=1&path=' + encodeURIComponent(path), { cache: 'no-store' });
+      if (!r.ok) throw new Error(`HTTP ${r.status}`);
+      text = await r.text();
+    }
   } catch (e) {
     if (my !== openSeq) return;
     $('tuneOps').innerHTML = `<p class="tune-err">Cannot read ${esc(name)}: ${esc(e.message)}</p>`;
@@ -397,17 +400,25 @@ async function save() {
 
 let logEntries = [];
 let logSeq = -1;
+let logReq = 0;          // counts the log requests: only the newest answer is used
+let logRunning = false;  // a request is on its way (every state update would start another one)
 
 export async function tuneLogLoad(force = false, seq = null) {
-  if (!force && seq !== null && seq === logSeq) return;
+  if (!force && ((seq !== null && seq === logSeq) || logRunning)) return;
+  const my = ++logReq;
+  logRunning = true;
+  let d;
   try {
-    const d = await (await fetch('/api/tuning', { cache: 'no-store' })).json();
-    logEntries = d.entries || [];
-    logSeq = d.seq;
+    d = await (await fetch('/api/tuning', { cache: 'no-store' })).json();
   } catch {
-    $('tuneList').innerHTML = `<p class="tune-err">${UNREACHABLE}</p>`;
+    if (my === logReq) $('tuneList').innerHTML = `<p class="tune-err">${UNREACHABLE}</p>`;
     return;
+  } finally {
+    if (my === logReq) logRunning = false;
   }
+  if (my !== logReq) return;
+  logEntries = d.entries || [];
+  logSeq = d.seq;
   renderLog();
 }
 

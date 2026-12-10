@@ -11,6 +11,7 @@
 import { MAX_MARGIN_MM, analyseCut, outlineGcode, outlineLoops } from './outline.js';
 import { tell } from './dialog.js';
 import { log } from './log.js';
+import { loadBlockReason } from './load-reason.js';
 import { fetchJson, sentence } from './msg.js';
 
 const $ = (id) => document.getElementById(id);
@@ -50,7 +51,7 @@ const fmt = (v, dec) => String(Number(v.toFixed(dec ?? (cut?.inches ? 3 : 1)))).
 export function initOutline(c) {
   ctx = c;
   try { prefs = { ...DEFAULTS, ...JSON.parse(localStorage.getItem(PREFS_KEY) || '{}') }; } catch { /* ignore */ }
-  $('outlineBtn').addEventListener('click', openDialog);
+  $('outlineBtn').addEventListener('click', openOutline);
   $('outlineBackBtn').addEventListener('click', goBack);
   $('outlineLoad').addEventListener('click', load);
   $('outlineCancel').addEventListener('click', () => dlg().close());
@@ -78,11 +79,6 @@ function savePrefs() {
   try { localStorage.setItem(PREFS_KEY, JSON.stringify(prefs)); } catch { /* ignore */ }
 }
 
-/** Why nothing can be loaded into TNG now ('' = it can). */
-function whyNot(s) {
-  return !s.bridge_online ? 'TNG is not connected' : s.running ? 'The machine is running: wait until it has stopped' : '';
-}
-
 /** Set a title only when it changes (tooltip.js moves it to data-tip while hovered, and watches it). */
 function setTip(el, text) {
   if (el.title !== text && el.getAttribute('data-tip') !== text) el.title = text;
@@ -95,7 +91,7 @@ function set(el, prop, value) { if (el[prop] !== value) el[prop] = value; }
 export function outlineSync(s) {
   state = s;
   const loaded = s.outline;   // {name, of} while the trace is TNG's program
-  const why = whyNot(s);
+  const why = loadBlockReason(s);
   const btn = $('outlineBtn'), back = $('outlineBackBtn');
   set(btn, 'hidden', !!loaded || !s.program_id || ctx.previewing());
   set(btn, 'disabled', !!why || busy);
@@ -118,7 +114,7 @@ export function outlineSync(s) {
 }
 
 function syncLoad() {
-  const why = whyNot(state) || (state.outline ? 'The outline is loaded: go back to the job first' : '');
+  const why = loadBlockReason(state) || (state.outline ? 'The outline is loaded: go back to the job first' : '');
   $('outlineLoad').disabled = !!why || busy || !trace?.loops.length;
   setTip($('outlineLoad'), 'Load the trace into TNG (it does not start it)');
   const m = why && !busy ? { text: why, kind: 'err' } : msg;
@@ -136,7 +132,8 @@ function message(text, kind = '') {
 
 // ---------------------------------------------------------------- reading the program
 
-function openDialog() {
+/** Opens the dialog (the button does; app.js calls it for the first click, which loads this file). */
+export function openOutline() {
   const id = ctx.programId();
   $('outlineTitle').textContent = ctx.programName() || 'the job';
   msg = { text: '', kind: '' };

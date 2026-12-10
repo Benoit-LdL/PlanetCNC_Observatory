@@ -1,10 +1,8 @@
 import { lazyViewer } from './viewer-lazy.js';
 import { ask, askText } from './dialog.js';
+import { loadBlockReason } from './load-reason.js';
 import { buildToolpath, parseTools } from './gcode.js';
 import { log } from './log.js';
-import { initTune, openTune, tuneLogLoad } from './tune-ui.js';
-import { initOutline, outlineSync } from './outline-ui.js';
-import { initRotate, rotateSync } from './rotate-ui.js';
 import { initSystem, systemOnState } from './system-ui.js';
 import { navOnState, viewerQuery } from './nav.js';
 import { sentence, UNREACHABLE } from './msg.js';
@@ -60,7 +58,10 @@ function renderDro() {
 for (const tab of document.querySelectorAll('.tab')) {
   tab.addEventListener('click', () => {
     coordMode = tab.dataset.coord;
-    document.querySelectorAll('.tab').forEach((t) => t.classList.toggle('active', t === tab));
+    document.querySelectorAll('.tab').forEach((t) => {
+      t.classList.toggle('active', t === tab);
+      t.setAttribute('aria-pressed', String(t === tab));
+    });
     renderDro();
   });
 }
@@ -98,7 +99,10 @@ function renderInfo() {
   setText($('lineInfo'), total ? `${line} / ${total}` : '– / –');
   setText($('pctInfo'), pct.toFixed(pct < 10 ? 1 : 0) + ' %');
   const barWidth = pct.toFixed(2) + '%';
-  if (barWidth !== shownBarWidth) $('jobBar').style.width = shownBarWidth = barWidth;
+  if (barWidth !== shownBarWidth) {
+    $('jobBar').style.width = shownBarWidth = barWidth;
+    $('jobBar').parentElement.setAttribute('aria-valuenow', String(Math.round(pct)));
+  }
 
   // Remaining: TNG's own estimate when available, else extrapolate from the
   // progress made since we started watching this job.
@@ -431,11 +435,13 @@ for (const b of document.querySelectorAll('.vbtn[data-view]')) {
 $('fitBtn').addEventListener('click', () => viewer.fit());
 $('followBtn').addEventListener('click', (e) => {
   const on = e.currentTarget.classList.toggle('active');
+  e.currentTarget.setAttribute('aria-pressed', String(on));
   viewer.setFollow(on);
 });
 viewer.machineButton($('machineBtn'));
 $('traceBtn').addEventListener('click', (e) => {
   const on = e.currentTarget.classList.toggle('active');
+  e.currentTarget.setAttribute('aria-pressed', String(on));
   viewer.setTraceVisible(on);
 });
 
@@ -684,26 +690,130 @@ function closePreview() {
 }
 $('closePreviewBtn').addEventListener('click', closePreview);
 
-// ---------------------------------------------------------------- Rotate (rotate-ui.js)
+// ---------------------------------------------------------------- Rotate, Trace outline, Feeds & steps
 
-// Turns the program shown (TNG's, or a preview) about Z, shows the result as a preview, and loads it in TNG
-initRotate({
-  hasProgram: () => !!preview || codeLines.length > 0,
-  source: () => (preview ? { name: preview.name, text: preview.text, preview: true }
-    : codeLines.length ? { name: (state.file || '').split(/[\\/]/).pop() || 'program.nc', text: codeLines.join('\n'),
-                           preview: false, file: state.file || '' }
-    : null),
-  shown: () => preview?.text ?? null,
-  show: (name, text) => {
-    preview = { name, text };
-    programLoading = null;
-    showProgram(text);
-    renderCode(true);
-    $('previewBar').hidden = true;   // the Rotate bar says what is shown
-  },
-  restore: (src) => (src.preview ? openPreview(src.name, src.text) : closePreview()),
-  fit: (extents, units) => gcodeFit({ extents, units }),
-  loadBlocked: () => tngLoad,
+// These three windows (and the code behind them, about 115 KB) are loaded the first time they are needed, not
+// with the dashboard: the dashboard, the live connection and the E-stop never wait for them. Until a window's
+// code is here, the small sync functions below keep its button right; a failed load shows a message (not a
+// dialog, which would block the page, E-stop included) and the next click tries again.
+const features = {
+  tune: { label: 'Feeds & steps', load: () => import('./tune-ui.js'), init: (m) => m.initTune({
+    openPreview: (name, text) => openPreview(name, text),
+    filesReload: () => { if (activeTab === 'files') filesLoad(filesPath); },
+    loadedFile: () => state.file_rel || '',
+    // The program TNG has loaded is already here: Feeds & steps takes it from the dashboard instead of
+    // downloading the file again. Only while it is that program, fully loaded, and no preview has replaced it.
+    programText: (path) => (path && path === state.file_rel && !preview && !programLoading && programId
+      && programId === state.program_id ? pathText : ''),
+  }) },
+  outline: { label: 'Trace outline', load: () => import('./outline-ui.js'), init: (m) => m.initOutline({
+    programId: () => programId,
+    programText: () => (preview || programLoading ? '' : pathText),
+    programName: () => (state.program_name || state.file || '').split(/[\\/]/).pop(),
+    previewing: () => !!preview,
+    // TNG's tool, for bits the program doesn't describe (TNG's tool table is in TNG's units)
+    toolDiameterMm: () => (state.tool_diameter > 0 ? state.tool_diameter * (state.units === 'in' ? 25.4 : 1) : 0),
+    cam: () => state.tool_view?.cam || 'fusion',
+  }) },
+  // Turns the program shown (TNG's, or a preview) about Z, shows the result as a preview, and loads it in TNG
+  rotate: { label: 'Rotate', load: () => import('./rotate-ui.js'), init: (m) => m.initRotate({
+    hasProgram: () => !!preview || codeLines.length > 0,
+    source: () => (preview ? { name: preview.name, text: preview.text, preview: true }
+      : codeLines.length ? { name: (state.file || '').split(/[\\/]/).pop() || 'program.nc', text: codeLines.join('\n'),
+                             preview: false, file: state.file || '' }
+      : null),
+    shown: () => preview?.text ?? null,
+    show: (name, text) => {
+      preview = { name, text };
+      programLoading = null;
+      showProgram(text);
+      renderCode(true);
+      $('previewBar').hidden = true;   // the Rotate bar says what is shown
+    },
+    restore: (src) => (src.preview ? openPreview(src.name, src.text) : closePreview()),
+    fit: (extents, units) => gcodeFit({ extents, units }),
+    loadBlocked: () => tngLoad,
+  }) },
+};
+const featureMod = {};      // name -> its module, once loaded and started
+const featureLoading = {};  // name -> the promise while it loads
+let featureMsgTimer = 0;
+
+function featureMessage(text) {
+  const el = $('featureMsg');
+  el.textContent = text;
+  el.hidden = !text;
+  clearTimeout(featureMsgTimer);
+  if (text) featureMsgTimer = setTimeout(() => featureMessage(''), 15000);
+}
+
+/** The module of a window, loading it on the first call; null (and a message, unless quiet) when it can't load. */
+function useFeature(name, quiet = false) {
+  if (featureMod[name]) return Promise.resolve(featureMod[name]);
+  featureLoading[name] ||= features[name].load().then((m) => {
+    features[name].init(m);
+    featureMod[name] = m;
+    return m;
+  }).catch((e) => {
+    log.error(`${features[name].label}: its code did not load:`, e);
+    if (!quiet) {
+      featureMessage(`The ${features[name].label} window could not be loaded (${e?.message || e}). The rest of the `
+        + 'dashboard works. Check the connection to this device and try again.');
+    }
+    return null;
+  }).finally(() => { delete featureLoading[name]; });
+  return featureLoading[name];
+}
+
+/** Run `fn(module)` once the window's code is here. */
+async function withFeature(name, fn) {
+  const m = await useFeature(name);
+  if (m) { featureMessage(''); fn(m); }
+}
+
+// Rotate: until its code is here, only the button (and why it is off) is kept up to date, here
+let rotateTip = null;
+function rotateSync(s) {
+  if (featureMod.rotate) { featureMod.rotate.rotateSync(s); return; }
+  const btn = $('rotateBtn');
+  const why = s.running ? 'The machine is running' : !(preview || codeLines.length) ? 'No program loaded' : '';
+  if (btn.disabled !== !!why) btn.disabled = !!why;
+  const reason = why && !btn.hidden ? `${why}: nothing to rotate` : '';
+  const note = $('rotWhy');
+  if (note.textContent !== reason) { note.textContent = reason; note.hidden = !reason; }
+  const tip = why ? '' : 'Turn the program on the stock (about Z) and send it to the machine';
+  if (tip !== rotateTip) { rotateTip = tip; btn.title = tip; }
+}
+// (once its code is here, rotate-ui.js has its own click handler on the button)
+$('rotateBtn').addEventListener('click', () => {
+  if (!featureMod.rotate) withFeature('rotate', (m) => { m.rotateSync(state); m.openRotate(); });
+});
+
+// Trace outline: the button and its reason here; when TNG has the trace loaded, its Back button needs the code
+let outlineTip = false;
+let outlineAuto = false;
+function outlineSync(s) {
+  if (featureMod.outline) { featureMod.outline.outlineSync(s); return; }
+  if (s.outline && !outlineAuto) {
+    outlineAuto = true;
+    useFeature('outline', true).then((m) => { if (m) m.outlineSync(state); });
+  }
+  const why = loadBlockReason(s);
+  const btn = $('outlineBtn');
+  const hide = !!s.outline || !s.program_id || !!preview;
+  if (btn.hidden !== hide) btn.hidden = hide;
+  if (btn.disabled !== !!why) btn.disabled = !!why;
+  if (!outlineTip) {
+    outlineTip = true;
+    btn.title = 'Follow the outer edge of this job in X and Y at the current height, spindle off, to see where it will cut on the stock';
+  }
+  const note = $('outlineWhy');
+  const shown = !btn.hidden ? why : '';
+  if (note.textContent !== shown) { note.textContent = shown; note.hidden = !shown; }
+}
+// (once its code is here, outline-ui.js has its own click handler on the button)
+$('outlineBtn').addEventListener('click', () => {
+  if (!featureMod.outline) withFeature('outline', (m) => { m.outlineSync(state); m.openOutline(); });
 });
 
 // ---------------------------------------------------------------- Pi files panel (--files-dir)
@@ -713,6 +823,7 @@ const GCODE_RE = /\.(nc|ngc|gcode|gc|tap|cnc|txt)$/i;
 const ICONS = {
   view: '<svg viewBox="0 0 24 24"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>',
   down: '<svg viewBox="0 0 24 24"><path d="M12 4v12m0 0-5-5m5 5 5-5M5 20h14"/></svg>',
+  move: '<svg viewBox="0 0 24 24"><path d="M3 7a1 1 0 0 1 1-1h5l2 2h9a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1z"/><path d="M9 14h7m0 0-2.5-2.5M16 14l-2.5 2.5"/></svg>',
   del: '<svg viewBox="0 0 24 24"><path d="M4 7h16M10 11v6m4-6v6M6 7l1 13h10l1-13M9 7V4h6v3"/></svg>',
   tune: '<svg viewBox="0 0 24 24"><path d="M4 6h9m4 0h3M4 12h3m4 0h9M4 18h11m4 0h1"/><circle cx="15" cy="6" r="2"/><circle cx="9" cy="12" r="2"/><circle cx="17" cy="18" r="2"/></svg>',
   edit: '<svg viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16z"/><path d="m13.5 6.5 4 4"/></svg>',
@@ -759,33 +870,20 @@ function filesSync() {
 function stoppedLineFor(path) {
   return state.file_rel && state.file_rel === path && !state.running && state.line > 1 ? state.line : 0;
 }
-initTune({
-  openPreview: (name, text) => openPreview(name, text),
-  filesReload: () => { if (activeTab === 'files') filesLoad(filesPath); },
-  loadedFile: () => state.file_rel || '',
-});
-
-// ---------------------------------------------------------------- Trace outline (outline-ui.js)
-
-initOutline({
-  programId: () => programId,
-  programText: () => (preview || programLoading ? '' : pathText),
-  programName: () => (state.program_name || state.file || '').split(/[\\/]/).pop(),
-  previewing: () => !!preview,
-  // TNG's tool, for bits the program doesn't describe (TNG's tool table is in TNG's units)
-  toolDiameterMm: () => (state.tool_diameter > 0 ? state.tool_diameter * (state.units === 'in' ? 25.4 : 1) : 0),
-  cam: () => state.tool_view?.cam || 'fusion',
-});
 $('tuneLoadedBtn').addEventListener('click', () => {
-  if (state.file_rel) openTune(state.file_rel, stoppedLineFor(state.file_rel));
+  if (state.file_rel) openTuneWindow(state.file_rel);
 });
+/** Open Feeds & steps for a file in the Files folder (loads its code the first time). */
+function openTuneWindow(path) {
+  withFeature('tune', (m) => m.openTune(path, stoppedLineFor(path)));
+}
 function tuneSync(s) {
   const hide = activeTab !== 'code' || !s.file_rel || !!preview;
   if ($('tuneLoadedBtn').hidden !== hide) $('tuneLoadedBtn').hidden = hide;
-  if (activeTab === 'feeds') tuneLogLoad(false, s.tuning_seq);
+  if (activeTab === 'feeds') featureMod.tune?.tuneLogLoad(false, s.tuning_seq);
 }
 
-/** Why a program can't be loaded in TNG now ('' = it can); the same reasons as on the Surfacing page. */
+/** Why a program can't be loaded in TNG now ('' = it can): load-reason.js, the same reasons as on the Surfacing page. */
 let tngLoad = 'TNG is not connected';
 function syncLoadButtons() {
   for (const b of document.querySelectorAll('#filesList [data-load], #gdetFoot [data-load]')) {
@@ -795,7 +893,7 @@ function syncLoadButtons() {
 }
 
 function filesUpdate(s) {
-  const why = !s.bridge_online ? 'TNG is not connected' : s.running ? 'The machine is running: load it when it has stopped' : '';
+  const why = loadBlockReason(s);
   if (why !== tngLoad) {
     tngLoad = why;
     syncLoadButtons();
@@ -827,10 +925,10 @@ async function filesLoad(path) {
   filesKey = key;
 
   const parts = d.path ? d.path.split('/') : [];
-  let crumbs = `<button data-path="" data-folder="" title="${esc(d.root)}">${esc(d.root)}</button>`;
+  let crumbs = `<button type="button" data-path="" data-folder="" title="${esc(d.root)}">${esc(d.root)}</button>`;
   parts.forEach((p, i) => {
     const to = esc(parts.slice(0, i + 1).join('/'));
-    crumbs += `<span>/</span><button data-path="${to}" data-folder="${to}">${esc(p)}</button>`;
+    crumbs += `<span>/</span><button type="button" data-path="${to}" data-folder="${to}">${esc(p)}</button>`;
   });
   $('filesCrumbs').innerHTML = crumbs;
 
@@ -838,18 +936,19 @@ async function filesLoad(path) {
     const rel = joinPath(d.path, e.name);
     const p = esc(rel);
     if (e.dir) {
-      return `<div class="frow" data-folder="${p}"><span class="fname"><button data-open="${p}">📁 ${esc(e.name)}</button></span>`
-        + `<span class="facts"><button class="ficon" data-rename="${p}" title="Rename">${ICONS.edit}</button>`
-        + `<a class="ficon" href="/api/files/zip?path=${encodeURIComponent(rel)}" download title="Download as a zip">${ICONS.down}</a></span></div>`;
+      return `<div class="frow" data-folder="${p}"><span class="fname"><button type="button" data-open="${p}">📁 ${esc(e.name)}</button></span>`
+        + `<span class="facts"><button type="button" class="ficon" data-rename="${p}" title="Rename" aria-label="Rename">${ICONS.edit}</button>`
+        + `<a class="ficon" href="/api/files/zip?path=${encodeURIComponent(rel)}" download title="Download as a zip" aria-label="Download as a zip">${ICONS.down}</a></span></div>`;
     }
     const prog = GCODE_RE.test(e.name);
     const acts = [
-      prog ? `<button class="ficon" data-info="${p}" title="Details: size, time, tools, does it fit the machine">${ICONS.info}</button>` : '',
-      prog ? `<button class="ficon" data-preview="${p}" title="Preview in 3D view">${ICONS.view}</button>` : '',
-      prog ? `<button class="ficon" data-load="${p}" title="Send to machine (TNG; it does not start it)">${ICONS.load}</button>` : '',
-      prog ? `<button class="ficon" data-tune="${p}" title="Feeds &amp; steps: change feeds and step height (saved as a new file)">${ICONS.tune}</button>` : '',
-      `<a class="ficon" href="/api/files/download?path=${encodeURIComponent(rel)}" download title="Download">${ICONS.down}</a>`,
-      `<button class="ficon del" data-delete="${p}" title="Delete">${ICONS.del}</button>`,
+      prog ? `<button type="button" class="ficon" data-info="${p}" title="Details: size, time, tools, does it fit the machine" aria-label="Details">${ICONS.info}</button>` : '',
+      prog ? `<button type="button" class="ficon" data-preview="${p}" title="Preview in 3D view" aria-label="Preview in 3D view">${ICONS.view}</button>` : '',
+      prog ? `<button type="button" class="ficon" data-load="${p}" title="Send to machine (TNG; it does not start it)" aria-label="Send to machine (TNG; it does not start it)">${ICONS.load}</button>` : '',
+      prog ? `<button type="button" class="ficon" data-tune="${p}" title="Feeds &amp; steps: change feeds and step height (saved as a new file)" aria-label="Feeds &amp; steps">${ICONS.tune}</button>` : '',
+      `<button type="button" class="ficon" data-move="${p}" title="Move to a folder" aria-label="Move to a folder">${ICONS.move}</button>`,
+      `<a class="ficon" href="/api/files/download?path=${encodeURIComponent(rel)}" download title="Download" aria-label="Download">${ICONS.down}</a>`,
+      `<button type="button" class="ficon del" data-delete="${p}" title="Delete" aria-label="Delete">${ICONS.del}</button>`,
     ].join('');
     if (prog) {   // a program: its thumbnail and a line of facts (gcodeFill)
       return `<div class="frow gfile" draggable="true" data-file="${p}" data-ver="${e.size}-${e.mtime}" title="${esc(e.name)} – ${fmtDate(e.mtime)} · click for details · drag onto a folder to move it">`
@@ -993,7 +1092,16 @@ async function filesAction(b) {
     await loadInMachine(b.dataset.load);
     syncLoadButtons();
   }
-  else if (b.dataset.tune) openTune(b.dataset.tune, stoppedLineFor(b.dataset.tune));
+  else if (b.dataset.tune) openTuneWindow(b.dataset.tune);
+  else if (b.dataset.move) {
+    // The keyboard (and phone) way to move a file: name the folder, as dragging the row onto it does
+    const path = b.dataset.move;
+    const folder = await askText({ title: 'Move to a folder', label: `Folder in ${filesRoot} (empty: ${filesRoot} itself)`,
+      value: parentOf(path), ok: 'Move' });
+    if (folder === null) return;
+    const to = folder.trim().replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
+    if (to !== parentOf(path)) moveFile(path, to);
+  }
   else if (b.dataset.rename) {
     const path = b.dataset.rename;
     const old = path.split('/').pop();
@@ -1297,7 +1405,11 @@ filesPanel.addEventListener('drop', async (e) => {
   const path = moving;
   moving = null;
   if (!t || t.dataset.folder === parentOf(path)) return;
-  const to = t.dataset.folder;
+  moveFile(path, t.dataset.folder);
+});
+
+/** Move a file into a folder (both relative to the Files folder; '' = the folder itself), asking before it replaces one. */
+async function moveFile(path, to) {
   const name = path.split('/').pop();
   const send = async (overwrite) => {
     try {
@@ -1317,7 +1429,7 @@ filesPanel.addEventListener('drop', async (e) => {
   }
   await filesLoad(filesPath);
   filesMessage(res.ok ? res.message || 'Moved.' : `Could not move: ${res.message || 'failed'}`, res.ok ? 'ok' : 'err');
-});
+}
 
 // Drag & drop onto the right panel, whichever tab it shows. dragenter/dragleave also fire
 // for every child element, so count them to know when the pointer really left the panel.
@@ -1395,7 +1507,12 @@ let consoleFetching = false;
 function setTab(tab) {
   activeTab = tab;
   savedTab = '';
-  document.querySelectorAll('.ptab').forEach((b) => b.classList.toggle('active', b.dataset.ptab === tab));
+  document.querySelectorAll('.ptab').forEach((b) => {
+    const on = b.dataset.ptab === tab;
+    b.classList.toggle('active', on);
+    b.setAttribute('aria-selected', String(on));
+    b.tabIndex = on ? 0 : -1;   // one stop in the tab order; the arrow keys move between the tabs
+  });
   $('code').hidden = tab !== 'code';
   $('console').hidden = tab !== 'console';
   filesPanel.hidden = tab !== 'files';
@@ -1413,13 +1530,25 @@ function setTab(tab) {
   } else if (tab === 'files') {
     filesLoad(filesPath);
   } else if (tab === 'feeds') {
-    tuneLogLoad(true);
+    withFeature('tune', (m) => { if (activeTab === 'feeds') m.tuneLogLoad(true); });
   } else {
     renderCode(true);
   }
   try { localStorage.setItem('cncTab', tab); } catch { /* ignore */ }
 }
 document.querySelectorAll('.ptab').forEach((b) => b.addEventListener('click', () => setTab(b.dataset.ptab)));
+// Arrow keys, Home and End move between the tabs (and open them), as a tab list does
+$('sidePanel').querySelector('[role=tablist]').addEventListener('keydown', (e) => {
+  const tabs = [...document.querySelectorAll('.ptab')].filter((b) => !b.hidden);
+  const at = tabs.indexOf(document.activeElement);
+  if (at < 0) return;
+  const to = e.key === 'ArrowRight' ? tabs[(at + 1) % tabs.length] : e.key === 'ArrowLeft' ? tabs[(at + tabs.length - 1) % tabs.length]
+    : e.key === 'Home' ? tabs[0] : e.key === 'End' ? tabs[tabs.length - 1] : null;
+  if (!to) return;
+  e.preventDefault();
+  to.focus();
+  setTab(to.dataset.ptab);
+});
 $('consoleClearBtn').addEventListener('click', () => { $('consoleLog').innerHTML = ''; });
 
 function addConsoleLines(lines) {

@@ -225,10 +225,23 @@ function drawPeriodChart() {
 
 // ---------- the list of jobs ----------
 
+let jobsReq = 0;        // counts loadJobs calls: an answer that is not the newest one's is dropped
+let moreBusy = false;   // a "Show older jobs" page is on its way: a second click must not ask for the same page
+
 async function loadJobs(more = false) {
+  if (more && moreBusy) return;
+  const my = ++jobsReq;
   // A reload (the list changed) fetches as many jobs as are shown, so the older ones don't collapse
   const limit = more ? PAGE : Math.min(500, Math.max(PAGE, jobs.length));
-  const r = await fetchJson(`/api/history?limit=${limit}&offset=${more ? jobs.length : 0}`, { cache: 'no-store' });
+  const offset = more ? jobs.length : 0;
+  if (more) moreBusy = true;
+  let r;
+  try {
+    r = await fetchJson(`/api/history?limit=${limit}&offset=${offset}`, { cache: 'no-store' });
+  } finally {
+    if (more) moreBusy = false;
+  }
+  if (my !== jobsReq) return;   // a newer request was made meanwhile; its answer is the one that counts
   if (!r.ok) {
     if (!more) el.histList.innerHTML = `<p class="hist-empty">${esc(sentence(r.message || 'Cannot load the jobs'))}</p>`;
     return;

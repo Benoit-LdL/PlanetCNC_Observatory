@@ -338,11 +338,13 @@ export class Viewer {
     let shown = true;
     try { shown = localStorage.getItem('view.machine') !== '0'; } catch { /* storage unavailable */ }
     btn.classList.toggle('active', shown);
+    btn.setAttribute('aria-pressed', String(shown));
     this.setMachineVisible(shown);
     this.loadMachine(url);
     btn.addEventListener('click', () => {
       shown = !shown;
       btn.classList.toggle('active', shown);
+      btn.setAttribute('aria-pressed', String(shown));
       try { localStorage.setItem('view.machine', shown ? '1' : '0'); } catch { /* not remembered */ }
       this.setMachineVisible(shown);
     });
