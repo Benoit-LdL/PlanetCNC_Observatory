@@ -209,7 +209,7 @@ code { font-family: var(--mono); }
 .viewer-row { display: flex; flex-direction: column; gap: 2px; padding: 8px; border-radius: 10px; }
 .viewer-row b { font-weight: 500; }
 .viewer-row small { color: var(--md-on-surface-variant); font-size: 12px; }
-.viewer-row.me b::after { content: " · this browser"; color: var(--md-primary); font-weight: 400; font-size: 12px; }
+.viewer-me { color: var(--md-primary); font-weight: 400; font-size: 12px; }
 .viewer-none { margin: 8px; color: var(--md-on-surface-variant); }
 
 /* E-stop: the same strong red in both themes (a pale night-mode red would weaken it) */

@@ -19,7 +19,7 @@ from collections import deque
 from observatory import app
 from observatory.app import APP_DIR, DATA_DIR, DEV_MODE
 from observatory.bridge import BRIDGE_PROTOCOL
-from observatory.logs import log_notify, log_update
+from observatory.logs import log_system, log_update
 from observatory.settings import SETTINGS, TNG_PROFILE
 from observatory.util import html_escape, lan_address, read_text
 
@@ -62,7 +62,7 @@ class OsPackages:
     def __init__(self):
         self.lock = threading.Lock()
         self.info = {"checked": None, "packages": [], "error": ""}
-        self.job = None   # the running or last upgrade: {running, started, ended, exit, output, who}
+        self.job = None   # the running or last upgrade: {running, started, ended, exit, output, seq, who}; seq counts the output lines, so a page can tell it has not changed
         self.check_lock = threading.Lock()   # one apt-get update at a time, see check()
         self.stray = None   # an apt-get update that outlived its time limit and is left to finish
         threading.Thread(target=self._auto_check, name="os-check", daemon=True).start()
@@ -167,7 +167,7 @@ class OsPackages:
             if self.check_lock.locked() or self._stray_running():
                 return {"ok": False, "message": "a package check is running: try again in a moment"}
             self.job = {"running": True, "started": time.time(), "ended": None, "exit": None,
-                        "output": deque(maxlen=2000), "who": who}
+                        "output": deque(maxlen=2000), "seq": 0, "who": who}
         app.HUB.log("cmd", "OS package upgrade started (%s)" % who)
         threading.Thread(target=self._run_upgrade, args=(self.job,), name="os-upgrade", daemon=True).start()
         return {"ok": True, "message": "upgrade started"}
@@ -183,10 +183,12 @@ class OsPackages:
             timer.start()
             for line in proc.stdout:
                 job["output"].append(line.rstrip("\n"))
+                job["seq"] += 1
             code = proc.wait()
         except Exception as e:
             log_update.exception("OS upgrade thread failed")
             job["output"].append(str(e))
+            job["seq"] += 1
         finally:
             if timer:
                 timer.cancel()
@@ -236,7 +238,7 @@ def startup_notices():
         with open(SEEN_FILE, "w", encoding="utf-8") as f:
             json.dump({"sha": now["sha"], "boot": boot}, f)
     except OSError as e:
-        log_notify.warning("cannot write %s: %s", SEEN_FILE, e)
+        log_system.warning("cannot write %s: %s", SEEN_FILE, e)
     if not seen:
         return   # first start: nothing to compare with
     lines = []

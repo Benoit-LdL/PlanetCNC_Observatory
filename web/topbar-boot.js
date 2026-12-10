@@ -719,14 +719,17 @@
   // ---- The Raspberry Pi's summary, in the same popup, on the power sign (a power problem); the rings
   // themselves have none. Their names in it:
   var PI_INFO = { cpu: { name: 'CPU' }, mem: { name: 'Memory' }, temp: { name: 'Temperature' }, disk: { name: 'Disk' } };
-  // What a power problem means (vcgencmd get_throttled, as nav.js names them)
+  // What a power problem means (vcgencmd get_throttled), by the server's stable power code
+  // (pi.py power_status); the display text is the fallback key for an older server
   var PI_POWER = {
-    'Under-voltage!': 'The power supply gives too little right now: use a good 5 V supply and a short, thick cable.',
-    'Throttled': 'The Pi runs slower to protect itself (power or heat).',
-    'Temperature limit': 'The Pi is at its temperature limit and slows down: check its cooling.',
-    'Under-voltage since boot': 'The power dipped at some point since the Pi started: check the supply and its cable.',
-    'Throttled since boot': 'The Pi ran slower at some point since it started (power or heat).',
+    undervolt: 'The power supply gives too little right now: use a good 5 V supply and a short, thick cable.',
+    throttled: 'The Pi runs slower to protect itself (power or heat).',
+    temp_limit: 'The Pi is at its temperature limit and slows down: check its cooling.',
+    undervolt_boot: 'The power dipped at some point since the Pi started: check the supply and its cable.',
+    throttled_boot: 'The Pi ran slower at some point since it started (power or heat).',
   };
+  var PI_POWER_BY_TEXT = { 'Under-voltage!': 'undervolt', 'Throttled': 'throttled', 'Temperature limit': 'temp_limit',
+    'Under-voltage since boot': 'undervolt_boot', 'Throttled since boot': 'throttled_boot' };
   function piSummaryHtml(pi) {
     var rows = [];
     if (pi.up) rows.push(['Running for', pi.up.replace(/^Up /, '')]);
@@ -740,7 +743,8 @@
     if (rows.length) {
       h += '<table class="gp-facts">' + rows.map(function (r) { return '<tr><td>' + esc(r[0]) + '</td><td>' + esc(r[1]) + '</td></tr>'; }).join('') + '</table>';
     }
-    if (pi.power && PI_POWER[pi.power.text]) h += '<p>' + esc(PI_POWER[pi.power.text]) + '</p>';
+    var why = pi.power && PI_POWER[pi.power.code || PI_POWER_BY_TEXT[pi.power.text]];
+    if (why) h += '<p>' + esc(why) + '</p>';
     if (pi.throttled != null) h += '<p class="gp-foot">vcgencmd get_throttled = 0x' + pi.throttled.toString(16) + '</p>';
     return h;
   }

@@ -107,6 +107,7 @@ function renderPi(pi) {
 // room's usual air, NOx 1 is clean air; both rise with pollution. PM1 and PM4 have no WHO guideline and
 // are part of PM2.5 and PM10 (which turn amber and red for them), so they stay uncoloured. In pairs, as
 // the short window's menu lays them out two per row: PM1 PM2.5, PM4 PM10, VOC NOx.
+// The amber and red edges come from the server (air.limits); these are for an older server.
 const AIR_RINGS = [
   ['pm1', 'PM1', 100],
   ['pm25', 'PM2.5', 100, 15, 50],
@@ -130,7 +131,8 @@ function airHealth(air) {
   if (!air) return null;
   const vals = air.values || {};
   let worst = 0;
-  const gauges = AIR_RINGS.filter(([key]) => vals[key]).map(([key, label, full, warnAt, errAt]) => {
+  const gauges = AIR_RINGS.filter(([key]) => vals[key]).map(([key, label, full, warnAt0, errAt0]) => {
+    const [warnAt, errAt] = air.limits?.[key] || [warnAt0, errAt0];
     const v = vals[key].v;
     const lvl = v == null || warnAt == null ? 0 : v >= errAt ? 2 : v >= warnAt ? 1 : 0;
     worst = Math.max(worst, lvl);

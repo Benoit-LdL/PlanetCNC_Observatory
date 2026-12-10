@@ -126,12 +126,12 @@
         </form>
         <ul class="tg-chats" id="tgChats"></ul>
         <p class="set-hint" id="tgStatus"></p>
-        <div class="set-btns flush">
+        <div class="set-btns">
           <button class="vbtn" id="tgTestBtn" type="button">Send test message</button>
           <button class="vbtn" id="tgRefreshBtn" type="button" title="Look again for chats that wrote to the bot">Refresh</button>
           <button class="vbtn" id="tgClearBtn" type="button" title="Forget the bot token and the chat: no more messages" hidden>Remove bot</button>
         </div>
-        <h4 class="set-sub fold-head" id="tgMsgHead"><button class="fold-btn" type="button" aria-expanded="false" aria-controls="tgMsgFold"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>Messages</button></h4>
+        <h4 class="set-sub" id="tgMsgHead"><button class="fold-btn" type="button" aria-expanded="false" aria-controls="tgMsgFold"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>Messages</button></h4>
         <div class="set-fold" id="tgMsgFold" hidden>
         <p class="set-help" data-help-for="tgMsgHead">Which messages the bot sends, how often it reports progress, and
           which arrive without sound. A silent message arrives without sound or vibration; Telegram still shows it as unread.</p>
@@ -232,11 +232,11 @@
           <ul class="tg-chats air-ents" id="airEntities" hidden></ul>
         </div>
         <p class="set-hint" id="airStatus"></p>
-        <div class="set-btns flush">
+        <div class="set-btns">
           <button class="vbtn" id="airCheckBtn" type="button" title="Read the sensors now">Check</button>
         </div>
   
-        <h4 class="set-sub fold-head" id="shopHead"><button class="fold-btn" type="button" aria-expanded="false" aria-controls="shopFold"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>Shop devices</button></h4>
+        <h4 class="set-sub" id="shopHead"><button class="fold-btn" type="button" aria-expanded="false" aria-controls="shopFold"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>Shop devices</button></h4>
         <div class="set-fold" id="shopFold" hidden>
         <p class="set-help" data-help-for="shopHead">Switches, lights and fans that Home Assistant knows (a smart plug
           for the dust extraction, the shop lights, an air filter), switched on and off from the top bar, on every page (on a phone: the plug button). Only the
@@ -256,7 +256,7 @@
         <p class="set-hint" id="shopStatus"></p>
         </div>
   
-        <h4 class="set-sub fold-head" id="mqttHead"><button class="fold-btn" type="button" aria-expanded="false" aria-controls="mqttFold"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>MQTT</button></h4>
+        <h4 class="set-sub" id="mqttHead"><button class="fold-btn" type="button" aria-expanded="false" aria-controls="mqttFold"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>MQTT</button></h4>
         <div class="set-fold" id="mqttFold" hidden>
         <p class="set-help" data-help-for="mqttHead">Sends the machine and the Raspberry Pi to Home Assistant through
           an MQTT broker (the Mosquitto add-on, for example). The machine appears in Home Assistant by itself, as a
@@ -299,7 +299,7 @@
           </div>
         </form>
         <p class="set-hint" id="mqttStatus"></p>
-        <div class="set-btns flush">
+        <div class="set-btns">
           <button class="vbtn" id="mqttCheckBtn" type="button" title="Show whether it is connected now">Check</button>
         </div>
         <h5 class="set-sub minor" id="mqttEveryHead">How often</h5>

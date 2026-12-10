@@ -15,6 +15,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const ESTOP_PROTOCOL = 3;   // bridge version that accepts the E-stop (observatory/bridge.py ESTOP_PROTOCOL)
 
 let state = {};
+let osOutKey = null;       // which upgrade output is shown (see renderOs)
 let sys = null;             // last /api/system answer
 let pollTimer = null;
 let restarting = false;
@@ -305,10 +306,15 @@ function renderOs(o, running) {
   if (o.busy && !osWasBusy) showMore('osMore');
   osWasBusy = !!o.busy;
   if (job) {
-    const atEnd = out.scrollHeight - out.scrollTop - out.clientHeight < 30;
-    const end = job.running ? '' : job.exit === 0 ? '\n— finished —' : `\n— FAILED (exit code ${job.exit}) —`;
-    out.textContent = job.output.join('\n') + end;
-    if (atEnd) out.scrollTop = out.scrollHeight;
+    // Rewritten only when the output or the outcome changed (job.seq counts its lines; an older server has none)
+    const key = job.seq == null ? null : `${job.started}:${job.seq}:${job.running}:${job.exit}`;
+    if (key == null || key !== osOutKey) {
+      osOutKey = key;
+      const atEnd = out.scrollHeight - out.scrollTop - out.clientHeight < 30;
+      const end = job.running ? '' : job.exit === 0 ? '\n— finished —' : `\n— FAILED (exit code ${job.exit}) —`;
+      out.textContent = job.output.join('\n') + end;
+      if (atEnd) out.scrollTop = out.scrollHeight;
+    }
   }
 
   $('powerSudo').hidden = !!o.can_power;

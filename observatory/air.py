@@ -24,14 +24,17 @@ AIR_STALE = 60.0         # values older than this are shown as old
 AIR_MATCH = (("pm1", r"pm_?1(?:_0)?(?:um|_|$)"), ("pm25", r"pm_?2_?5"), ("pm4", r"pm_?4(?:_0)?(?:um|_|$)"),
              ("pm10", r"pm_?10(?:_0)?(?:um|_|$)"), ("temp", r"temp"), ("hum", r"hum"),
              ("voc", r"voc"), ("nox", r"nox"))
-# When a value is high: the rings' red (web/nav.js AIR_RINGS) and the popups' "High" range (web/topbar-boot.js),
-# keep them the same. It goes to the Console and to Telegram (Settings > Telegram > Messages: "Air quality high").
+# The rings' limits: key -> (amber from, red from). Sent to the pages in view() ("limits": web/nav.js uses them,
+# its own copy in AIR_RINGS is only for an older server); the popups' "High" ranges (web/topbar-boot.js AIR_INFO)
+# are prose and still carry the red edges: keep them the same.
+AIR_LIMITS = {"pm25": (15, 50), "pm10": (45, 100), "voc": (150, 250), "nox": (20, 150)}
+# When a value is high, it goes to the Console and to Telegram (Settings > Telegram > Messages: "Air quality high").
 # A sensor warns again only after going back below AIR_ALERT_CLEAR of its limit, and not within AIR_ALERT_GAP,
 # so a value hovering at the limit (a sanding session) gives one message, not one every 10 s.
-AIR_HIGH = (("pm25", "PM2.5", 50, " µg/m³", "run the dust extraction and wear a mask"),
-            ("pm10", "PM10", 100, " µg/m³", "run the dust extraction and wear a mask"),
-            ("voc", "VOC index", 250, "", "ventilate and find the source (finishes, glue, solvents)"),
-            ("nox", "NOx index", 150, "", "ventilate (a gas stove, a fire, fumes?)"))
+AIR_HIGH = (("pm25", "PM2.5", AIR_LIMITS["pm25"][1], " µg/m³", "run the dust extraction and wear a mask"),
+            ("pm10", "PM10", AIR_LIMITS["pm10"][1], " µg/m³", "run the dust extraction and wear a mask"),
+            ("voc", "VOC index", AIR_LIMITS["voc"][1], "", "ventilate and find the source (finishes, glue, solvents)"),
+            ("nox", "NOx index", AIR_LIMITS["nox"][1], "", "ventilate (a gas stove, a fire, fumes?)"))
 AIR_ALERT_CLEAR = 0.8
 AIR_ALERT_GAP = 30 * 60
 
@@ -204,7 +207,7 @@ class AirQuality:
         if not self.configured():
             return None
         return {"values": self.values, "age": time.time() - self.updated if self.updated else None,
-                "stale": not self.updated or time.time() - self.updated > AIR_STALE, "error": self.error,
+                "limits": AIR_LIMITS, "stale": not self.updated or time.time() - self.updated > AIR_STALE, "error": self.error,
                 "down_for": time.time() - self.down_since if self.down_since else None,
                 # How old the readings are: since the sensor last reported (the newest of its readings in Home
                 # Assistant), or since the last poll when Home Assistant gives no time
