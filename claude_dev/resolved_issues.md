@@ -2118,3 +2118,18 @@ Everything else is escaped.
       - Fix: Use time.monotonic() for every duration and timeout, as maintenance.py does. Keep time.time() only for timestamps that are stored or sent to pages, e.g. keep Hub.last_update for display and add a monotonic last_state_mono for the online check.
       - ID: `cross-python/10-monotonic-clock`
   - ID: `bridge-system/16-wallclock-intervals`
+- [x] **Accessibility and markup problems on both pages** `standards` · low · effort S
+  - Resolution (2026-12-10): the hidden page headings use a new .sr-only class in style.css instead of inline styles. The settings cards keep h3/h4/h5 with aria-level, which gives screen readers the intended h2-h4 outline and keeps the card styling; the rest of the markup fixes were done earlier.
+  - Progress (2026-12-10): settings.html, system.html and the settings modules: visually hidden h1 on both pages, type=button on all system.html buttons, aria-label (+ aria-controls) on icon-only and Details/Use buttons, a plain button list instead of the folder listbox, one fixed #setLive live region. NOT done: settings cards keep h3 with aria-level (the clean fix is h2 plus matching style.css selectors) and the h1 is inline-styled because there is no sr-only class.
+  - Where: [web/settings.html:32](../web/settings.html#L32), [web/system.html:46](../web/system.html#L46), [web/system.html:65](../web/system.html#L65), [web/system.html:83](../web/system.html#L83), [web/settings.js:147](../web/settings.js#L147), [web/settings.js:594-595](../web/settings.js#L594-L595), [web/settings.js:675](../web/settings.js#L675), [web/settings.js:282](../web/settings.js#L282), [web/settings.html:334](../web/settings.html#L334), [web/settings.js:242-246](../web/settings.js#L242-L246), [web/settings.js:43-45](../web/settings.js#L43-L45)
+  - Evidence: Problems found:
+- Neither page has an h1, and Settings cards start at h3.
+- Icon-only buttons are named only by title (camera remove, shop up/remove, draft cancel); tooltip.js moves title to data-tip on hover, so the name disappears while hovered.
+- Three 'Details' buttons share one name and have no aria-controls.
+- Every chat row's button is just 'Use'.
+- #folderList is a listbox holding buttons with role=option, an 'Up one level' button without that role and a <p>, with no arrow-key handling.
+- The aria-live #setMsg is moved around the DOM.
+- 10 buttons in system.html (and the E-stop in settings.html:22) have no type.
+  - Impact: Screen readers announce unclear or missing names and an invalid listbox; the heading outline is broken; there is no consistent type="button" convention.
+  - Fix: Add an h1 (or make card titles h2), aria-label on every icon-only button, aria-label="Details: Observatory | Bridge | OS packages" with aria-controls, aria-label="Use chat NAME". Drop role=listbox/option and use a plain list of buttons. Keep one fixed live region per card. Add type="button" everywhere.
+  - ID: `settings-system-ui/20-a11y-markup`
