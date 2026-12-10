@@ -5,14 +5,17 @@ bridge's updates (/api/state, /api/program, with their token), the dashboard's s
 camera), and the pages (web/). It also holds what the features use to answer: send_json, send_body, query, json_body,
 read_body, who and accepts_gzip."""
 
+import base64
 import functools
 import gzip
+import hashlib
 import hmac
 import ipaddress
 import json
 import logging
 import mimetypes
 import os
+import re
 import socket
 import sys
 import threading
@@ -59,6 +62,14 @@ PAGE_ALIASES = {"": "/index.html", "/": "/index.html",
                 "/history": "/history.html",       # jobs, statistics, maintenance
                 "/settings": "/settings.html"}     # name, camera, Files folder, Telegram, timelapse, logs
 MOVED_PAGES = {"/planing": "/surfacing", "/planing.html": "/surfacing"}   # a page's old name: bookmarks keep working
+# What a page may load (Content-Security-Policy): its own files, and three.js from jsDelivr (script-src). The only
+# inline scripts are the pages' import maps, allowed by their hash (html_csp). A script someone manages to inject
+# into a page therefore does not run. (Framing is handled in end_headers: the camera page may be framed.)
+CSP_BASE = ("default-src 'self'; script-src 'self' https://cdn.jsdelivr.net%s; style-src 'self' 'unsafe-inline'; "
+            "img-src 'self' data: blob:; font-src 'self'; connect-src 'self'; worker-src 'self' blob:; "
+            "object-src 'none'; base-uri 'self'; form-action 'self'")
+INLINE_SCRIPT = re.compile(r"<script(?![^>]*\bsrc=)[^>]*>(.*?)</script>", re.S | re.I)
+HTML_CSP = {}                  # file path -> (mtime_ns, size, the policy for it)
 STATIC_GZIP = {}               # file path -> (mtime_ns, size, gzip of it): the pages are compressed once
 PROGRAM_GZIP = {"id": None, "body": None}   # the loaded program's JSON, gzipped once per program id (_program)
 PROGRAM_GZIP_LOCK = threading.Lock()
@@ -90,6 +101,22 @@ def bridge_protocol(value):
     except (ValueError, OverflowError):
         return None
     return n if 0 <= n <= MAX_BRIDGE_PROTOCOL else None
+
+
+def html_csp(full, st):
+    """The Content-Security-Policy for a page: CSP_BASE with the hash of each inline script of the file (made once
+    per version of the file). The browser hashes the script's text with line breaks as LF."""
+    cached = HTML_CSP.get(full)
+    if cached and cached[:2] == (st.st_mtime_ns, st.st_size):
+        return cached[2]
+    with open(full, encoding="utf-8") as f:
+        text = f.read().replace("\r\n", "\n")
+    hashes = "".join(
+        " 'sha256-%s'" % base64.b64encode(hashlib.sha256(m.encode("utf-8")).digest()).decode()
+        for m in INLINE_SCRIPT.findall(text) if m.strip())
+    policy = CSP_BASE % hashes
+    HTML_CSP[full] = (st.st_mtime_ns, st.st_size, policy)
+    return policy
 
 
 def answers_errors(method):
@@ -478,6 +505,8 @@ class Handler(BaseHTTPRequestHandler):
         use_gzip = packed and st.st_size >= GZIP_MIN_BYTES and self.accepts_gzip()
         etag = '"%x-%x%s"' % (st.st_mtime_ns, st.st_size, "-gz" if use_gzip else "")
         headers = {"Cache-Control": "no-cache", "ETag": etag, "X-Content-Type-Options": "nosniff"}
+        if ext == ".html":
+            headers["Content-Security-Policy"] = html_csp(full, st)
         if packed:
             headers["Vary"] = "Accept-Encoding"
         if use_gzip:
