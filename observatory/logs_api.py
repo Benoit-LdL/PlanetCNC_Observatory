@@ -14,7 +14,7 @@ from urllib.parse import quote
 
 from observatory import app, routes
 from observatory.handler import MAX_LOG_MSG
-from observatory.logs import LOG, LOGS, LOG_FILE, log_client, short_agent
+from observatory.logs import LOG, LOGS, LOG_FILE, log_client
 from observatory.settings import save_settings
 from observatory.util import to_float
 
@@ -39,7 +39,7 @@ def _client_log(h):
         entries = data.get("entries") if isinstance(data.get("entries"), list) else []
         allowed = max(0, CLIENT_LOG_LIMIT - count)
         CLIENT_LOG_RATE[ip] = (window_start, count + len(entries))
-    who = "%s %s" % (ip, short_agent(h.headers.get("User-Agent")))
+    who = h.who()
     for e in entries[:allowed]:
         if isinstance(e, dict):
             level = {"debug": logging.DEBUG, "warn": logging.WARNING,

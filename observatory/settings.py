@@ -2,12 +2,12 @@
 Files folder they choose."""
 
 import copy
-import json
 import os
 import threading
 
 from observatory.app import APP_DIR, CONFIG, DATA_DIR
 from observatory.logs import LOG, log_files
+from observatory.util import read_json, single_slash, write_json
 
 
 SETTINGS_FILE = os.path.join(DATA_DIR, "settings.json")
@@ -169,14 +169,7 @@ def notify_rule(kind):
 
 def load_settings():
     """Read settings.json into SETTINGS, keeping the default of a value that is missing or not valid (SCHEMA)."""
-    try:
-        with open(SETTINGS_FILE, encoding="utf-8") as f:
-            saved = json.load(f)
-    except FileNotFoundError:
-        return
-    except (OSError, ValueError) as e:
-        LOG.warning("cannot read %s: %s - using default settings", SETTINGS_FILE, e)
-        return
+    saved = read_json(SETTINGS_FILE, log=LOG)   # a file that can't be read gives the defaults, with a warning
     if isinstance(saved, dict):
         for k, v in saved.items():
             if k in SCHEMA:
@@ -202,25 +195,8 @@ def save_settings(changes):
             for kind, rule in changes["notify_events"].items():
                 events.setdefault(kind, {}).update(rule)
             new["notify_events"] = events
-        tmp = SETTINGS_FILE + ".tmp"
-        try:
-            # Only this user may read it: it holds the Telegram bot token, the MQTT password and the Home Assistant
-            # token.
-            with open(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w", encoding="utf-8") as f:
-                json.dump(new, f, indent=2)
-                f.flush()
-                os.fsync(f.fileno())
-            try:
-                os.chmod(tmp, 0o600)  # also when the file existed with wider rights
-            except OSError:
-                pass
-            os.replace(tmp, SETTINGS_FILE)
-        except OSError:
-            try:
-                os.remove(tmp)
-            except OSError:
-                pass
-            raise
+        # Only this user may read it: it holds the Telegram bot token, the MQTT password and the Home Assistant token.
+        write_json(SETTINGS_FILE, new, mode=0o600, indent=2)
         SETTINGS.update(new)
         SETTINGS_REV[0] += 1
 
@@ -301,9 +277,7 @@ def norm_path(p):
     """A file path as TNG or this server writes it, made comparable (TNG writes //home/...)."""
     if not p:
         return ""
-    if p.startswith("//") and os.sep == "/":
-        p = "/" + p.lstrip("/")
-    return os.path.normcase(os.path.realpath(p))
+    return os.path.normcase(os.path.realpath(single_slash(p)))
 
 
 _REL_CACHE = {}   # (program path, Files folder) -> files_rel result: realpath() walks the disk, and this is per snapshot

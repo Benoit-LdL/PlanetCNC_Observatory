@@ -128,12 +128,17 @@ def expect_dict(data):
     return data
 
 
+def single_slash(p):
+    """TNG writes paths as //home/...: on Linux that is /home/..."""
+    if p.startswith("//") and os.sep == "/":
+        return "/" + p.lstrip("/")
+    return p
+
+
 def plain_path(p):
     """A file path made comparable without asking the file system (TNG writes //home/...): settings.norm_path
     also resolves links, which is slow and not for the state hooks."""
-    if p.startswith("//") and os.sep == "/":
-        p = "/" + p.lstrip("/")
-    return os.path.normcase(os.path.normpath(p))
+    return os.path.normcase(os.path.normpath(single_slash(p)))
 
 
 class SingleFlight:
