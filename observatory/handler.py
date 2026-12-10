@@ -402,8 +402,7 @@ class Handler(BaseHTTPRequestHandler):
                 state["bridge_protocol"] = bridge_protocol(data.get("protocol"))
                 state["estop_ok"] = (state["bridge_protocol"] or 0) >= ESTOP_PROTOCOL   # the page's E-stop button
                 app.HUB.set_state(state, source=self.client_address[0])
-            with app.HUB.cond:
-                reply["program_id"] = app.HUB.program["id"]
+            reply["program_id"] = app.HUB.get_program()["id"]
             # The program id lets the bridge resend the program after a server restart.
             reply["commands"] = app.HUB.take_commands()
             self.send_json(200, reply)
@@ -501,8 +500,7 @@ class Handler(BaseHTTPRequestHandler):
         """GET /api/program: the loaded program as {"id", "name", "text"}. Every browser that opens a page wants the
         same JSON, which for a big program takes a while to make and send, so it is gzipped once per program id
         (not rebuilt for each request), and the id is its ETag: a browser that already has it gets a 304."""
-        with app.HUB.cond:
-            prog = app.HUB.program   # set_program replaces it as a whole and never changes it
+        prog = app.HUB.get_program()   # set_program replaces it as a whole and never changes it
         zipped = len(prog["text"]) >= GZIP_MIN_BYTES and self.accepts_gzip()
         etag = '"%s%s"' % (prog["id"], "-gz" if zipped else "")
         headers = {"Cache-Control": "no-cache", "ETag": etag, "Vary": "Accept-Encoding"}
@@ -563,9 +561,8 @@ class Handler(BaseHTTPRequestHandler):
         delta = {} if self.query("delta") == "1" else None   # a page that merges (older pages get the whole state)
         try:
             while True:
-                with app.HUB.cond:
-                    # Wake on change, or every second so 'bridge offline' gets noticed.
-                    app.HUB.cond.wait_for(lambda: app.HUB.state_seq != last_seq, timeout=1.0)
+                # Wake on change, or every second so 'bridge offline' gets noticed.
+                app.HUB.wait_change(last_seq, timeout=1.0)
                 now = time.time()
                 if now - last_touch >= SSE_TOUCH_EVERY:
                     self._viewer("dashboard")

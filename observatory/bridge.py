@@ -354,6 +354,11 @@ class Hub:
             self.state_seq += 1
             self.cond.notify_all()
 
+    def wait_change(self, last_seq, timeout=1.0):
+        """Block until state_seq differs from last_seq or the timeout passes (the live streams' wait)."""
+        with self.cond:
+            self.cond.wait_for(lambda: self.state_seq != last_seq, timeout=timeout)
+
     def get(self, key, default=None):
         """One value of the machine state, read under the lock."""
         with self.cond:
@@ -470,7 +475,7 @@ def watch_bridge():
                 app.HUB.offline_since = app.HUB.last_state_mono
         if online[0] and not now_online:
             app.HUB.log("warn", "TNG bridge lost - no updates for %d s" % BRIDGE_TIMEOUT)
-            if app.NOTIFY and app.HUB.state.get("job"):
+            if app.NOTIFY and app.HUB.get("job"):
                 app.NOTIFY.event("bridge_lost")
         online[0] = now_online
 

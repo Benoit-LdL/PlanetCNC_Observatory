@@ -115,8 +115,7 @@ class Timelapse:
                         cam.name)
 
     def _tool_up(self, rec):
-        with app.HUB.cond:
-            work = app.HUB.state.get("work") or []
+        work = app.HUB.get("work") or []
         return len(work) > 2 and work[2] >= rec["clear_z"] - 0.05
 
     def _wait_tool_up(self, rec, deadline):

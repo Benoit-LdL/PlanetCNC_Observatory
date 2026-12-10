@@ -447,8 +447,8 @@ class HomeAssistant:
     def operation(self, line):
         """(number, count, name, first line, first line of the next one) of the operation the
         program is at, or None."""
-        with app.HUB.cond:
-            pid, text = app.HUB.program["id"], app.HUB.program["text"]
+        program = app.HUB.get_program()
+        pid, text = program["id"], program["text"]
         if self.ops[0] != pid:  # read each program once
             ops = program_operations(text)
             self.ops = (pid, ops, [o[0] for o in ops], text.count("\n") + 1)
