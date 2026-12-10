@@ -287,15 +287,31 @@ def power_action(action, who):
 SERVER_STARTED = time.time()
 
 
+_DIGESTS = {}   # path -> ((mtime, size), sha1): the bridge copies are hashed again only when they change
+
+
 def _file_digest(path):
     try:
-        with open(path, "rb") as f:
-            return hashlib.sha1(f.read()).hexdigest()
+        st = os.stat(path)
+        key = (st.st_mtime_ns, st.st_size)
+        if _DIGESTS.get(path, (None,))[0] != key:
+            with open(path, "rb") as f:
+                _DIGESTS[path] = (key, hashlib.sha1(f.read()).hexdigest())
+        return _DIGESTS[path][1]
     except OSError:
         return None
 
 
+_HOST = {}   # what doesn't change while the server runs: model, OS name
+
+
 def os_release():
+    if "os" not in _HOST:
+        _HOST["os"] = _os_release()
+    return _HOST["os"]
+
+
+def _os_release():
     info = {}
     for line in read_text("/etc/os-release").splitlines():
         k, _, v = line.partition("=")
@@ -312,7 +328,8 @@ def system_view():
         "host": {
             "hostname": socket.gethostname(),
             "address": lan_address(),
-            "model": read_text("/proc/device-tree/model").rstrip("\x00") or platform.machine(),
+            "model": _HOST.setdefault(
+                "model", read_text("/proc/device-tree/model").rstrip("\x00") or platform.machine()),
             "os": os_release(),
             "kernel": "%s %s" % (platform.release(), platform.machine()),
             "python": sys.version.split()[0],

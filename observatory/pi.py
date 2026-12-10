@@ -171,11 +171,15 @@ class SystemStats:
         s["power"] = power_status(s["throttled"])
         return s
 
+    _vcgencmd = None
+
     def _get_throttled(self):
         """Raspberry Pi firmware flags (under-voltage, throttling), checked every 10 s."""
         if time.time() - self._throttle_checked >= 10.0:
             self._throttle_checked = time.time()
-            exe = shutil.which("vcgencmd")
+            if self._vcgencmd is None:   # looked up once ("" = not on this computer)
+                self._vcgencmd = shutil.which("vcgencmd") or ""
+            exe = self._vcgencmd
             if exe:
                 try:
                     out = subprocess.run([exe, "get_throttled"], capture_output=True, text=True, timeout=3).stdout

@@ -283,3 +283,8 @@ maintenance.json.tmp
 
 # G-code details and thumbnails of the Files folder, made again when a file changes (observatory/gcode_meta.py)
 gcode_cache/
+
+# Trace outline programs and the last one made (observatory/outline.py), saved on the Pi
+outline/
+outline_last.json
+outline_last.json.tmp

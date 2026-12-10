@@ -57,8 +57,8 @@ RASTER_MAX_STEPS = 4096          # ... or when one move would cross more cells t
 
 COMMENT_RE = re.compile(rb"\(([^)]*)\)?")   # (an unclosed comment runs to the end of the line)
 # Which CAM program wrote the file, from words in its first comments
-CAM_WORDS = (("fusion", "Autodesk Fusion"), ("autodesk", "Autodesk Fusion"), ("vectric", "Vectric"), ("vcarve", "Vectric"),
-             ("aspire", "Vectric"), ("estlcam", "Estlcam"), ("carbide create", "Carbide Create"),
+CAM_WORDS = (("fusion", "Autodesk Fusion"), ("autodesk", "Autodesk Fusion"), ("vectric", "Vectric"),
+             ("vcarve", "Vectric"), ("aspire", "Vectric"), ("estlcam", "Estlcam"), ("carbide create", "Carbide Create"),
              ("freecad", "FreeCAD"), ("kiri", "Kiri:Moto"), ("mastercam", "Mastercam"), ("solidcam", "SolidCAM"),
              ("hsmworks", "HSMWorks"), ("cambam", "CamBam"), ("planetcnc", "PlanetCNC"),
              ("observatory", "Observatory"))
@@ -113,7 +113,8 @@ def _cached(full, key, retry=True):
         except (OSError, ValueError):
             return None
         _remember(full, entry)
-    if entry.get("format") != CACHE_FORMAT or entry.get("path") != full or [entry.get("size"), entry.get("mtime")] != list(key):
+    if (entry.get("format") != CACHE_FORMAT or entry.get("path") != full
+            or [entry.get("size"), entry.get("mtime")] != list(key)):
         return None
     retry_after = (entry.get("meta") or {}).get("retry_after")
     if retry and retry_after and time.time() >= retry_after:
@@ -211,7 +212,7 @@ def _worker():
 
 def _log(text):
     from observatory.logs import LOG   # here, not at the top: the parsing process (_main) has no log
-    LOG.warning("gcode_meta: %s", text)
+    LOG.getChild("gcode").warning("%s", text)
 
 
 def _read(full):

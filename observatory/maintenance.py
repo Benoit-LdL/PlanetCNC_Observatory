@@ -2,8 +2,8 @@
 
 Counters follow the machine state from the bridge: hours running, hours in a job, spindle hours
 (the spindle turning, in a program or switched on by hand in TNG), the number of jobs, and spindle
-hours per tool number (to follow a bit's wear). Each task counts one of them, or days, from when it was last done; it is "soon" when
-little is left (its warn share of the interval) and "due" once the interval is reached. A task that
+hours per tool number (to follow a bit's wear). Each task counts one of them, or days, from when it was last done;
+it is "soon" when little is left (its warn share of the interval) and "due" once the interval is reached. A task that
 becomes due goes to Telegram and the dashboard's console once, then again at most once a day while
 still due, never during a job (after it instead).
 
@@ -24,7 +24,7 @@ from observatory.logs import LOG
 from observatory.outline import is_trace
 from observatory.util import MAX_GAP, set_aside_corrupt, spindle_turning
 
-log_maint = LOG.getChild("maintenance")
+log_maint = LOG.getChild("maint")
 
 MAINT_FILE = "maintenance.json"   # in app.DATA_DIR
 SAVE_EVERY = 300       # s: how often the counters are saved while they move (a crash loses at most this much)
@@ -67,6 +67,8 @@ def _num(v, default=None):
 
 
 class Maintenance:
+    """The maintenance tasks, their counters and the log of what was done."""
+
     def __init__(self, path=None):
         self.path = path or os.path.join(app.DATA_DIR, MAINT_FILE)
         self.lock = threading.Lock()       # the data; the state hook takes it too, so never hold it for I/O
@@ -93,7 +95,8 @@ class Maintenance:
         except FileNotFoundError:
             data = None
         except (OSError, ValueError) as e:
-            write_defaults = set_aside_corrupt(self.path, e, "starting from the default tasks and zero counters") is not None
+            write_defaults = set_aside_corrupt(
+                self.path, e, "starting from the default tasks and zero counters") is not None
             data = None
         if data is None:
             now = time.time()
@@ -111,7 +114,8 @@ class Maintenance:
             if isinstance(t, dict) and str(n).isdigit():
                 self.tools[str(int(n))] = {"s": max(0.0, _num(t.get("s"), 0.0)), "name": str(t.get("name") or ""),
                                            "t": _num(t.get("t"), 0)}
-        self.tasks = [t for t in data.get("tasks") or [] if isinstance(t, dict) and t.get("id") and t.get("counts") in KIND_KEYS]
+        self.tasks = [t for t in data.get("tasks") or []
+                      if isinstance(t, dict) and t.get("id") and t.get("counts") in KIND_KEYS]
         self._summarize()
 
     def _snapshot(self):
@@ -218,7 +222,8 @@ class Maintenance:
             tasks = []
             for t in self.tasks:
                 since, share, status = self._progress(t)
-                tasks.append({**{k: t.get(k) for k in ("id", "name", "counts", "tool", "interval", "warn", "notes", "last", "log")},
+                tasks.append({**{k: t.get(k) for k in ("id", "name", "counts", "tool", "interval", "warn", "notes",
+                                                       "last", "log")},
                               "unit": UNITS[t["counts"]], "since": round(since, 3), "progress": round(share, 4),
                               "left": round(t["interval"] - since, 3), "status": status,
                               "tool_name": (self.tools.get(str(t.get("tool"))) or {}).get("name", "")})

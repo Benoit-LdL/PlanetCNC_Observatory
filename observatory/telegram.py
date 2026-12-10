@@ -7,11 +7,13 @@ import http.client
 import json
 import os
 import queue
+import re
 import threading
 import time
 import urllib.error
 import urllib.request
 import zlib
+from html import unescape as html_unescape
 from urllib.parse import urlencode
 
 from observatory import app
@@ -28,7 +30,17 @@ TELEGRAM_API = os.environ.get("PCNC_TELEGRAM_API", "https://api.telegram.org")  
 TELEGRAM_POLL = 50              # seconds a getUpdates long poll waits for messages
 TELEGRAM_BATCH = 100            # most updates one getUpdates answers with (Telegram's default limit)
 TELEGRAM_MAX_UPLOAD = 49 * 2**20
+TELEGRAM_TEXT = 4096            # most characters in a message
+TELEGRAM_CAPTION = 1024         # ... and in a photo or video caption
 TELEGRAM_OLD_MESSAGE = 120      # commands older than this (s) when they arrive are ignored
+
+
+class TelegramBusy(RuntimeError):
+    """Telegram answered 429: too many messages, try again after `wait` seconds."""
+
+    def __init__(self, text, wait):
+        super().__init__(text)
+        self.wait = wait
 
 
 class Notifier:
@@ -244,25 +256,42 @@ class Notifier:
         return bool(SETTINGS["telegram_token"] and SETTINGS["telegram_chat"])
 
     def api(self, method, fields=None, file=None, timeout=30):
-        """Call the Bot API. `file` = (field, filename, bytes, content type) uploads it."""
+        """Call the Bot API. `file` = (field, filename, bytes or a file path, content type) uploads it
+        (a path is streamed, not read into memory). When Telegram answers 429 (too many messages), waits
+        the time it asks for and tries again, twice at most (not for getUpdates, which has its own wait,
+        nor when the caller is in a hurry: timeout 5 s or less)."""
+        tries = 3 if method != "getUpdates" and timeout > 5 else 1
+        for attempt in range(tries):
+            try:
+                return self._api_once(method, fields, file, timeout)
+            except TelegramBusy as e:
+                if attempt == tries - 1:
+                    raise
+                log_notify.info("Telegram asks to wait %d s before the next message", e.wait)
+                time.sleep(e.wait)
+
+    def _api_once(self, method, fields, file, timeout):
         token = SETTINGS["telegram_token"]
         if not token:
             raise RuntimeError("no bot token")
         fields = {k: (json.dumps(v) if isinstance(v, (list, dict)) else str(v)) for k, v in (fields or {}).items()}
+        headers = {}
         if file:
             boundary = "pcnc" + os.urandom(12).hex()
-            parts = []
-            for k, v in fields.items():
-                parts.append(('--%s\r\nContent-Disposition: form-data; name="%s"\r\n\r\n%s\r\n' % (boundary, k, v)).encode())
+            head = b"".join(('--%s\r\nContent-Disposition: form-data; name="%s"\r\n\r\n%s\r\n' % (boundary, k, v)).encode()
+                            for k, v in fields.items())
             field, filename, data, ctype = file
-            parts.append(('--%s\r\nContent-Disposition: form-data; name="%s"; filename="%s"\r\nContent-Type: %s\r\n\r\n'
-                          % (boundary, field, filename, ctype)).encode() + data + b"\r\n")
-            parts.append(("--%s--\r\n" % boundary).encode())
-            body, ctype = b"".join(parts), "multipart/form-data; boundary=" + boundary
+            head += ('--%s\r\nContent-Disposition: form-data; name="%s"; filename="%s"\r\nContent-Type: %s\r\n\r\n'
+                     % (boundary, field, filename, ctype)).encode()
+            tail = ("\r\n--%s--\r\n" % boundary).encode()
+            size = len(data) if isinstance(data, bytes) else os.path.getsize(data)
+            headers["Content-Length"] = str(len(head) + size + len(tail))
+            body = self._multipart(head, data, tail)
+            ctype = "multipart/form-data; boundary=" + boundary
         else:
             body, ctype = urlencode(fields).encode(), "application/x-www-form-urlencoded"
-        req = urllib.request.Request("%s/bot%s/%s" % (TELEGRAM_API, token, method), data=body,
-                                     headers={"Content-Type": ctype})
+        headers["Content-Type"] = ctype
+        req = urllib.request.Request("%s/bot%s/%s" % (TELEGRAM_API, token, method), data=body, headers=headers)
         try:
             with urllib.request.urlopen(req, timeout=timeout) as r:
                 reply = json.loads(r.read() or b"{}")
@@ -278,8 +307,29 @@ class Notifier:
         if not isinstance(reply, dict):
             raise RuntimeError("Telegram sent something unexpected")
         if not reply.get("ok"):
+            if reply.get("error_code") == 429:
+                try:
+                    wait = int((reply.get("parameters") or {}).get("retry_after") or 5)
+                except (TypeError, ValueError):
+                    wait = 5
+                raise TelegramBusy(reply.get("description") or "Too Many Requests", min(max(wait, 1), 60))
             raise RuntimeError(reply.get("description") or "Telegram refused the request")
         return reply.get("result")
+
+    @staticmethod
+    def _multipart(head, data, tail):
+        """The body of an upload, in pieces: the file is read from disk as it goes out."""
+        yield head
+        if isinstance(data, bytes):
+            yield data
+        else:
+            with open(data, "rb") as f:
+                while True:
+                    chunk = f.read(65536)
+                    if not chunk:
+                        break
+                    yield chunk
+        yield tail
 
     def send(self, text, photo=False, quiet=False, chat=None, timeout=30, cam=None):
         """A message, with a camera photo when asked and available (from `cam`, by default the camera
@@ -287,18 +337,29 @@ class Notifier:
         return self._send(text, photo, quiet, chat, timeout, cam)[0]
 
     def _send(self, text, photo=False, quiet=False, chat=None, timeout=30, cam=None):
-        """As send(), returning (error text or "", the message's id or None)."""
+        """As send(), returning (error text or "", the message's id or None). Nothing is cut: a text over
+        Telegram's limits goes out in several messages (a photo's long caption follows it as a message)."""
         chat = chat or SETTINGS["telegram_chat"]
         jpeg = camera_snapshot(cam) if photo else None
         try:
             if jpeg:
-                sent = self.api("sendPhoto", {"chat_id": chat, "caption": text[:1024], "parse_mode": "HTML",
+                caption = text if len(text) <= TELEGRAM_CAPTION else ""
+                sent = self.api("sendPhoto", {"chat_id": chat, "caption": caption, "parse_mode": "HTML",
                                               "disable_notification": quiet},
                                 ("photo", "camera.jpg", jpeg, "image/jpeg"), timeout=timeout)
+                if not caption:
+                    return self._send(text, False, quiet, chat, timeout)
+                return "", (sent or {}).get("message_id")
+            fields = {"chat_id": chat, "text": text, "parse_mode": "HTML", "disable_notification": quiet,
+                      "disable_web_page_preview": True}
+            if len(text) > TELEGRAM_TEXT:   # too long to keep its formatting: plain text, in pieces
+                plain = html_unescape(re.sub(r"<[^>]*>", "", text))
+                sent = None
+                for n in range(0, len(plain), TELEGRAM_TEXT):
+                    fields.pop("parse_mode", None)
+                    sent = self.api("sendMessage", dict(fields, text=plain[n:n + TELEGRAM_TEXT]), timeout=timeout)
             else:
-                sent = self.api("sendMessage", {"chat_id": chat, "text": text[:4096], "parse_mode": "HTML",
-                                                "disable_notification": quiet, "disable_web_page_preview": True},
-                                timeout=timeout)
+                sent = self.api("sendMessage", fields, timeout=timeout)
             return "", (sent or {}).get("message_id")
         except RuntimeError as e:
             log_notify.warning("sending to Telegram failed: %s", e)
@@ -331,13 +392,13 @@ class Notifier:
             self.send(caption + "\n(The timelapse is too big for Telegram; it's kept on the Pi, in the timelapses folder.)",
                       quiet=quiet)
             return
-        with open(path, "rb") as f:
-            data = f.read()
         ctype = "image/gif" if path.endswith(".gif") else "video/mp4"
         try:
-            self.api(method, {"chat_id": SETTINGS["telegram_chat"], "caption": caption[:1024], "parse_mode": "HTML",
-                              "disable_notification": quiet},
-                     (field, os.path.basename(path), data, ctype), timeout=300)
+            self.api(method, {"chat_id": SETTINGS["telegram_chat"], "caption": caption if len(caption) <= TELEGRAM_CAPTION else "",
+                              "parse_mode": "HTML", "disable_notification": quiet},
+                     (field, os.path.basename(path), path, ctype), timeout=300)
+            if len(caption) > TELEGRAM_CAPTION:   # too long for a caption: it follows as a message
+                self.send(caption, quiet=quiet)
         except RuntimeError as e:
             log_notify.warning("sending the timelapse failed: %s", e)
             self.send(caption)
@@ -441,14 +502,14 @@ class Notifier:
         for i, d in enumerate(view["devices"]):
             st = d["state"]
             if st == "on":
-                label, want = "\U0001f7e2 %s · on%s" % (d["name"], " %d %%" % d["pct"] if d.get("pct") else ""), 0
+                label, want = "\U0001f7e2 on%s · %s" % (" %d %%" % d["pct"] if d.get("pct") else "", d["name"]), 0
             elif st == "off":
-                label, want = "\u26aa %s · off" % d["name"], 1
+                label, want = "\u26aa off · %s" % d["name"], 1
             else:
-                label, want = "\u26d4 %s · %s" % (d["name"], "not found" if st == "missing" else st or "…"), None
+                label, want = "\u26d4 %s · %s" % ("not found" if st == "missing" else st or "…", d["name"]), None
             # 64 bytes at most: the device's place in the list and a checksum of its entity id, not the id
             data = "shop:%d:%08x:%s" % (i, zlib.crc32(d["entity"].encode()), "-" if want is None else want)
-            rows.append([{"text": label[:60], "callback_data": data}])
+            rows.append([{"text": label, "callback_data": data}])
         rows.append([{"text": "\U0001f504 Refresh", "callback_data": "shop:refresh"}])
         lines = [head]
         if view["error"]:

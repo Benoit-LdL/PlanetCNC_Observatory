@@ -32,6 +32,8 @@ from observatory.logs import LOG
 from observatory.settings import files_rel
 from observatory.util import MAX_GAP, job_finished, job_name, set_aside_corrupt, spindle_turning
 
+log_history = LOG.getChild("history")
+
 
 HISTORY_DIR = os.path.join(DATA_DIR, "history")
 INDEX_FILE = os.path.join(HISTORY_DIR, "jobs.json")
@@ -76,7 +78,7 @@ def _read_json(path, default=None):
     except FileNotFoundError:
         return default
     except (OSError, ValueError) as e:
-        LOG.warning("history: cannot read %s: %s", path, e)
+        log_history.warning("cannot read %s: %s", path, e)
         return default
 
 
@@ -97,12 +99,14 @@ def _meta(path):
     try:
         m = fn(path)
     except Exception:
-        LOG.exception("history: gcode_meta.meta_for failed")
+        log_history.exception("gcode_meta.meta_for failed")
         return None
     return {k: m[k] for k in META_KEYS if k in m} if isinstance(m, dict) else None
 
 
 class History:
+    """Job history: the finished jobs, their samples and statistics, saved on the Pi."""
+
     def __init__(self):
         self.lock = threading.Lock()   # self.cur, self.jobs
         self.save_lock = threading.Lock()   # one write of jobs.json at a time (taken before self.lock)
@@ -117,7 +121,7 @@ class History:
                 if name.endswith(".tmp"):
                     _remove(os.path.join(HISTORY_DIR, name))
         except OSError as e:
-            LOG.warning("history: cannot create %s: %s", HISTORY_DIR, e)
+            log_history.warning("cannot create %s: %s", HISTORY_DIR, e)
         self.jobs = self._load_index()
         self._recover()
         threading.Thread(target=self._work, name="history", daemon=True).start()
@@ -242,7 +246,7 @@ class History:
                     last_checkpoint = time.time()
                     self._checkpoint()
             except Exception:
-                LOG.exception("history: %s failed", kind or "background work")
+                log_history.exception("%s failed", kind or "background work")
 
     def _finish(self, cur, outcome=None):
         """Record a job that has ended: its samples, then its summary in the list."""
@@ -254,7 +258,7 @@ class History:
             _write_json(os.path.join(HISTORY_DIR, "job-%s.json" % job["id"]),
                         {"id": job["id"], "fields": SAMPLE_FIELDS, "interval": cur["interval"], "rows": cur["rows"]})
         except OSError as e:
-            LOG.error("history: cannot save the samples of job %s: %s", job["id"], e)
+            log_history.error("cannot save the samples of job %s: %s", job["id"], e)
             job["samples"] = 0
         with self.lock:
             self.jobs.append(job)
@@ -269,7 +273,7 @@ class History:
             self.meta_wait.append((job["id"], cur["file"], 0))
         self._save_index()
         _remove(CURRENT_FILE)
-        LOG.info("history: job %s recorded: %s, %s, %d samples", job["id"], job["name"], job["outcome"], job["samples"])
+        log_history.info("job %s recorded: %s, %s, %d samples", job["id"], job["name"], job["outcome"], job["samples"])
 
     def _retry_meta(self):
         waiting, self.meta_wait = self.meta_wait, []
@@ -305,7 +309,7 @@ class History:
         try:
             self._finish(cur, outcome="interrupted")
         except (OSError, KeyError, TypeError, IndexError) as e:
-            LOG.warning("history: cannot recover the interrupted job: %s", e)
+            log_history.warning("cannot recover the interrupted job: %s", e)
             _remove(CURRENT_FILE)
 
     def _save_index(self):
@@ -317,7 +321,7 @@ class History:
             try:
                 _write_text(INDEX_FILE, text)
             except OSError as e:
-                LOG.error("history: cannot save %s: %s", INDEX_FILE, e)
+                log_history.error("cannot save %s: %s", INDEX_FILE, e)
 
     # ----- what the API shows -----
 
@@ -414,15 +418,16 @@ def _remove(path):
 def _halve(rows):
     """Average neighbouring samples in pairs (Z: the deepest of the two)."""
     out = []
+    def mean(a, b, i, nd):
+        vals = [x for x in (a[i], b[i]) if x is not None]
+        return round(sum(vals) / len(vals), nd) if vals else None
+
     for a, b in zip(rows[0::2], rows[1::2] + [None]):
         if b is None:
             out.append(a)
             continue
-        def mean(i, nd):
-            vals = [x for x in (a[i], b[i]) if x is not None]
-            return round(sum(vals) / len(vals), nd) if vals else None
         zs = [x for x in (a[2], b[2]) if x is not None]
-        out.append([a[0], mean(1, 1), min(zs) if zs else None])
+        out.append([a[0], mean(a, b, 1, 1), min(zs) if zs else None])
     return out
 
 
@@ -471,9 +476,11 @@ def _stats(jobs, weeks=12, months=12):
     today = date.today()
     week0 = _week_start(today) - timedelta(weeks=weeks - 1)
     month0 = _month_add(today.replace(day=1), -(months - 1))
-    week_rows = [{"key": (week0 + timedelta(weeks=i)).isoformat(), "label": (week0 + timedelta(weeks=i)).strftime("%d %b"),
+    week_rows = [{"key": (week0 + timedelta(weeks=i)).isoformat(),
+                  "label": (week0 + timedelta(weeks=i)).strftime("%d %b"),
                   "jobs": 0, "hours": 0.0, "spindle_hours": 0.0} for i in range(weeks)]
-    month_rows = [{"key": _month_add(month0, i).strftime("%Y-%m"), "label": calendar.month_abbr[_month_add(month0, i).month],
+    month_rows = [{"key": _month_add(month0, i).strftime("%Y-%m"),
+                   "label": calendar.month_abbr[_month_add(month0, i).month],
                    "jobs": 0, "hours": 0.0, "spindle_hours": 0.0} for i in range(months)]
     totals = {"jobs": 0, "hours": 0.0, "spindle_hours": 0.0, "finished": 0, "stopped": 0, "estop": 0, "interrupted": 0}
     files = {}
@@ -524,7 +531,8 @@ def api_list(h):
         total, seq = len(hist.jobs), hist.seq
         top = total - offset   # newest first: slice the page from the end, without copying the whole list
         jobs = hist.jobs[max(0, top - limit):top][::-1] if top > 0 else []
-    h._json(200, {"ok": True, "jobs": jobs, "total": total, "offset": offset, "seq": seq, "running": hist.running(full=True)})
+    h._json(200, {"ok": True, "jobs": jobs, "total": total, "offset": offset, "seq": seq,
+                  "running": hist.running(full=True)})
 
 
 def api_job(h):
@@ -601,7 +609,8 @@ def api_note(h):
     if not app.HISTORY.set_note(str(data.get("id") or ""), note):
         h._json(404, {"ok": False, "message": "no such job"})
         return
-    h._json(200, {"ok": True, "message": "note saved" if note else "note removed", "note": note, "seq": app.HISTORY.seq})
+    h._json(200, {"ok": True, "message": "note saved" if note else "note removed", "note": note,
+                  "seq": app.HISTORY.seq})
 
 
 def api_delete(h):

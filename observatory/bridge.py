@@ -156,7 +156,8 @@ class Hub:
                 if now - queued_at <= COMMAND_TTL:
                     fresh.append(cmd)
                 else:
-                    self.results[cmd["id"]] = {"ok": False, "message": "TNG did not pick up the command in time"}
+                    if self.cmd_info.pop(cmd["id"], None) is not None:   # None: nobody waits for it any more
+                        self.results[cmd["id"]] = {"ok": False, "message": "TNG did not pick up the command in time"}
                     log_bridge.warning("command #%d (%s) expired: the bridge did not pick it up within %.0f s",
                                        cmd["id"], cmd.get("op"), COMMAND_TTL)
             if fresh:
@@ -170,6 +171,9 @@ class Hub:
         with self.cond:
             for r in results:
                 if isinstance(r, dict) and "id" in r:
+                    if r["id"] not in self.cmd_info:   # answered too late: wait_result gave up, nobody will pick it up
+                        log_bridge.debug("late answer to command #%s ignored", r["id"])
+                        continue
                     self.results[r["id"]] = {"ok": bool(r.get("ok")), "message": str(r.get("message") or ""),
                                              "value": r.get("value")}
                     queued_at, desc = self.cmd_info.pop(r["id"], (None, "?"))
@@ -186,6 +190,7 @@ class Hub:
                 for queued_at, cmd in self.commands:
                     if cmd["id"] == cmd_id and time.time() - queued_at > COMMAND_TTL:
                         self.commands.remove((queued_at, cmd))
+                        self.cmd_info.pop(cmd_id, None)
                         log_bridge.warning("command #%d dropped: the bridge is not responding", cmd_id)
                         return {"ok": False, "message": "TNG bridge is not responding - command dropped"}
                 remaining = end - time.time()
