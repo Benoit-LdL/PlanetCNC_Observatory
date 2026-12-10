@@ -18,6 +18,7 @@ PROC_STAT = "/proc/stat"
 PROC_MEMINFO = "/proc/meminfo"
 PROC_UPTIME = "/proc/uptime"
 THERMAL_ZONE = "/sys/class/thermal/thermal_zone0/temp"
+THROTTLED_FILE = "/sys/devices/platform/soc/soc:firmware/get_throttled"   # the firmware flags, as vcgencmd gives them
 PROC_NET_ROUTE = "/proc/net/route"
 PROC_NET_WIRELESS = "/proc/net/wireless"
 SYS_NET = "/sys/class/net"
@@ -171,9 +172,16 @@ class SystemStats:
     _vcgencmd = None
 
     def _get_throttled(self):
-        """Raspberry Pi firmware flags (under-voltage, throttling), checked every 10 s."""
+        """Raspberry Pi firmware flags (under-voltage, throttling), checked every 10 s: from the kernel's file when
+        it has one (the same flags, no process to start), else from `vcgencmd get_throttled`."""
         if time.monotonic() - self._throttle_checked >= 10.0:
             self._throttle_checked = time.monotonic()
+            try:
+                with open(THROTTLED_FILE) as f:
+                    self._throttled = int(f.read().strip(), 16)   # "50005" (no 0x)
+                return self._throttled
+            except (OSError, ValueError):
+                pass   # not on this kernel: vcgencmd
             if self._vcgencmd is None:   # looked up once ("" = not on this computer)
                 self._vcgencmd = shutil.which("vcgencmd") or ""
             exe = self._vcgencmd
