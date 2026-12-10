@@ -121,7 +121,7 @@ def sse_entry(fresh=False):
 def sse_delta(parts, now, sent):
     """The message of a delta stream (/api/events?delta=1): the keys of `parts` (key -> JSON) that differ from `sent`,
     what this connection got last (updated here; empty: the first message, with every key), "gone" for the keys that
-    left, and server_time. The page merges it into the state it has (web/app.js mergeState)."""
+    left, and server_time. The page merges it into the state it has (web/live-stream.js mergeState)."""
     items = ["%s:%s" % (json.dumps(k), v) for k, v in parts.items() if sent.get(k) != v]
     gone = [k for k in sent if k not in parts]
     sent.update(parts)

@@ -9,6 +9,7 @@ import { initSystem, systemOnState } from './system-ui.js';
 import { navOnState, viewerQuery } from './nav.js';
 import { sentence, UNREACHABLE } from './msg.js';
 import { playMjpeg } from './mjpeg.js';
+import { openLiveStream } from './live-stream.js';
 
 const $ = (id) => document.getElementById(id);
 const ROW_H = 20;          // must match .row height in style.css
@@ -1494,7 +1495,6 @@ function renderName(name) {
 // ---------------------------------------------------------------- connection to the server
 
 const STALL_MS = 6000;     // the server sends at least one update a second
-let es = null;
 let lastMessage = 0;
 
 /** Live updates stopped: show it, log it once, and free the camera's connection for the reconnect. */
@@ -1508,53 +1508,43 @@ function connectionLost(why) {
   renderInfo();
 }
 
-/** The live stream (?delta=1) sends only the keys that changed since its last message: the first one has all of
- *  them, and `gone` names keys that left. A server that sends whole states (an older one) merges just as well. */
-function mergeState(live, patch) {
-  const { gone, ...changed } = patch;
-  const merged = { ...live, ...changed };
-  for (const key of gone || []) delete merged[key];
-  return merged;
-}
-
-function connect() {
-  if (resting) return;
-  es?.close();
-  lastMessage = Date.now();  // give the new connection time before the watchdog judges it
-  es = new EventSource('/api/events?' + viewerQuery('dashboard') + '&delta=1');
-  const me = es;
-  let live = {};   // the state as merged from this connection's messages
-  es.onmessage = (e) => {
+// One tab per browser holds the stream and relays it to the others (live-stream.js): the browser has only 6
+// connections to the Pi, and a few tabs each holding one would leave the rest, and the E-stop, waiting.
+const stream = openLiveStream({
+  url: '/api/events?' + viewerQuery('dashboard') + '&delta=1',
+  onState(live) {
     lastMessage = Date.now();
     if (liveDownSince) {
       log.info(`live connection back after ${((Date.now() - liveDownSince) / 1000).toFixed(0)} s`);
       liveDownSince = null;
       camSync();  // reopen the camera stream it closed
     }
-    try { live = mergeState(live, JSON.parse(e.data)); onState(live); } catch (err) { log.error('state update failed:', err); }
-  };
-  es.onopen = () => {
-    live = {};   // a new connection starts with a whole state
+    try { onState(live); } catch (err) { log.error('state update failed:', err); }
+  },
+  onOpen() {
     log.debug('live connection open');
     // After a server restart the old camera stream is dead: reopen it (not one that visibilitychange
     // has just opened as the tab came back).
     if (camShouldStream() && !camStream) camStart();
-  };
-  es.onerror = () => {
-    if (me !== es) return;
-    connectionLost(`connection error (${['connecting', 'open', 'closed'][me.readyState]})`);
-    // EventSource reconnects by itself unless the server answered with an error.
-    if (me.readyState === EventSource.CLOSED) setTimeout(connect, 3000);
-  };
+  },
+  onError: connectionLost,
+  onFault: (err) => log.error('state update failed:', err),
+});
+
+function connect() {
+  if (resting) return;
+  lastMessage = Date.now();  // give the new connection time before the watchdog judges it
+  stream.connect();
 }
 
 // A connection can also go silent without an error (Wi-Fi dropped, a stuck proxy, the browser out
 // of connections): then the page would show old values forever. Reconnect when updates stop.
 setInterval(() => {
-  if (!es || document.visibilityState !== 'visible' || Date.now() - lastMessage < STALL_MS) return;
+  if (!stream.active || document.visibilityState !== 'visible' || Date.now() - lastMessage < STALL_MS) return;
   connectionLost(`no update for ${((Date.now() - lastMessage) / 1000).toFixed(0)} s`);
   log.info('reconnecting');
-  connect();
+  lastMessage = Date.now();  // give the new connection time before judging it again
+  stream.reconnect();
 }, 1000);
 
 // A tab that stays hidden doesn't need the stream (about 10 updates a second, each rendered): after a
@@ -1579,8 +1569,7 @@ function watchHidden() {
   if (document.visibilityState === 'hidden') {
     restTimer = setTimeout(() => {
       resting = true;
-      es?.close();   // (no error event follows)
-      es = null;
+      stream.close();
       log.debug('tab hidden: live connection closed');
       restPoll(++restRun);
     }, HIDDEN_AFTER_MS);
