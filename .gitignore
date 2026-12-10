@@ -16,6 +16,10 @@ __pycache__/
 /outline_last.json
 /gcode_cache/
 /demo-data/
+
+# The code audit (kept on the developer's computer, not shipped to every Pi)
+/claude_dev/audit-*.md
+/claude_dev/resolved_issues.md
 *.tmp
 # A data file the server could not read, kept aside instead of being overwritten (observatory/util.py)
 *.corrupt-*

@@ -121,14 +121,14 @@ git, and ffmpeg for the camera.
 
 ```bash
 sudo apt install git ffmpeg
-git clone https://github.com/Benoit-LdL/PlanetCNC_Observatory ~/PlanetCNC_Observatory
+git clone --filter=blob:none https://github.com/Benoit-LdL/PlanetCNC_Observatory ~/PlanetCNC_Observatory
 cd ~/PlanetCNC_Observatory
 python3 server.py --demo      # prints the address to open; Ctrl+C to stop; saves in demo-data/, not in your real files
 ```
 
 </details>
 
-Keep it a git clone and don't edit files in it: updates depend on that.
+Keep it a git clone and don't edit files in it: updates depend on that. `--filter=blob:none` skips the old screenshots in the history (about 10 MB less to download and keep on the SD card); git fetches what a checkout needs when it needs it.
 
 **2. Enable Python in TNG**
 
@@ -369,3 +369,7 @@ rm -rf ~/PlanetCNC_Observatory
 </details>
 
 Then restart TNG.
+
+## License
+
+MIT, see [LICENSE](LICENSE). The bundled fonts keep their own licenses (see `web/fonts/`).
