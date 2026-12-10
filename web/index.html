@@ -107,7 +107,8 @@
       <button type="button" class="vbtn toggle" id="followBtn" title="Keep the tool in the middle">Follow</button>
       <button type="button" class="vbtn toggle active" id="traceBtn" title="Show where the tool really went">Trace</button>
       <button type="button" class="vbtn toggle active" id="machineBtn" title="Show the machine: the frame, and the gantry and the spindle following the tool">Machine</button>
-      <button type="button" class="vbtn tonal rot-btn" id="rotateBtn" disabled title="No program loaded: nothing to rotate"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4v7h-7"/></svg>Rotate</button>
+      <button type="button" class="vbtn tonal rot-btn" id="rotateBtn" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4v7h-7"/></svg>Rotate</button>
+      <span class="muted" id="rotWhy" aria-live="polite" hidden></span>
       <input type="file" id="fileInput" accept=".nc,.ngc,.gcode,.gc,.tap,.cnc,.txt" hidden>
     </div>
     <div class="preview-bar" id="previewBar" hidden>

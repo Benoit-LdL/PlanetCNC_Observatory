@@ -100,3 +100,82 @@ function headerEnd(b, from, to) {
   }
   return -1;
 }
+
+const RETRY_MS = 3000;       // wait before a broken stream is opened again
+const STALLED_MS = 2000;     // no frame for this long: the fps readout says so and turns red
+const DEAD_MS = 10000;       // no frame for this long: the connection is dead, open a new one
+
+/**
+ * The camera's life cycle on a page: open the stream when the page wants it, close it when it doesn't
+ * (the server's ffmpeg only runs while a stream is open), show the frames per second, open a new
+ * stream 3 s after one breaks or goes quiet. It holds the one stream connection and never another.
+ *
+ *   const cam = cameraPlayer({ img, fpsEl, url: (t) => `/api/camera.mjpg?cam=1&t=${t}`,
+ *                              shouldStream: () => visible && enabled,
+ *                              onState: (what, why) => ... });
+ *   url(t):        the stream's address; t is the time it is opened (keeps the browser from reusing one).
+ *   shouldStream(): whether a stream should be open now; call sync() whenever the answer may have changed.
+ *   onState('failed', why): a stream broke off and a new one is tried in 3 s (only while shouldStream()).
+ *
+ * Returns { sync, start, stop, restart, choose, opened, playing, active }:
+ *   sync()     opens or closes the stream to match shouldStream().
+ *   start()    opens a stream now (closing the one playing); stop() closes it and cancels a pending retry.
+ *   restart()  start() only if a stream is playing now (its address changed).
+ *   choose()   stop() then sync(): the address changed to another camera.
+ *   opened     when (ms since 1970) the current stream was opened, 0 before the first.
+ *   playing    a stream is open; active: playing, or a retry is pending.
+ */
+export function cameraPlayer({ img, fpsEl, url, shouldStream, onState = () => {} }) {
+  let opened = 0;
+  let retry = null;
+  let stream = null;      // stops the stream that is playing
+
+  function showFps(fps, idleMs) {
+    const stalled = idleMs > STALLED_MS;
+    fpsEl.hidden = false;
+    fpsEl.textContent = stalled ? `No frame for ${Math.round(idleMs / 1000)} s`
+      : `${fps < 10 ? fps.toFixed(1) : Math.round(fps)} fps`;
+    fpsEl.classList.toggle('bad', stalled || fps < 1);
+    // The server sends a frame at least every 2 s, so a connection this quiet is dead: open a new one.
+    if (idleMs > DEAD_MS && stream) { stream(); failed('no frame for 10 s'); }
+  }
+  function start() {
+    clearTimeout(retry);
+    retry = null;
+    stream?.();
+    opened = Date.now();
+    img.hidden = false;
+    fpsEl.hidden = true;
+    stream = playMjpeg(img, url(opened), { onFps: showFps, onFail: failed });
+  }
+  function stop() {
+    clearTimeout(retry);
+    retry = null;
+    stream?.();
+    stream = null;
+    img.hidden = true;
+    fpsEl.hidden = true;
+  }
+  function failed(why) {
+    stream = null;
+    fpsEl.hidden = true;
+    if (!shouldStream()) return;
+    img.hidden = true;
+    onState('failed', why);
+    retry = setTimeout(start, RETRY_MS);
+  }
+  function sync() {
+    const want = shouldStream();
+    const streaming = !!(stream || retry);   // playing, or about to try again
+    if (want && !streaming) start();
+    else if (!want && streaming) stop();
+  }
+  return {
+    sync, start, stop,
+    restart() { if (stream) start(); },
+    choose() { stop(); sync(); },
+    get opened() { return opened; },
+    get playing() { return !!stream; },
+    get active() { return !!(stream || retry); },
+  };
+}

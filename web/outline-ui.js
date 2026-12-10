@@ -88,26 +88,29 @@ function setTip(el, text) {
   if (el.title !== text && el.getAttribute('data-tip') !== text) el.title = text;
 }
 
+/** Set a boolean property only when it changes: this runs with every state update. */
+function set(el, prop, value) { if (el[prop] !== value) el[prop] = value; }
+
 /** Every state update: which button the Job card shows, and whether it can be used. */
 export function outlineSync(s) {
   state = s;
   const loaded = s.outline;   // {name, of} while the trace is TNG's program
   const why = whyNot(s);
   const btn = $('outlineBtn'), back = $('outlineBackBtn');
-  btn.hidden = !!loaded || !s.program_id || ctx.previewing();
-  btn.disabled = !!why || busy;
+  set(btn, 'hidden', !!loaded || !s.program_id || ctx.previewing());
+  set(btn, 'disabled', !!why || busy);
   const tip = 'Follow the outer edge of this job in X and Y at the current height, spindle off, to see where it will cut on the stock';
   setTip(btn, tip);
   // The reason a button is dead is text on the card, visible without hovering
   const note = $('outlineWhy');
   const shownWhy = !btn.hidden || loaded ? why : '';
   if (note.textContent !== shownWhy) { note.textContent = shownWhy; note.hidden = !shownWhy; }
-  back.hidden = !loaded;
+  set(back, 'hidden', !loaded);
   if (loaded) {
     const label = `Back to ${loaded.of}`;
     const span = back.querySelector('span');
     if (span.textContent !== label) span.textContent = label;
-    back.disabled = !!why || busy;
+    set(back, 'disabled', !!why || busy);
     const backTip = `Load ${loaded.of} into the machine again (it does not start it)`;
     setTip(back, backTip);
   }
@@ -119,8 +122,10 @@ function syncLoad() {
   $('outlineLoad').disabled = !!why || busy || !trace?.loops.length;
   setTip($('outlineLoad'), 'Load the trace into TNG (it does not start it)');
   const m = why && !busy ? { text: why, kind: 'err' } : msg;
-  $('outlineMsg').textContent = m.text ? sentence(m.text) : '';
-  $('outlineMsg').className = 'outline-msg' + (m.kind ? ' ' + m.kind : '');
+  const text = m.text ? sentence(m.text) : '';
+  const cls = 'outline-msg' + (m.kind ? ' ' + m.kind : '');
+  if ($('outlineMsg').textContent !== text) $('outlineMsg').textContent = text;
+  if ($('outlineMsg').className !== cls) $('outlineMsg').className = cls;
 }
 
 function message(text, kind = '') {

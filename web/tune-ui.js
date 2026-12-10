@@ -371,7 +371,9 @@ async function save() {
     }
     if (!res.ok) throw new Error(res.message || 'failed');
     const path = (c.folder ? c.folder + '/' : '') + name;
-    const ops = result.summary.map((s) => ({ ...s, startLine: result.opLines[s.op - 1] || 0 }));
+    // Only what the Feeds log shows (the server keeps nothing else)
+    const ops = result.summary.map((s) => ({ op: s.op, name: s.name, tool: s.tool, skipped: s.skipped,
+      values: s.values.map((v) => ({ what: v.what, unit: v.unit, fusion: v.fusion, now: v.now })) }));
     const r2 = await fetch('/api/tuning', { method: 'POST', headers: writeHeaders, body: JSON.stringify({
       action: 'add', path, source: c.name, base: c.a.base || c.name, units: c.a.units, ops }) });
     const res2 = await r2.json().catch(() => ({ ok: false }));

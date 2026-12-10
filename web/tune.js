@@ -432,7 +432,7 @@ function blockStart(op, recs, firstCut) {
  * Pass heights of an operation for a given top of material: [{z, step}] from top to bottom.
  * Without a top, the first step is taken to be the same as the second one.
  */
-export function passSteps(op, top) {
+function passSteps(op, top) {
   const runs = op.passes.runs;
   if (!runs) return [];
   const t = top ?? defaultTop(op);
@@ -678,11 +678,10 @@ export function summarize(a, edits) {
       const now = e.maxStep && e.maxStep < before - 1e-4
         ? Math.max(...splitPlan(op, e.top, e.maxStep).map((p) => p.step / p.n)) : before;
       const fusion = op.fusion?.D && sameNum(op.fusion.D[1], before) ? op.fusion.D[0] : before;
-      values.push({ what: 'Max. stepdown', unit: a.units, letter: 'D', fusion, before, now,
-                    passes: splitPlan(op, e.top, e.maxStep).reduce((s, p) => s + p.n, 0), passesBefore: steps.length });
+      values.push({ what: 'Max. stepdown', unit: a.units, letter: 'D', fusion, before, now });
     }
     const t = a.tools[op.tool];
-    return { op: k + 1, name: op.name, toolNum: op.tool, skipped: !!e.skip,
+    return { op: k + 1, name: op.name, skipped: !!e.skip,
              tool: t ? t.text : op.tool !== null ? `T${op.tool}` : '', values };
   });
 }

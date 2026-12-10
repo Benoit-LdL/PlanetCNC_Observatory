@@ -8,7 +8,7 @@ import { initRotate, rotateSync } from './rotate-ui.js';
 import { initSystem, systemOnState } from './system-ui.js';
 import { navOnState, viewerQuery } from './nav.js';
 import { sentence, UNREACHABLE } from './msg.js';
-import { playMjpeg } from './mjpeg.js';
+import { cameraPlayer } from './mjpeg.js';
 import { openLiveStream } from './live-stream.js';
 
 const $ = (id) => document.getElementById(id);
@@ -447,9 +447,6 @@ const camToggle = $('camToggleBtn');
 let camEnabled = false;   // server has a camera to stream
 let camViewOn = false;    // Settings: show the camera on the dashboard (from the first update)
 let camWanted = true;     // this browser hasn't folded it away (Hide)
-let camOpened = 0;        // when the current stream was opened
-let camRetry = null;
-let camStream = null;     // stops the stream that is playing
 let liveDownSince = null; // the live updates stopped; the camera waits so its connection is free
 // With several cameras on the dashboard, the panel shows one at a time, picked with the buttons in
 // its header; this browser remembers which (camPick: its number, 1, 2...).
@@ -461,49 +458,23 @@ try { camPick = +localStorage.getItem('cncCamPick') || 1; } catch { /* storage u
 
 const camFps = $('camFps');
 
-/** The frames that really reach this browser, so a frozen or stuttering picture shows. */
-function camShowFps(fps, idleMs) {
-  const stalled = idleMs > 2000;
-  camFps.hidden = false;
-  camFps.textContent = stalled ? `No frame for ${Math.round(idleMs / 1000)} s`
-    : `${fps < 10 ? fps.toFixed(1) : Math.round(fps)} fps`;
-  camFps.classList.toggle('bad', stalled || fps < 1);
-  // The server sends a frame at least every 2 s, so a connection this quiet is dead: open a new one.
-  if (idleMs > 10000 && camStream) { camStream(); camFailed('no frame for 10 s'); }
-}
-
 const CAM_PANEL_FPS = 5;   // the small panel needs no more frames than this; full screen gets every one
 
-function camStart() {
-  clearTimeout(camRetry);
-  camRetry = null;
-  camStream?.();
-  camOpened = Date.now();
-  camImg.hidden = false;
-  camFps.hidden = true;
-  const rate = document.fullscreenElement === camPanel ? '' : `&fps=${CAM_PANEL_FPS}`;
-  camStream = playMjpeg(camImg, `/api/camera.mjpg?cam=${camPick}${rate}&t=${camOpened}`,
-    { onFps: camShowFps, onFail: camFailed });
-}
-
-function camStop() {
-  clearTimeout(camRetry);
-  camRetry = null;
-  camStream?.();
-  camStream = null;
-  camImg.hidden = true;
-  camFps.hidden = true;
-}
-
-function camFailed(why) {
-  camStream = null;
-  camFps.hidden = true;
-  if (!camShouldStream()) return;
-  camImg.hidden = true;
-  camMessage('nosignal', CAM_BROKEN, 'The picture broke off. Trying again…');
-  log.warn(`camera stream failed after ${Math.round((Date.now() - camOpened) / 1000)} s (${why}), retrying in 3 s`);
-  camRetry = setTimeout(camStart, 3000);
-}
+// The stream's life cycle (open/close, fps readout, retry) is mjpeg.js's cameraPlayer, shared with camera.html.
+const camPlayer = cameraPlayer({
+  img: camImg,
+  fpsEl: camFps,
+  url: (t) => {
+    const rate = document.fullscreenElement === camPanel ? '' : `&fps=${CAM_PANEL_FPS}`;
+    return `/api/camera.mjpg?cam=${camPick}${rate}&t=${t}`;
+  },
+  shouldStream: () => camShouldStream(),
+  onState(what, why) {
+    if (what !== 'failed') return;
+    camMessage('nosignal', CAM_BROKEN, 'The picture broke off. Trying again…');
+    log.warn(`camera stream failed after ${Math.round((Date.now() - camPlayer.opened) / 1000)} s (${why}), retrying in 3 s`);
+  },
+});
 
 function camShouldStream() {
   return camViewOn && camEnabled && camWanted && document.visibilityState === 'visible' && !liveDownSince;
@@ -516,17 +487,16 @@ function camSync() {
   camToggle.textContent = camWanted ? 'Hide' : 'Show';
   camToggle.classList.toggle('active', camWanted);
   $('camFullBtn').hidden = !camWanted || !camEnabled;
-  const streaming = !!(camStream || camRetry);   // playing, or about to try again
-  if (camShouldStream() && !streaming) camStart();
-  else if (!camShouldStream() && streaming) camStop();
+  camPlayer.sync();
 }
 
 const CAM_BROKEN = "Camera connection doesn't work";
 
+// Written only when it changes: camUpdate runs with every state update.
 function camMessage(state, title, detail = '') {
-  camPanel.dataset.state = state;
-  $('camMsgTitle').textContent = title;
-  $('camMsgDetail').textContent = detail;
+  if (camPanel.dataset.state !== state) camPanel.dataset.state = state;
+  if ($('camMsgTitle').textContent !== title) $('camMsgTitle').textContent = title;
+  if ($('camMsgDetail').textContent !== detail) $('camMsgDetail').textContent = detail;
 }
 
 /** The cameras from a state update: state.cameras, or camera 1 alone from an older server. */
@@ -555,7 +525,7 @@ function camHeader(all, shown) {
   for (const b of $('camPick').children) b.classList.toggle('active', +b.dataset.cam === camPick);
   // One camera of several on the dashboard: its name says which
   const one = all.length > 1 && shown.length === 1 ? shown[0].name : '';
-  $('camTitle').textContent = one || 'Camera';
+  if ($('camTitle').textContent !== (one || 'Camera')) $('camTitle').textContent = one || 'Camera';
 }
 
 function camUpdate(s) {
@@ -571,13 +541,13 @@ function camUpdate(s) {
     camEnabled = enabled;
     camSync();
   }
-  if (!view || !camWanted) { camPanel.dataset.state = 'off'; return; }
+  if (!view || !camWanted) { if (camPanel.dataset.state !== 'off') camPanel.dataset.state = 'off'; return; }
   // The server streams a placeholder frame while there's no picture; it reports
   // whether the camera really delivers images in every state update.
   if (!enabled) camMessage('nosignal', CAM_BROKEN, cam?.problem || 'The server has no camera.');
   else if (camImg.hidden) camMessage('nosignal', CAM_BROKEN, 'The picture broke off. Trying again…');
-  else if (cam.live) camPanel.dataset.state = 'live';
-  else if (Date.now() - camOpened > 4000) {
+  else if (cam.live) { if (camPanel.dataset.state !== 'live') camPanel.dataset.state = 'live'; }
+  else if (Date.now() - camPlayer.opened > 4000) {
     camMessage('nosignal', CAM_BROKEN, 'No picture from the camera. Check its cable; the dashboard keeps trying.');
   } else camMessage('connecting', 'Connecting to the camera…');
 }
@@ -588,10 +558,9 @@ function camChoose(n, remember = true) {
   camPick = n;
   if (remember) try { localStorage.setItem('cncCamPick', String(n)); } catch { /* ignore */ }
   for (const b of $('camPick').children) b.classList.toggle('active', +b.dataset.cam === camPick);
-  if (camStream || camRetry) {
-    camStop();
+  if (camPlayer.active) {
     camMessage('connecting', 'Connecting to the camera…');
-    camSync();
+    camPlayer.choose();
   }
 }
 
@@ -618,7 +587,7 @@ document.addEventListener('fullscreenchange', () => {
   $('camFullBtn').textContent = full ? 'Exit full screen' : 'Full';
   $('camFullBtn').title = full ? 'Back to the dashboard (Esc)' : 'Full screen';
   camToggle.hidden = full;
-  if (camStream) camStart();   // full screen asks for every frame, the panel for fewer
+  camPlayer.restart();   // full screen asks for every frame, the panel for fewer
 });
 // Don't keep a video stream running from the Pi for a background tab.
 document.addEventListener('visibilitychange', camSync);
@@ -811,7 +780,8 @@ $('tuneLoadedBtn').addEventListener('click', () => {
   if (state.file_rel) openTune(state.file_rel, stoppedLineFor(state.file_rel));
 });
 function tuneSync(s) {
-  $('tuneLoadedBtn').hidden = activeTab !== 'code' || !s.file_rel || !!preview;
+  const hide = activeTab !== 'code' || !s.file_rel || !!preview;
+  if ($('tuneLoadedBtn').hidden !== hide) $('tuneLoadedBtn').hidden = hide;
   if (activeTab === 'feeds') tuneLogLoad(false, s.tuning_seq);
 }
 
@@ -1513,7 +1483,7 @@ function connectionLost(why) {
   if (!liveDownSince) {
     liveDownSince = Date.now();
     log.warn(`live connection lost: ${why}; last update ${lastMessage ? ((Date.now() - lastMessage) / 1000).toFixed(1) + ' s ago' : 'never'}`);
-    if (camStream || camRetry) camStop();
+    if (camPlayer.active) camPlayer.stop();
   }
   state = { ...state, bridge_online: false };
   renderInfo();
@@ -1536,7 +1506,7 @@ const stream = openLiveStream({
     log.debug('live connection open');
     // After a server restart the old camera stream is dead: reopen it (not one that visibilitychange
     // has just opened as the tab came back).
-    if (camShouldStream() && !camStream) camStart();
+    if (camShouldStream() && !camPlayer.playing) camPlayer.start();
   },
   onError: connectionLost,
   onFault: (err) => log.error('state update failed:', err),

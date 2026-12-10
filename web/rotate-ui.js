@@ -54,12 +54,20 @@ export function initRotate(h) {
   $('rotAngle').addEventListener('change', (e) => setAngle(Number(e.target.value) || 0));
 }
 
+let sendTip = null;      // the title the Send button was last given
+let btnTip = null;       // the title the Rotate button was last given
+
 /** Every state update: the button, and whether the rotated program can be sent. */
 export function rotateSync(s) {
   const btn = $('rotateBtn');
   const why = s.running ? 'The machine is running' : !hooks.hasProgram() ? 'No program loaded' : '';
-  btn.disabled = !!why;
-  btn.title = why ? `${why}: nothing to rotate` : BTN_TITLE;
+  if (btn.disabled !== !!why) btn.disabled = !!why;
+  // Why it is off: visible text (a phone shows no title), and only while the button itself is shown
+  const reason = why && !btn.hidden ? `${why}: nothing to rotate` : '';
+  const note = $('rotWhy');
+  if (note.textContent !== reason) { note.textContent = reason; note.hidden = !reason; }
+  const tip = why ? '' : BTN_TITLE;
+  if (tip !== btnTip) { btnTip = tip; btn.title = tip; }   // not read back: tooltip.js moves a hovered title aside
   if (src) {
     // Another preview took the 3D view (Files, Feeds & steps, Open file): this rotation is over
     if (shownText !== null && hooks.shown() !== shownText) { reset(); return; }
@@ -73,8 +81,9 @@ let reasonShown = false;    // the message line shows why Send is blocked
 
 function paint(text, kind) {
   const el = $('rotMsg');
-  el.textContent = text;
-  el.className = 'rot-msg' + (kind ? ' ' + kind : '');
+  const cls = 'rot-msg' + (kind ? ' ' + kind : '');
+  if (el.textContent !== text) el.textContent = text;
+  if (el.className !== cls) el.className = cls;
 }
 
 function message(text, kind = '') {
@@ -89,12 +98,13 @@ function syncSend() {
     : !src ? '' : !analysis ? 'Reading the program…' : turning ? 'Turning…' : !current ? 'Choose an angle first'
     : changed ? 'TNG loaded another program meanwhile: Cancel and start again'
     : hooks.loadBlocked();
-  b.disabled = !!why || !src;
+  if (b.disabled !== (!!why || !src)) b.disabled = !!why || !src;
   // Why it can't be sent is also in the message line: a phone shows no tooltips
   const blocked = !!(src && analysis && current && !sending && !turning && why);
   if (blocked) { paint(why, 'err'); reasonShown = true; }
   else if (reasonShown) { reasonShown = false; paint(...lastMsg); }
-  b.title = why || 'Load the rotated program into the machine (TNG; it does not start it)';
+  const tip = why || 'Load the rotated program into the machine (TNG; it does not start it)';
+  if (tip !== sendTip) { sendTip = tip; b.title = tip; }   // not read back: tooltip.js moves a hovered title aside
 }
 
 async function open() {

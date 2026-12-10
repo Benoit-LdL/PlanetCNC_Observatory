@@ -485,6 +485,13 @@ function bedNotes(info) {
   return out;
 }
 
+let moreKey = '';   // what the open Surface more dialog was last checked against (onState)
+
+/** The state updates come 5 times a second: write the page only when the text or title really changes. */
+const tips = new WeakMap();   // the title each element was last given (tooltip.js moves a hovered one aside)
+function setText(el, text) { if (el.textContent !== text) el.textContent = text; }
+function setTip(el, text) { if (tips.get(el) !== text) { tips.set(el, text); el.title = text; } }
+
 const round3 = (v) => Math.round(v * 1e3) / 1e3;   // the state's w - m has float noise: it must not look like a move
 
 /** Every state update from followState (name, title and nav are done there; {} = server not reachable). */
@@ -501,7 +508,6 @@ function onState(s) {
     if (w.length >= 3 && m.length >= 3 && (s.idle || !bedOffset)) bedOffset = [0, 1, 2].map((k) => round3(w[k] - m[k]));
     // Where TNG's Z zero is now, and the tool: Surface more checks them against the last program's
     lastNow = { zOffset: w.length >= 3 && m.length >= 3 ? Math.round((w[2] - m[2]) * 1e4) / 1e4 : null, tool: s.tool ?? null };
-    if ($('moreDlg').open) moreShow();
     const next = s.limits && bedOffset ? {
       min: [0, 1, 2].map((k) => round3(s.limits.min[k] + bedOffset[k])),
       max: [0, 1, 2].map((k) => round3(s.limits.max[k] + bedOffset[k])),
@@ -509,11 +515,15 @@ function onState(s) {
     const changed = JSON.stringify(next) !== JSON.stringify(bed);
     bed = next;
     viewer.setBed(bed);
-    $('bedNote').textContent = bed ? 'Box: machine travel' : '';
+    setText($('bedNote'), bed ? 'Box: machine travel' : '');
     tngLoad = !s.bridge_online ? 'TNG is not connected'
       : (s.bridge_protocol || 1) < 4 ? 'The bridge in TNG is too old to load programs: install the update, or restart TNG'
       : s.running ? 'The machine is running: load it when it has stopped' : '';
     syncButtons();
+    if ($('moreDlg').open) {   // Surface more checks the Z zero, the tool, TNG and the travel again: only when one changed
+      const key = JSON.stringify([lastNow, tngLoad, bed]);
+      if (key !== moreKey) { moreKey = key; moreShow(); }
+    }
     if (s.files_enabled !== filesEnabled) {
       filesEnabled = !!s.files_enabled;
       showFolder();
@@ -699,18 +709,18 @@ let tngLoad = 'TNG is not connected';   // why the program can't be loaded in TN
 function syncButtons() {
   const ready = !!plan && !plan.errors.length && !busy;
   $('saveBtn').disabled = !ready || !filesEnabled;
-  $('saveBtn').title = !filesEnabled ? 'No Files folder: choose one in Settings' : busy ? 'Busy…'
-    : !ready ? 'Fix the values marked in red first' : 'Save the program in the Files folder';
+  setTip($('saveBtn'), !filesEnabled ? 'No Files folder: choose one in Settings' : busy ? 'Busy…'
+    : !ready ? 'Fix the values marked in red first' : 'Save the program in the Files folder');
   $('loadBtn').disabled = !ready || !!tngLoad;
-  $('loadBtn').title = tngLoad || (busy ? 'Busy…' : !ready ? 'Fix the values marked in red first'
-    : 'Load the program into the machine (TNG) without saving it (it does not start it)');
+  setTip($('loadBtn'), tngLoad || (busy ? 'Busy…' : !ready ? 'Fix the values marked in red first'
+    : 'Load the program into the machine (TNG) without saving it (it does not start it)'));
   $('moreBtn').disabled = !lastRun || !!tngLoad || busy;
-  $('moreBtn').title = !lastRun ? 'Load a program into the machine first: Surface more continues from where it ended'
-    : tngLoad || (busy ? 'Busy…' : `The last program loaded (${lastRun.name}) again, deeper: from Z${fmt(lastRun.finalTop)}, where it ended, with the same Z zero`);
+  setTip($('moreBtn'), !lastRun ? 'Load a program into the machine first: Surface more continues from where it ended'
+    : tngLoad || (busy ? 'Busy…' : `The last program loaded (${lastRun.name}) again, deeper: from Z${fmt(lastRun.finalTop)}, where it ended, with the same Z zero`));
   // The same reasons in plain sight: a phone shows no tooltips
-  $('whyHint').textContent = [tngLoad && `Send to machine: ${tngLoad.replace(/\.$/, "")}.`,
+  setText($('whyHint'), [tngLoad && `Send to machine: ${tngLoad.replace(/\.$/, "")}.`,
     !lastRun && 'Surface more: load a program into the machine first; it continues from where that ended.']
-    .filter(Boolean).join(' ');
+    .filter(Boolean).join(' '));
 }
 
 async function showFolder() {

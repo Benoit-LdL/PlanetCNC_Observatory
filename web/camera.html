@@ -69,62 +69,25 @@
 </div>
 <script src="tooltip.js"></script>
 <script type="module">
-import { playMjpeg } from './mjpeg.js';
+import { cameraPlayer } from './mjpeg.js';
 import { viewerQuery } from './nav.js';
 {
   const $ = (id) => document.getElementById(id);
   const cam = $('cam');
   const fpsEl = $('fps');
-  let opened = 0;      // when the current stream was opened
-  let retry = null;
-  let stream = null;   // stops the stream that is playing
   let enabled = true;  // the server has a camera (known after the first status poll)
   let camN = +new URLSearchParams(location.search).get('cam') || 1;   // which camera: 1, 2...
   let pickKey = '';    // the cameras the buttons were made for
 
   // ---- the stream (the server's ffmpeg only runs while a stream is open, so it is
-  //      closed when the tab is hidden, like the dashboard does)
-  function showFps(fps, idleMs) {
-    const stalled = idleMs > 2000;
-    fpsEl.hidden = false;
-    fpsEl.textContent = stalled ? `No frame for ${Math.round(idleMs / 1000)} s`
-      : `${fps < 10 ? fps.toFixed(1) : Math.round(fps)} fps`;
-    fpsEl.classList.toggle('bad', stalled || fps < 1);
-    // The server sends a frame at least every 2 s, so a connection this quiet is dead: open a new one.
-    if (idleMs > 10000 && stream) { stream(); failed(); }
-  }
-  function start() {
-    clearTimeout(retry);
-    retry = null;
-    stream?.();
-    opened = Date.now();
-    cam.hidden = false;
-    fpsEl.hidden = true;
-    stream = playMjpeg(cam, `/api/camera.mjpg?cam=${camN}&t=${opened}`, { onFps: showFps, onFail: failed });
-  }
-  function stop() {
-    clearTimeout(retry);
-    retry = null;
-    stream?.();
-    stream = null;
-    cam.hidden = true;
-    fpsEl.hidden = true;
-  }
-  function failed() {
-    stream = null;
-    fpsEl.hidden = true;
-    if (!enabled || document.visibilityState !== 'visible') return;
-    cam.hidden = true;
-    setState('nosignal', 'Camera stream lost – retrying…');
-    retry = setTimeout(start, 3000);
-  }
-  function sync() {
-    const want = enabled && document.visibilityState === 'visible';
-    const streaming = !!(stream || retry);   // playing, or about to try again
-    if (want && !streaming) start();
-    else if (!want && streaming) stop();
-  }
-  document.addEventListener('visibilitychange', sync);
+  //      closed when the tab is hidden, like the dashboard does): mjpeg.js's cameraPlayer
+  const player = cameraPlayer({
+    img: cam, fpsEl,
+    url: (t) => `/api/camera.mjpg?cam=${camN}&t=${t}`,
+    shouldStream: () => enabled && document.visibilityState === 'visible',
+    onState: (what) => { if (what === 'failed') setState('nosignal', 'Camera stream lost – retrying…'); },
+  });
+  document.addEventListener('visibilitychange', player.sync);
 
   // ---- status: whether the camera really delivers a picture (the stream shows a dark
   //      placeholder frame while it doesn't), and the machine's name for the title
@@ -144,14 +107,14 @@ import { viewerQuery } from './nav.js';
       $('name').textContent = name;
       showPick(list);
       enabled = !!now?.on;
-      sync();
+      player.sync();
       if (!now) setState('nosignal', list.length ? `No camera ${camN}: choose one above` : 'No camera on this machine');
       else if (!enabled) setState('nosignal', now.problem || 'No camera on this machine');
       else if (now.live) setState('live');
-      else if (Date.now() - opened > 4000) setState('nosignal', 'No camera signal');
+      else if (Date.now() - player.opened > 4000) setState('nosignal', 'No camera signal');
       else setState('connecting', 'Connecting…');
     } catch {
-      if (Date.now() - opened > 4000) setState('nosignal', 'Server unreachable – retrying…');
+      if (Date.now() - player.opened > 4000) setState('nosignal', 'Server unreachable – retrying…');
     }
     setTimeout(poll, document.visibilityState === 'visible' ? 2000 : 10000);
   }
@@ -179,10 +142,9 @@ import { viewerQuery } from './nav.js';
     camN = +b.dataset.cam;
     history.replaceState(null, '', location.pathname + '?cam=' + camN);
     for (const x of $('pick').children) x.classList.toggle('on', +x.dataset.cam === camN);
-    stop();
     setState('connecting', 'Connecting…');
     enabled = true;
-    sync();
+    player.choose();
   });
   $('pick').addEventListener('dblclick', (e) => e.stopPropagation());   // quick switching isn't full screen
 
@@ -201,7 +163,7 @@ import { viewerQuery } from './nav.js';
   if (!matchMedia('(hover: hover)').matches) $('hint').textContent = 'Double-tap for full screen';
 
   wake();
-  start();
+  player.sync();
   poll();
 }
 </script>
