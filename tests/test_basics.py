@@ -100,9 +100,14 @@ class Server(unittest.TestCase):
                 e.close()
 
     def test_state_is_json(self):
-        status, body, _ = self.call("GET", "/api/state")
+        # The demo machine is a bridge posting over HTTP: its first update only brings it the spec
+        for _ in range(50):
+            status, body, _ = self.call("GET", "/api/state")
+            state = json.loads(body)
+            if "machine" in state:
+                break
+            time.sleep(0.1)
         self.assertEqual(status, 200)
-        state = json.loads(body)
         self.assertIn("machine", state)
         self.assertIn("running", state)
 

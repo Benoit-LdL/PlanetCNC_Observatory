@@ -1,7 +1,10 @@
 """Demo mode (server.py --demo, and dev/run.py): a simulated machine running a generated program, or one
-loaded from the dashboard, answering the commands the bridge would. It reports what the bridge would read from
-TNG (the keys of BRIDGE_SPEC), turned into the dashboard's state by derive_state, every 0.2 s as the bridge does."""
+loaded from the dashboard, answering the commands the bridge would. It is a bridge of its own: every 0.2 s it
+posts what the bridge would read from TNG (the keys of BRIDGE_SPEC) to the server's /api/state over HTTP, and the
+server's reply (commands, program id) is handled as the bridge does, so the same code runs as with TNG."""
 
+import http.client
+import json
 import math
 import os
 import threading
@@ -9,7 +12,7 @@ import time
 
 from observatory import app, routes
 from observatory.app import CONFIG
-from observatory.bridge import OPEN_PROTOCOL, derive_state
+from observatory.bridge import BRIDGE_SPEC, OPEN_PROTOCOL
 from observatory.logs import log_machine, run_loop
 
 
@@ -96,16 +99,52 @@ DEMO = {"path": "C:/CNC/demo_part.nc", "text": "", "hold": False, "own": True}
 DEMO_START = threading.Event()
 DEMO_ESTOP_HOLD = 8.0            # seconds before the simulated operator releases it "at the machine"
 DEMO_INTERVAL = 0.2              # seconds between updates: the bridge's INTERVAL
+DEMO_LINK = {"address": None, "conn": None, "spec_id": None, "program_id": None, "results": []}
 
 
-def demo_commands():
-    """Answer the server's requests (reads, E-stop) in demo mode."""
-    run_loop("demo-commands", _demo_answer, DEMO_INTERVAL, log=log_machine, first_wait=DEMO_INTERVAL)
+def demo_connect(host, port):
+    """Where the demo posts its updates: this server. (The address of a bridge on this machine.)"""
+    DEMO_LINK["address"] = ("127.0.0.1" if host in ("", "0.0.0.0", "::") else host, port)
 
 
-def _demo_answer():
+def demo_post(path, payload):
+    """POST JSON to this server as the bridge does (its token) and return the reply, None when it fails."""
+    for attempt in (1, 2):
+        try:
+            if DEMO_LINK["conn"] is None:
+                DEMO_LINK["conn"] = http.client.HTTPConnection(*DEMO_LINK["address"], timeout=5)
+            DEMO_LINK["conn"].request("POST", path, json.dumps(payload).encode("utf-8"), {
+                "Content-Type": "application/json", "X-Bridge-Token": CONFIG.token or ""})
+            resp = DEMO_LINK["conn"].getresponse()
+            body = resp.read()
+            if resp.status != 200:
+                raise OSError("HTTP %d: %s" % (resp.status, body[:200]))
+            return json.loads(body)
+        except (OSError, http.client.HTTPException, ValueError) as e:
+            DEMO_LINK["conn"] = None      # the next try opens a new connection (also: the server isn't up yet)
+            if attempt == 2:
+                log_machine.debug("demo: the update to the server failed: %s", e)
+    return None
+
+
+def demo_send(values):
+    """One update, as the bridge sends it; then what the server asks for: the spec, the commands, the program."""
+    reply = demo_post("/api/state", {"protocol": OPEN_PROTOCOL, "spec_id": DEMO_LINK["spec_id"], "values": values,
+                                     "results": DEMO_LINK["results"], "log": []})
+    if reply is None:
+        return
+    DEMO_LINK["results"] = _demo_answer(reply.get("commands") or [])
+    # The spec is the server's (BRIDGE_SPEC): the demo knows it already, a different id only means a first update
+    DEMO_LINK["spec_id"] = BRIDGE_SPEC["id"]
+    if reply.get("program_id") != DEMO_LINK["program_id"]:   # the server (re)started or has another program
+        sent = demo_post("/api/program", {"name": DEMO["path"], "text": DEMO["text"]})
+        if sent:
+            DEMO_LINK["program_id"] = sent.get("program_id")
+
+
+def _demo_answer(commands):
     results = []
-    for c in app.HUB.take_commands():
+    for c in commands:
         if c.get("op") == "estop":
             DEMO_ESTOP.set()
             results.append({"id": c["id"], "ok": True, "message": "E-stop engaged (demo)"})
@@ -118,11 +157,11 @@ def _demo_answer():
                 results.append({"id": c["id"], "ok": False, "message": "demo: cannot read it: %s" % e})
                 continue
             DEMO.update(path=c["path"], text=text, hold=True, own=False)
-            app.HUB.set_program(c["path"], text)
+            DEMO_LINK["program_id"] = None     # sent to the server with this update's reply
             results.append({"id": c["id"], "ok": True, "message": "loaded (demo)"})
         else:
             results.append({"id": c["id"], "ok": True, "message": "demo: %s accepted" % c.get("op")})
-    app.HUB.add_results(results)
+    return results
 
 
 def demo_estop(pos, line_no, line_count):
@@ -148,7 +187,7 @@ def demo_own():
     """Back to the demo's own part, run in a loop."""
     text = demo_program()
     DEMO.update(path="C:/CNC/demo_part.nc", text=text, own=True)
-    app.HUB.set_program(DEMO["path"], text)
+    DEMO_LINK["program_id"] = None   # sent to the server with the next update's reply
 
 
 def demo_values(pos, line, line_count, running=False, estop=False, feed=0.0, spindle=0.0):
@@ -166,22 +205,21 @@ def demo_values(pos, line, line_count, running=False, estop=False, feed=0.0, spi
 
 
 def demo_report(pos, line, line_count, **kw):
-    """The simulated machine's state update: the values through derive_state, as /api/state does for the bridge."""
-    state = derive_state(demo_values(pos, line, line_count, **kw))
-    state["bridge_protocol"] = OPEN_PROTOCOL
-    app.HUB.set_state(state)
+    """The simulated machine's update to the server."""
+    demo_send(demo_values(pos, line, line_count, **kw))
 
 
 def demo_idle(pos, line, line_count):
     demo_report(pos, line, line_count)
 
 
-def run_demo(idle=False):
+def run_demo(idle=False, host="127.0.0.1", port=8080):
     """The demo machine: its own part in a loop, a few seconds idle between runs. A program loaded from the
     dashboard is shown and waited with, as TNG does, until started (dev mode: the dev page /dev); it runs
     once, then waits again. idle: start waiting instead of cutting (dev/run.py --idle)."""
     global DEMO_RUNNING
     DEMO_RUNNING = True
+    demo_connect(host, port)
     demo_own()
     DEMO["hold"] = idle
     # An error in the simulation is logged and the machine starts over at its home position

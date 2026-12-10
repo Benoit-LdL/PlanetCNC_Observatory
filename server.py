@@ -73,7 +73,7 @@ from observatory.air import AirQuality
 from observatory.app import APP_DIR, CONFIG, DATA_DIR, DEV_MODE
 from observatory.bridge import Hub, watch_bridge
 from observatory.camera import setup_cameras
-from observatory.demo import demo_commands, run_demo, setup as demo_setup
+from observatory.demo import run_demo, setup as demo_setup
 from observatory.handler import Handler, Server
 from observatory.logs import LOG, LOGS, heartbeat, log_files, log_update
 from observatory.mqtt import HomeAssistant
@@ -201,9 +201,8 @@ def main():
         if not app.SYSTEM:
             app.SYSTEM = DemoStats()
         # dev/run.py --idle: the machine waits instead of cutting its demo part
-        threading.Thread(target=run_demo, args=(os.environ.get("PCNC_DEMO_IDLE") == "1",), name="demo",
-                         daemon=True).start()
-        threading.Thread(target=demo_commands, name="demo-commands", daemon=True).start()
+        threading.Thread(target=run_demo, args=(os.environ.get("PCNC_DEMO_IDLE") == "1", args.host, args.port),
+                         name="demo", daemon=True).start()
 
     try:
         httpd = Server((args.host, args.port), Handler)
