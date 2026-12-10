@@ -25,8 +25,8 @@ AIR_MATCH = (("pm1", r"pm_?1(?:_0)?(?:um|_|$)"), ("pm25", r"pm_?2_?5"), ("pm4", 
              ("pm10", r"pm_?10(?:_0)?(?:um|_|$)"), ("temp", r"temp"), ("hum", r"hum"),
              ("voc", r"voc"), ("nox", r"nox"))
 # The rings' limits: key -> (amber from, red from). Sent to the pages in view() ("limits": web/nav.js uses them,
-# its own copy in AIR_RINGS is only for an older server); the popups' "High" ranges (web/topbar-boot.js AIR_INFO)
-# are prose and still carry the red edges: keep them the same.
+# its own copy in AIR_RINGS is only for an older server); the popups' tables (web/topbar-boot.js AIR_INFO) take
+# the amber and red band starts from it too.
 AIR_LIMITS = {"pm25": (15, 50), "pm10": (45, 100), "voc": (150, 250), "nox": (20, 150)}
 # When a value is high, it goes to the Console and to Telegram (Settings > Telegram > Messages: "Air quality high").
 # A sensor warns again only after going back below AIR_ALERT_CLEAR of its limit, and not within AIR_ALERT_GAP,

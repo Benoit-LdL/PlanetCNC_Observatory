@@ -659,12 +659,14 @@
       text: 'Compared with this room\'s last 24 hours (= 100). Rises with finishes, glue, paint, solvents or cooking.',
       bands: [[1, 'Normal or better than usual'], [101, 'Slightly raised'], [150, 'Clearly raised: ventilate'],
               [250, 'High'], [400, 'Very high: ventilate now and find the source']],
+      warn: 2, err: 3,
       foot: LEARN, source: 'Sensirion VOC index',
     },
     nox: {
       name: 'NOx index', unit: '',
       text: '1 is clean air. Rises with a gas stove, a fire or candle, or traffic fumes.',
       bands: [[1, 'Normal'], [20, 'Noticeable: ventilate'], [150, 'High'], [300, 'Very high']],
+      warn: 1, err: 2,
       foot: LEARN, source: 'Sensirion NOx index',
     },
     pm25: {
@@ -673,14 +675,14 @@
       // From the WHO 2021 guidelines (5 a year, 15 a day) and the ring's red (50): measured values, with decimals
       bands: [[0, 'Clean: below the WHO yearly guideline'], [5, 'Fine: below the WHO 24-hour guideline'],
               [15, 'Raised: run the dust extraction, ventilate'], [50, 'High: dust extraction and a mask']],
-      measured: true, who: [15, 5],
+      warn: 2, err: 3, measured: true, who: [15, 5],
     },
     pm10: {
       name: 'PM10', unit: 'µg/m³',
       text: 'Coarser dust from sawing and routing (PM2.5 included).',
       bands: [[0, 'Clean: below the WHO yearly guideline'], [15, 'Fine: below the WHO 24-hour guideline'],
               [45, 'Raised: run the dust extraction, ventilate'], [100, 'High: dust extraction and a mask']],
-      measured: true, who: [45, 15],
+      warn: 2, err: 3, measured: true, who: [45, 15],
     },
     // No WHO guideline of their own: no table, and no colour on the ring (PM2.5 and PM10 include them)
     pm1: {
@@ -698,23 +700,30 @@
   let gaugePop = null;   // {el: the ring (or "Air", "Pi"...), box: the popup}
   // bands: [first value, meaning]. The indexes (VOC, NOx) are whole numbers up to 500, shown as 1–100, 101–149...;
   // dust is measured with decimals, shown as 0–5, 5–15... (a value on the edge is in the higher range, as for the rings)
-  function bandOf(info, v) {
-    let i = info.bands.length - 1;
-    while (i > 0 && (info.measured ? v : Math.round(v)) < info.bands[i][0]) i--;
+  // warn and err (in AIR_INFO) name the bands that start at the ring's amber and red edge: those two starts come
+  // from the server (air.limits, as g.warnAt and g.errAt), the rest are written here.
+  function bandStarts(info, g) {
+    return info.bands.map(function (b, i) {
+      return i === info.warn && g.warnAt != null ? g.warnAt : i === info.err && g.errAt != null ? g.errAt : b[0];
+    });
+  }
+  function bandOf(info, starts, v) {
+    let i = starts.length - 1;
+    while (i > 0 && (info.measured ? v : Math.round(v)) < starts[i]) i--;
     return i;
   }
   function gaugePopHtml(g) {
-    let info = AIR_INFO[g.key], v = g.v;
+    let info = AIR_INFO[g.key], v = g.v, starts = info.bands && bandStarts(info, g);
     let num = function (x) { return x == null ? '–' : x < 10 && info.unit ? x.toFixed(1) : String(Math.round(x)); };
     let level = function (from) { return g.errAt != null && from >= g.errAt ? 'err' : g.warnAt != null && from >= g.warnAt ? 'warn' : ''; };
     let h = '<b class="gp-head">' + esc(info.name) + ' <span>' + (v == null ? 'no value' : esc(num(v)) + (info.unit ? ' ' + info.unit : ''))
       + '</span></b>';
     // The table first, under the title: where the value is, at a glance; the explanation after it
     if (info.bands) {
-      let on = v == null ? -1 : bandOf(info, v);
+      let on = v == null ? -1 : bandOf(info, starts, v);
       h += '<table class="gp-bands">';
       for (let i = 0; i < info.bands.length; i++) {
-        let from = info.bands[i][0], next = i + 1 < info.bands.length ? info.bands[i + 1][0] : null;
+        let from = starts[i], next = i + 1 < starts.length ? starts[i + 1] : null;
         let range = info.measured ? from + (next == null ? '+' : '–' + next) : from + '–' + (next == null ? 500 : next - 1);
         h += '<tr class="' + (i === on ? 'on ' : '') + level(from) + '"><td>' + range + '</td><td>' + esc(info.bands[i][1]) + '</td></tr>';
       }
