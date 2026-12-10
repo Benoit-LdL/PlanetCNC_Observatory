@@ -1,9 +1,9 @@
 // The /camera page: one camera's live picture, its status and the buttons to switch camera.
 import { cameraPlayer } from './mjpeg.js';
 import { viewerQuery, watchVersion } from './nav.js';
+import { $ } from './util.js';
 import './log.js';   // errors on this page reach the server log
 {
-  const $ = (id) => document.getElementById(id);
   const cam = $('cam');
   const fpsEl = $('fps');
   let enabled = true;  // the server has a camera (known after the first status poll)

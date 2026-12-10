@@ -6,11 +6,11 @@ import { log } from './log.js';
 import { GCODE_RE } from './gcode-name.js';
 import { initSystem, systemOnState } from './system-ui.js';
 import { navOnState, viewerQuery } from './nav.js';
-import { sentence, UNREACHABLE } from './msg.js';
+import { sentence, postJson, UNREACHABLE } from './msg.js';
+import { $, esc, fmtSize, fmtDate } from './util.js';
 import { cameraPlayer } from './mjpeg.js';
 import { openLiveStream } from './live-stream.js';
 
-const $ = (id) => document.getElementById(id);
 const ROW_H = 20;          // must match .row height in style.css
 const OVERSCAN = 30;       // extra G-code rows rendered above/below the visible area
 const AXES = ['X', 'Y', 'Z', 'A', 'B', 'C'];
@@ -132,8 +132,6 @@ let activeLine = 0;
 let followCode = true;
 let rendered = { first: -1, last: -1, active: -1 };
 
-const esc = (t) => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
-  .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
 const TOKEN_CLASS = { G: 'tk-g', M: 'tk-m', F: 'tk-f', S: 'tk-s', T: 'tk-t', N: 'tk-n' };
 const TOKEN_RE = /(\([^)]*\)?|;.*$)|([A-Za-z])(\s*[-+]?[\d.]*)/g;
 
@@ -837,8 +835,6 @@ let filesEnabled = false;
 let filesBusy = false;     // an upload is running
 let dropTimer = null;
 
-const fmtSize = (n) => n < 1024 ? n + ' B' : n < 1048576 ? (n / 1024).toFixed(0) + ' KB' : (n / 1048576).toFixed(1) + ' MB';
-const fmtDate = (t) => new Date(t * 1000).toLocaleString([], { dateStyle: 'short', timeStyle: 'short' });
 const joinPath = (dir, name) => (dir ? dir + '/' : '') + name;
 
 /** What an action did, as a sentence; `plain` for the folder's status line ("3 items · drop files to upload"). */
@@ -987,16 +983,7 @@ function uploadOne(url, file, onProgress) {
 async function loadInMachine(path) {
   const name = path.split('/').pop();
   filesMessage(`Loading ${name} into the machine…`);
-  let res;
-  try {
-    const r = await fetch('/api/tng/open', {
-      method: 'POST', headers: { 'X-CNC-Control': '1', 'Content-Type': 'application/json' },
-      body: JSON.stringify({ path }),
-    });
-    res = await r.json().catch(() => ({ ok: false, message: `HTTP ${r.status}` }));
-  } catch {
-    res = { ok: false, message: UNREACHABLE };
-  }
+  const res = await postJson('/api/tng/open', { path });
   const loaded = !!(res.ok && res.loaded);
   filesMessage(loaded ? `Loaded ${name} into the machine: start it there.`
     : res.ok ? `${res.message}: check TNG` : `Could not load ${name} in TNG: ${res.message || 'failed'}`,
@@ -1058,16 +1045,7 @@ $('filesUploadBtn').addEventListener('click', () => $('filesUploadInput').click(
 $('filesMkdirBtn').addEventListener('click', async () => {
   const name = await askText({ title: 'New folder', text: `In ${filesPath || filesRoot}.`, label: 'Name', ok: 'Make' });
   if (!name) return;
-  let res;
-  try {
-    const r = await fetch('/api/files/mkdir', {
-      method: 'POST', headers: { 'X-CNC-Control': '1', 'Content-Type': 'application/json' },
-      body: JSON.stringify({ path: filesPath, name }),
-    });
-    res = await r.json().catch(() => ({ ok: false, message: `HTTP ${r.status}` }));
-  } catch {
-    res = { ok: false, message: UNREACHABLE };
-  }
+  const res = await postJson('/api/files/mkdir', { path: filesPath, name });
   filesMessage(res.ok ? res.message || 'Folder made.' : `Could not make the folder: ${res.message || 'failed'}`, res.ok ? 'ok' : 'err');
   await filesLoad(filesPath);
 });
@@ -1107,16 +1085,7 @@ async function filesAction(b) {
     const old = path.split('/').pop();
     const name = await askText({ title: 'Rename the folder', label: 'New name', value: old, ok: 'Rename' });
     if (!name || name === old) return;
-    let res;
-    try {
-      const r = await fetch('/api/files/rename', {
-        method: 'POST', headers: { 'X-CNC-Control': '1', 'Content-Type': 'application/json' },
-        body: JSON.stringify({ path, name }),
-      });
-      res = await r.json().catch(() => ({ ok: false, message: `HTTP ${r.status}` }));
-    } catch {
-      res = { ok: false, message: UNREACHABLE };
-    }
+    const res = await postJson('/api/files/rename', { path, name });
     filesMessage(res.ok ? res.message || 'Renamed.' : `Could not rename: ${res.message || 'failed'}`, res.ok ? 'ok' : 'err');
     await filesLoad(filesPath);
   }
@@ -1134,16 +1103,7 @@ async function filesAction(b) {
     const path = b.dataset.delete;
     if (!await ask({ title: 'Delete the file?', text: `"${path.split('/').pop()}" is deleted from the Pi. This cannot be undone.`,
       ok: 'Delete', danger: true })) return;
-    let res;
-    try {
-      const r = await fetch('/api/files/delete', {
-        method: 'POST', headers: { 'X-CNC-Control': '1', 'Content-Type': 'application/json' },
-        body: JSON.stringify({ path }),
-      });
-      res = await r.json().catch(() => ({ ok: false, message: `HTTP ${r.status}` }));
-    } catch {
-      res = { ok: false, message: UNREACHABLE };
-    }
+    const res = await postJson('/api/files/delete', { path });
     filesMessage(res.ok ? res.message || 'Deleted.' : `Could not delete: ${res.message || 'failed'}`, res.ok ? 'ok' : 'err');
     await filesLoad(filesPath);
   }
@@ -1412,15 +1372,7 @@ filesPanel.addEventListener('drop', async (e) => {
 async function moveFile(path, to) {
   const name = path.split('/').pop();
   const send = async (overwrite) => {
-    try {
-      const r = await fetch('/api/files/move', {
-        method: 'POST', headers: { 'X-CNC-Control': '1', 'Content-Type': 'application/json' },
-        body: JSON.stringify({ path, to, overwrite }),
-      });
-      return await r.json().catch(() => ({ ok: false, message: `HTTP ${r.status}` }));
-    } catch {
-      return { ok: false, message: UNREACHABLE };
-    }
+    return postJson('/api/files/move', { path, to, overwrite });
   };
   let res = await send(false);
   if (res.exists) {

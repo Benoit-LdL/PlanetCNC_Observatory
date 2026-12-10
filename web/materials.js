@@ -10,10 +10,10 @@ import { ask } from './dialog.js';
 import { followState } from './nav.js';
 import { initSystem, systemOnState } from './system-ui.js';
 import { initHelp } from './help.js';
+import { esc } from './util.js';
 import { sentence, UNREACHABLE } from './msg.js';
 import { STOCK_KEYS, presetsApi, findClash } from './presets.js';
 
-const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 const same = (a, b) => a.toLowerCase() === b.toLowerCase();
 const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
 

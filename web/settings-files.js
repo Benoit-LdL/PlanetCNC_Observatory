@@ -1,7 +1,8 @@
 // Settings > Files: the folder shown in the Files tab, typed or chosen with the folder picker (Browse…).
 // The picker lists folders on the Pi, by name only (/api/folders), to choose the folder without typing it.
 import { sentence, UNREACHABLE } from './msg.js';
-import { $, esc, onRender, setAnchor, settingsSave } from './settings-core.js';
+import { onRender, setAnchor, settingsSave } from './settings-core.js';
+import { $, esc } from './util.js';
 
 let filesDir = '';
 

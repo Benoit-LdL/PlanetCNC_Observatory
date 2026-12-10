@@ -6,7 +6,7 @@ import { ask, askText } from './dialog.js';
 import { sentence } from './msg.js';
 import { presetsApi, findClash } from './presets.js';
 import { readForm, fillForm } from './surfacing-form.js';
-import { $, esc } from './surfacing-util.js';
+import { $, esc } from './util.js';
 
 // Picking one fills in the form; "Changed" shows when the form no longer matches it; Save as... and Delete change the list.
 

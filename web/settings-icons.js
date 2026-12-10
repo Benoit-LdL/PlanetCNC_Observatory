@@ -1,9 +1,10 @@
 // The icons of the shop devices (settings-shop.js): any Material Design Icon is looked up by its name (the Pi
 // downloads it once), and the icon picker, opened under a device by its icon button: the icon it has in Home
 // Assistant, the app's own icons, or any mdi: icon by its name (as in Home Assistant), shown as it is typed.
-import { sentence, UNREACHABLE } from './msg.js';
+import { sentence, fetchJson } from './msg.js';
 import { SHOP_ICONS, shopIcon } from './shop.js';
-import { esc, setHint } from './settings-core.js';
+import { setHint } from './settings-core.js';
+import { esc } from './util.js';
 
 export const MDI_NAME = /^mdi:[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const MDI_LIBRARY = 'https://pictogrammers.com/library/mdi/';
@@ -20,14 +21,9 @@ export function shopIconAdd(icon, path) {
 
 /** Look an mdi: icon up (the server downloads it once): {ok, icon, path} or {ok: false, message}. */
 export async function shopIconFetch(name) {
-  try {
-    const r = await fetch('/api/shop/icon?name=' + encodeURIComponent(name), { cache: 'no-store' });
-    const res = await r.json().catch(() => ({ ok: false, message: `HTTP ${r.status}` }));
-    if (res.ok) shopIconAdd(res.icon, res.path);
-    return res;
-  } catch {
-    return { ok: false, message: UNREACHABLE };
-  }
+  const res = await fetchJson('/api/shop/icon?name=' + encodeURIComponent(name), { cache: 'no-store' });
+  if (res.ok) shopIconAdd(res.icon, res.path);
+  return res;
 }
 
 export const iconBtn = (icon) => `<button class="shop-ic-btn" type="button" data-act="icon" aria-expanded="false"`

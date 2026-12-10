@@ -1,7 +1,8 @@
 // Settings > Telegram (the bot, the chat, which messages are sent) and the timelapse.
 import { ask } from './dialog.js';
-import { $, esc, fillChoices, fmtEvery, getAnchor, notTyping, onRender, postJson, redraw, secretPlaceholder, setAnchor,
-  setHint, setMessage, settingsLoad, settingsSave } from './settings-core.js';
+import { fillChoices, fmtEvery, getAnchor, notTyping, onRender, redraw, secretPlaceholder, setAnchor, setHint, setMessage, settingsLoad, settingsSave } from './settings-core.js';
+import { $, esc } from './util.js';
+import { postJson } from './msg.js';
 
 // The words of the progress and time lists (their values come from the server when it sends them, else from settings.html)
 const progressLabel = (n) => n === 0 ? 'Not by percentage' : n === 50 ? 'At 50 %' : `Every ${n} %`;

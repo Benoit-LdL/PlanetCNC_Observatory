@@ -3,10 +3,10 @@
 // place next to the work zero, so the zero is set as for the original. The original file isn't changed.
 
 import { runRotateJob, normAngle } from './rotate.js';
-import { fetchJson, sentence } from './msg.js';
+import { postJson, sentence } from './msg.js';
+import { $ } from './util.js';
 import { log } from './log.js';
 
-const $ = (id) => document.getElementById(id);
 const RENDER_DEBOUNCE_MS = 80;   // after the last angle change, before the program is turned
 const DONE_MS = 8000;           // how long the bar stays after loading, to read the result
 const BTN_TITLE = 'Turn the program on the stock (about Z) and send it to the machine';
@@ -272,11 +272,7 @@ async function send() {
   sending = true;
   syncSend();
   message(`Loading ${name} into the machine…`);
-  const res = await fetchJson('/api/tng/send', {
-    method: 'POST',
-    headers: { 'X-CNC-Control': '1', 'Content-Type': 'application/json' },
-    body: JSON.stringify({ name, text }),
-  });
+  const res = await postJson('/api/tng/send', { name, text });
   sending = false;
   if (!src) return;   // closed meanwhile
   if (res.ok && res.loaded) {

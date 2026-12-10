@@ -12,9 +12,9 @@ import { MAX_MARGIN_MM, analyseCut, outlineGcode, outlineLoops } from './outline
 import { tell } from './dialog.js';
 import { log } from './log.js';
 import { loadBlockReason } from './load-reason.js';
-import { fetchJson, sentence } from './msg.js';
+import { postJson, sentence } from './msg.js';
+import { $ } from './util.js';
 
-const $ = (id) => document.getElementById(id);
 const PREFS_KEY = 'obs.outline';
 // Lengths kept in mm (shown in the program's units): this browser's last choices
 const DEFAULTS = { shape: 'outline', follow: 'centre', marginMm: 0, feedMm: 3000 };
@@ -419,13 +419,6 @@ function draw() {
 
 // ---------------------------------------------------------------- loading
 
-async function post(url, body) {
-  return fetchJson(url, {
-    method: 'POST', headers: { 'X-CNC-Control': '1', 'Content-Type': 'application/json' },
-    body: JSON.stringify(body || {}),
-  });
-}
-
 async function load() {
   if (marginTimer) { clearTimeout(marginTimer); marginTimer = 0; render(); }   // the trace must match the margin shown
   if (!trace?.loops.length || busy) return;
@@ -443,7 +436,7 @@ async function load() {
   busy = true;
   outlineSync(state);
   message('Loading the outline into the machine…');
-  const res = await post('/api/outline/load', { text });
+  const res = await postJson('/api/outline/load', { text });
   busy = false;
   if (res.ok && res.loaded) {
     msg = { text: '', kind: '' };
@@ -458,7 +451,7 @@ async function goBack() {
   if (busy) return;
   busy = true;
   outlineSync(state);
-  const res = await post('/api/outline/back');
+  const res = await postJson('/api/outline/back');
   busy = false;
   outlineSync(state);
   if (!res.ok || !res.loaded) {

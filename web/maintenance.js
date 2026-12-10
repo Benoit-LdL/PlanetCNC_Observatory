@@ -3,9 +3,9 @@
 // and the cutting hours per tool. Everything is drawn inside the page's #maintCard.
 import { ask, askText, form, tell } from './dialog.js';
 import { initHelp } from './help.js';
+import { WRITE_HEADERS as writeHeaders } from './msg.js';
+import { esc } from './util.js';
 
-const writeHeaders = { 'X-CNC-Control': '1', 'Content-Type': 'application/json' };
-const esc = (t) => String(t ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 const svg = (paths) => `<svg viewBox="0 0 24 24" aria-hidden="true">${paths}</svg>`;
 const IC = {
   wrench: '<path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.8-3.8a6 6 0 0 1-7.9 7.9l-6.9 6.9a2.1 2.1 0 0 1-3-3l6.9-6.9a6 6 0 0 1 7.9-7.9z"/>',

@@ -1,7 +1,7 @@
 // Settings > Home Assistant > MQTT: sends the machine and the Pi to Home Assistant through a broker.
 import { ask } from './dialog.js';
-import { $, esc, fmtEvery, getAnchor, notTyping, onRender, secretPlaceholder, setHint, setMessage, settingsLoad,
-  settingsSave } from './settings-core.js';
+import { fmtEvery, getAnchor, notTyping, onRender, secretPlaceholder, setHint, setMessage, settingsLoad, settingsSave } from './settings-core.js';
+import { $, esc } from './util.js';
 
 function renderMqtt(m) {
   if (!m) return [];

@@ -1,8 +1,9 @@
 // Settings > Home Assistant > Shop devices: the switches, lights and fans that are switched from the top bar:
 // the list (name, icon, order, what each does when a job runs), and adding one from Home Assistant's own list.
-import { sentence, UNREACHABLE } from './msg.js';
+import { sentence, fetchJson } from './msg.js';
 import { SHOP_ICONS, shopIcon, guessIcon } from './shop.js';
-import { $, esc, getAnchor, setAnchor, limit, listSave, onFoldOpen, onRender, redraw, setHint, setMessage } from './settings-core.js';
+import { getAnchor, setAnchor, limit, listSave, onFoldOpen, onRender, redraw, setHint, setMessage } from './settings-core.js';
+import { $, esc } from './util.js';
 import { haOn, onHaConnected } from './settings-ha.js';
 import { iconBtn, iconLabel, pickCloseIn, pickOpen, shopIconAdd, shopIconFetch } from './settings-icons.js';
 
@@ -106,15 +107,9 @@ onHaConnected(() => shopChoicesLoad());
 async function shopChoicesLoad() {
   if (!haOn) return;
   shopChoicesAt = Date.now();
-  try {
-    const r = await fetch('/api/shop/choices', { cache: 'no-store' });
-    const res = await r.json().catch(() => ({ ok: false, message: `HTTP ${r.status}` }));
-    shopChoices = res.ok ? res.entities : null;
-    shopChoicesError = res.ok ? '' : res.message || 'failed';
-  } catch {
-    shopChoices = null;
-    shopChoicesError = UNREACHABLE;
-  }
+  const res = await fetchJson('/api/shop/choices', { cache: 'no-store' });
+  shopChoices = res.ok ? res.entities : null;
+  shopChoicesError = res.ok ? '' : res.message || 'failed';
   if (shopChoices === null) shopChoicesAt = 0;   // failed: the next focus tries again
   // The names Home Assistant gives them, as placeholders of the names given here
   for (const input of $('shopSet').querySelectorAll('.shop-set-name')) {

@@ -2,9 +2,9 @@
 // settings" the Pi keeps for every device (/api/surfacing/defaults).
 
 import { log } from './log.js';
-import { fetchJson } from './msg.js';
+import { fetchJson, WRITE_HEADERS as writeHeaders } from './msg.js';
 import { migrateParams } from './surfacing-gcode.js';
-import { $, writeHeaders } from './surfacing-util.js';
+import { $ } from './util.js';
 
 export const FIELDS = ['sizeX', 'sizeY', 'thickness', 'zMode', 'startAbove', 'current', 'target', 'toolD', 'depth', 'direction', 'cutWay',
                        'rpm', 'feed', 'plunge', 'stepdown', 'stepover', 'safe', 'clearance', 'clearTurn', 'cleanEdges', 'parkGap', 'dwell'];

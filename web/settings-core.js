@@ -1,18 +1,14 @@
 // What the Settings page's cards share (settings.js and the settings-*.js modules, one per card): the
 // small helpers, where a message goes, loading and saving /api/settings, and the list of what draws each card.
 import { log } from './log.js';
-import { sentence, UNREACHABLE } from './msg.js';
+import { sentence, UNREACHABLE, postJson } from './msg.js';
+import { $, esc } from './util.js';
 
-export const $ = (id) => document.getElementById(id);
-export const esc = (t) => String(t ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-export const fmtSize = (n) => n < 1024 ? n + ' B' : n < 1048576 ? (n / 1024).toFixed(0) + ' KB' : (n / 1048576).toFixed(1) + ' MB';
-export const fmtDate = (t) => new Date(t * 1000).toLocaleString([], { dateStyle: 'short', timeStyle: 'short' });
 
 // The same words in every interval list (Telegram, timelapse, MQTT): Every second, Every 5 s, Every minute, Every hour
 export const fmtEvery = (s) => s === 1 ? 'Every second' : s < 60 ? `Every ${s} s` : s === 60 ? 'Every minute'
   : s === 3600 ? 'Every hour' : s % 3600 === 0 ? `Every ${s / 3600} hours` : s % 60 === 0 ? `Every ${s / 60} minutes` : `Every ${s} s`;
 
-export const WRITE_HEADERS = { 'X-CNC-Control': '1', 'Content-Type': 'application/json' };
 
 // ---------------------------------------------------------------- small helpers for the forms
 
@@ -28,16 +24,6 @@ export const secretPlaceholder = (isSet, fallback) => isSet ? 'saved – paste a
 
 /** True when the keyboard focus is not in this form: its fields can be redrawn (what is being typed is not overwritten). */
 export const notTyping = (formId) => !$(formId).contains(document.activeElement);
-
-/** POST JSON to the Pi: its answer, or {ok: false, message} when it can't be reached or doesn't answer JSON. */
-export async function postJson(url, body = {}) {
-  try {
-    const r = await fetch(url, { method: 'POST', headers: WRITE_HEADERS, body: JSON.stringify(body) });
-    return await r.json().catch(() => ({ ok: false, message: `HTTP ${r.status}` }));
-  } catch {
-    return { ok: false, message: UNREACHABLE };
-  }
-}
 
 /** A limit the server sent with the settings (d.limits), or the one this page was written with. */
 export const limit = (key, fallback) => lastSettings?.limits?.[key] ?? fallback;

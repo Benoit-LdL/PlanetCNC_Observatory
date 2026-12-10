@@ -7,11 +7,9 @@ import { fmtNum, splitPlan, defaultTop, summarize, session } from './tune.js';
 import { ask } from './dialog.js';
 import { log } from './log.js';
 import { GCODE_RE, stripGcodeExt } from './gcode-name.js';
-import { sentence, fetchJson, UNREACHABLE } from './msg.js';
+import { sentence, fetchJson, UNREACHABLE, WRITE_HEADERS as writeHeaders } from './msg.js';
+import { $, esc } from './util.js';
 
-const $ = (id) => document.getElementById(id);
-const esc = (t) => String(t ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-const writeHeaders = { 'X-CNC-Control': '1', 'Content-Type': 'application/json' };
 const STEPS = [-20, -10, 10, 20];
 
 let hooks = {};

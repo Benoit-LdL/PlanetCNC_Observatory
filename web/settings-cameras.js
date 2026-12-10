@@ -1,7 +1,8 @@
 // Settings > Camera: each one's name, device, size, frame rate and whether the dashboard shows it; add and
 // remove; which one takes the Telegram photos and the timelapse. The whole list is saved at each change.
 import { ask } from './dialog.js';
-import { $, esc, getAnchor, setAnchor, limit, listSave, onRender, redraw, setMessage, settingsLoad } from './settings-core.js';
+import { getAnchor, setAnchor, limit, listSave, onRender, redraw, setMessage, settingsLoad } from './settings-core.js';
+import { $, esc } from './util.js';
 
 let camList = [];    // as last saved: [{n, name, device, size, fps, view, command}]
 let camPhotos = 1;   // the camera (1, 2...) for the photos and the timelapse

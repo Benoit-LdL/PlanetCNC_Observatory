@@ -1,6 +1,7 @@
 // Settings > Machine (its name) and Tool in the 3D view. The tool's switch and CAM program are plain
 // settings (data-setting in settings.html); here is the name, and the CAM programs to choose from.
-import { $, esc, limit, onRender, settingsSave } from './settings-core.js';
+import { limit, onRender, settingsSave } from './settings-core.js';
+import { $, esc } from './util.js';
 
 onRender((d) => {
   $('nameInput').maxLength = limit('name', 40);

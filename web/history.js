@@ -4,7 +4,8 @@
 // Charts are inline SVG drawn here, coloured by the theme's CSS variables, so they follow day and night.
 import { ask, tell } from './dialog.js';
 import { initHelp } from './help.js';
-import { fetchJson, sentence } from './msg.js';
+import { fetchJson, postJson, sentence } from './msg.js';
+import { esc } from './util.js';
 
 const PAGE = 30;              // jobs fetched at a time
 const OUTCOMES = {
@@ -35,7 +36,6 @@ function chartWidth(box) {
 
 // ---------- small helpers ----------
 
-const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 function fmtDur(sec) {
   sec = Math.max(0, Math.round(sec || 0));
@@ -51,12 +51,6 @@ const fmtDay = (t) => new Date(t * 1000).toLocaleDateString([], { day: 'numeric'
 const fmtTime = (t) => new Date(t * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 const tools = (list) => (list || []).map((t) => `T${t.t}${t.name ? ' ' + t.name : ''}`).join(', ');
 const badge = (o) => `<span class="hist-badge" data-o="${esc(o)}">${esc(OUTCOMES[o] || o)}</span>`;
-
-async function post(url, body) {
-  return fetchJson(url, {
-    method: 'POST', headers: { 'X-CNC-Control': '1', 'Content-Type': 'application/json' }, body: JSON.stringify(body),
-  });
-}
 
 function svg(tag, attrs = {}, parent = null) {
   const n = document.createElementNS(SVG_NS, tag);
@@ -359,7 +353,7 @@ function extents(e, units) {
 async function saveNote(box, j) {
   const note = box.querySelector('textarea').value;
   const msg = box.querySelector('[data-msg]');
-  const r = await post('/api/history/note', { id: j.id, note });
+  const r = await postJson('/api/history/note', { id: j.id, note });
   msg.className = 'set-msg ' + (r.ok ? 'ok' : 'err');
   msg.textContent = sentence(r.message);
   if (r.ok) {
@@ -373,7 +367,7 @@ async function deleteJob(j) {
   const yes = await ask({ title: 'Delete this job?', danger: true, ok: 'Delete',
     text: `${j.name}, ${fmtDate(j.start)}.\n\nIts samples and note are deleted and it no longer counts in the statistics. The timelapse video stays.` });
   if (!yes) return;
-  const r = await post('/api/history/delete', { id: j.id });
+  const r = await postJson('/api/history/delete', { id: j.id });
   if (!r.ok) { await tell({ title: 'Not deleted', text: sentence(r.message), }); return; }
   openId = null;
   detail = null;

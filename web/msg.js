@@ -31,3 +31,10 @@ export async function fetchJson(url, opts, timeoutMs = 0) {
     clearTimeout(giveUp);
   }
 }
+
+/** The headers of every write to the server (it refuses a write from a page that was not served by it). */
+export const WRITE_HEADERS = { 'X-CNC-Control': '1', 'Content-Type': 'application/json' };
+
+/** POST `body` as JSON and read the JSON answer: like fetchJson, so it never throws. */
+export const postJson = (url, body = {}, timeoutMs = 0) =>
+  fetchJson(url, { method: 'POST', headers: WRITE_HEADERS, body: JSON.stringify(body) }, timeoutMs);

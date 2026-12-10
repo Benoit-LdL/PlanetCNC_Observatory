@@ -18,7 +18,7 @@ import { withGcodeExt } from './gcode-name.js';
 import { initHelp } from './help.js';
 import { followState } from './nav.js';
 import { initSystem, systemOnState } from './system-ui.js';
-import { sentence, fetchJson, UNREACHABLE } from './msg.js';
+import { sentence, fetchJson, UNREACHABLE, WRITE_HEADERS as writeHeaders } from './msg.js';
 import { loadBlockReason } from './load-reason.js';
 import { ask } from './dialog.js';
 import { STOCK_KEYS } from './presets.js';
@@ -26,7 +26,8 @@ import { createSimulation, duration } from './stock-sim.js';
 import { FIELDS, TEXT_FIELDS, CHECK_FIELDS, SHARED_FIELDS, readForm, fillForm, remember, recall, loadShared, saveSharedSoon, sharedPending } from './surfacing-form.js';
 import { library } from './surfacing-library.js';
 import { initMore, lastRecord } from './surfacing-more.js';
-import { $, esc, writeHeaders, setText, setTip } from './surfacing-util.js';
+import { setText, setTip } from './surfacing-util.js';
+import { $, esc } from './util.js';
 
 const PRESET_KEYS = STOCK_KEYS.map(([k]) => k);   // what a stock stores (its cutting values)
 

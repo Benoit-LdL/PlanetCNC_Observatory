@@ -1,9 +1,9 @@
 // Settings > Home Assistant: its address and token, and the air quality sensors it knows. (MQTT and the shop
 // devices are the cards' other parts: settings-mqtt.js, settings-shop.js.)
 import { ask } from './dialog.js';
-import { sentence } from './msg.js';
-import { $, esc, getAnchor, notTyping, onRender, postJson, renderSettings, secretPlaceholder, setHint, setMessage,
-  settingsSave } from './settings-core.js';
+import { sentence, postJson } from './msg.js';
+import { getAnchor, notTyping, onRender, renderSettings, secretPlaceholder, setHint, setMessage, settingsSave } from './settings-core.js';
+import { $, esc } from './util.js';
 
 const AIR_NAMES = { pm1: 'PM1', pm25: 'PM2.5', pm4: 'PM4', pm10: 'PM10', temp: 'Temperature', hum: 'Humidity', voc: 'VOC', nox: 'NOx' };
 

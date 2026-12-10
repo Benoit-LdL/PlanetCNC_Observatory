@@ -1,6 +1,7 @@
 // Settings > Logs: detailed logging on or off, the log files to download, and the last lines.
-import { UNREACHABLE } from './msg.js';
-import { $, WRITE_HEADERS, esc, fmtDate, fmtSize, getAnchor, setMessage } from './settings-core.js';
+import { UNREACHABLE, WRITE_HEADERS } from './msg.js';
+import { getAnchor, setMessage } from './settings-core.js';
+import { $, esc, fmtDate, fmtSize } from './util.js';
 
 export async function logsLoad() {
   let d;

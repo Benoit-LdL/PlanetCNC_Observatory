@@ -6,11 +6,9 @@
 import { log } from './log.js';
 import { ask, tell } from './dialog.js';
 import { saveTopbar } from './nav.js';
-import { sentence, fetchJson, UNREACHABLE } from './msg.js';
+import { sentence, fetchJson, UNREACHABLE, WRITE_HEADERS as writeHeaders } from './msg.js';
+import { $, esc } from './util.js';
 
-const $ = (id) => document.getElementById(id);
-const esc = (t) => String(t ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-const writeHeaders = { 'X-CNC-Control': '1', 'Content-Type': 'application/json' };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const ESTOP_PROTOCOL = 3;   // bridge version that accepts the E-stop (observatory/bridge.py ESTOP_PROTOCOL): used until the server says so itself (state.estop_ok)
 

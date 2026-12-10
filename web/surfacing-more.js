@@ -6,8 +6,8 @@ import { planSurfacing, migrateParams, fmt } from './surfacing-gcode.js';
 import { duration } from './stock-sim.js';
 import { log } from './log.js';
 import { stripGcodeExt } from './gcode-name.js';
-import { sentence, fetchJson } from './msg.js';
-import { $, esc, writeHeaders } from './surfacing-util.js';
+import { sentence, fetchJson, WRITE_HEADERS as writeHeaders } from './msg.js';
+import { $, esc } from './util.js';
 
 /** What the Pi kept of the last program loaded (surfacing_last.json) may hold the form's values with the old names. */
 export const lastRecord = (r) => (r && r.params ? { ...r, params: migrateParams(r.params) } : r);

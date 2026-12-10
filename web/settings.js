@@ -8,7 +8,8 @@
 import { initHelp } from './help.js';
 import { followState } from './nav.js';
 import { initSystem, systemOnState } from './system-ui.js';
-import { $, bindSettings, initFolds, settingsLoad, settingsOnRev } from './settings-core.js';
+import { bindSettings, initFolds, settingsLoad, settingsOnRev } from './settings-core.js';
+import { $ } from './util.js';
 import './settings-machine.js';
 import './settings-cameras.js';
 import './settings-files.js';
