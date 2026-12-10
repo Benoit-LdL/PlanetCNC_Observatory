@@ -44,7 +44,8 @@ MAX_LOG_ENTRIES = 200          # log lines taken from one bridge update or brows
 MAX_LOG_MSG = 4000             # characters kept of each
 SEND_CHUNK = 1 << 20           # send_body writes this much at a time: IDLE_TIMEOUT applies to each write
 GZIP_MIN_BYTES = 600           # smaller files are sent as they are
-GZIP_TYPES = ("text/", "application/json", "application/javascript", "image/svg+xml")  # worth compressing
+# What is worth compressing (the machine model, a .glb, shrinks by half)
+GZIP_TYPES = ("text/", "application/json", "application/javascript", "image/svg+xml", "model/gltf-binary")
 STATIC_TYPES = {".html": "text/html; charset=utf-8", ".css": "text/css; charset=utf-8",
                 ".js": "text/javascript; charset=utf-8", ".mjs": "text/javascript; charset=utf-8",
                 ".json": "application/json; charset=utf-8", ".svg": "image/svg+xml", ".png": "image/png",
