@@ -144,6 +144,7 @@ def load_settings(path):
     SERVER_URL, TOKEN = url, token
     return changed
 
+
 # planetcnc functions the server may call: reading only.
 READ_PREFIXES = ("hw_", "is_", "get_", "gcode_is_", "cmd_get_", "cmd_is_")
 READ_FUNCS = {"param_get", "cmd_list", "cmd_count", "msg_count", "msg_is_active", "starttime"}
@@ -510,8 +511,8 @@ def main():
                     else:
                         sent_sig, program_problem = sig, None
                         timing["send program"] = time.monotonic() - t0
-                        log("info", "sent program %s (%.0f KB) in %.1f s" % (path or "(none)", len(text) / 1024,
-                                                                              time.monotonic() - t0))
+                        log("info", "sent program %s (%.0f KB) in %.1f s" % (
+                            path or "(none)", len(text) / 1024, time.monotonic() - t0))
         except Exception as e:
             put_back_log(lines)  # not delivered: try again with the next update
             # Keep trying, slowly. Report the reason once so problems are visible in TNG.
@@ -522,7 +523,8 @@ def main():
                     "\n" + traceback.format_exc() if unexpected else ""))
                 last_error = msg
                 offline_since = offline_since or time.monotonic()
-            # sent_sig stays: a failed round doesn't mean the server lost the program (a restart shows in its program_id)
+            # sent_sig stays: a failed round doesn't mean the server lost the program (a restart shows in its
+            # program_id)
             backoff = min(backoff * 2, 5.0)
             wake = time.monotonic() + backoff  # after a failure wait the full time
 
@@ -542,7 +544,8 @@ def main():
         if settings_file and settings_stamp(settings_file) != settings_seen:
             settings_seen = settings_stamp(settings_file)
             if load_settings(settings_file):
-                log("info", "settings changed: server %s%s" % (SERVER_URL, ", with a token" if TOKEN else ""), show=True)
+                log("info", "settings changed: server %s%s" % (SERVER_URL, ", with a token" if TOKEN else ""),
+                    show=True)
                 spec, sent_sig, server_pid, program_retry = {}, None, None, 0.0  # perhaps another server: start over
                 last_error, wake = None, time.monotonic()
         time.sleep(max(0.0, wake - time.monotonic()))

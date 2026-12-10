@@ -216,6 +216,7 @@ def main():
     # systemd stops the service with SIGTERM (the Pi shutting down or rebooting, or the service
     # being stopped): tell Telegram, unless the System page already did, and exit normally so it
     # gets logged. An update's restart doesn't come this way.
+
     def on_term(*_):
         if app.NOTIFY and not system.STOP_ANNOUNCED:
             app.NOTIFY.system("\U0001f534 <b>Observatory is stopping</b>: the Raspberry Pi is shutting down or "

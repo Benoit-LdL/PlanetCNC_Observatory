@@ -1,6 +1,10 @@
 [flake8]
 max-line-length = 120
-# Only real errors for now (syntax errors, undefined names, broken comparisons): style findings
-# (E501 long lines, unused imports...) are not enforced yet, the code base predates this config.
-select = E9,F63,F7,F82
+select = E,W,F
+# W503/W504: both break-before and break-after a binary operator are used.
+extend-ignore = W503,W504
+# The dev fakes and the model tool keep long text lines.
+per-file-ignores =
+    dev/*:E501
+    tools/*:E501
 exclude = .git,__pycache__,dev/data,demo-data

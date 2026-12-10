@@ -253,8 +253,8 @@ class Camera:
         self.cond = threading.Condition()
         self.frame = None
         self.frame_seq = 0
-        self.frame_time = 0.0        # time.time() of the latest frame (timelapse.py compares it with its own
-                                     # time.time())
+        # time.time() of the latest frame (timelapse.py compares it with its own time.time()).
+        self.frame_time = 0.0
         self.frame_mono = None       # time.monotonic() of it: what live() and the stall checks use
         self.clients = 0
         self.transcode = False       # current capture mode for a V4L2 device
@@ -521,8 +521,9 @@ class Camera:
 
 SNAPSHOT_WAIT = 8.0             # how long a photo may wait for the camera to start
 SNAPSHOT_WARMUP = 1.5           # a camera that was off needs a moment to set its exposure
-SNAPSHOT_HOLD = 30.0            # keep the camera running this long after a still was asked for: a program that
-                                # polls stills (Home Assistant: every 10 s) would otherwise restart it every time
+# SNAPSHOT_HOLD: keep the camera running this long after a still was asked for: a program that polls stills
+# (Home Assistant: every 10 s) would otherwise restart it every time.
+SNAPSHOT_HOLD = 30.0
 
 
 def camera_snapshot(cam=None, wait=SNAPSHOT_WAIT):

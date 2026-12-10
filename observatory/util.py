@@ -196,7 +196,9 @@ def spindle_turning(state):
 def fmt_duration(sec):
     """Seconds as m:ss, or h:mm:ss from an hour."""
     sec = int(sec)
-    return "%d:%02d:%02d" % (sec // 3600, sec // 60 % 60, sec % 60) if sec >= 3600 else "%d:%02d" % (sec // 60, sec % 60)
+    if sec >= 3600:
+        return "%d:%02d:%02d" % (sec // 3600, sec // 60 % 60, sec % 60)
+    return "%d:%02d" % (sec // 60, sec % 60)
 
 
 def lan_address():

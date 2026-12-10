@@ -61,7 +61,9 @@ class OsPackages:
     def __init__(self):
         self.lock = threading.Lock()
         self.info = {"checked": None, "packages": [], "error": ""}
-        self.job = None   # the running or last upgrade: {running, started, ended, exit, output, seq, who}; seq counts the output lines, so a page can tell it has not changed
+        # The running or last upgrade: {running, started, ended, exit, output, seq, who}; seq counts the output
+        # lines, so a page can tell it has not changed.
+        self.job = None
         self.flight = SingleFlight()   # one apt-get update at a time, see check()
         self.stray = None   # an apt-get update that outlived its time limit and is left to finish
 

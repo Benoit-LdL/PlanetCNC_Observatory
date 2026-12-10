@@ -382,6 +382,7 @@ class History:
 def _halve(rows):
     """Average neighbouring samples in pairs (Z: the deepest of the two)."""
     out = []
+
     def mean(a, b, i, nd):
         """The mean of column `i` of the rows a and b (ignoring empty values), rounded to `nd` decimals, or None."""
         vals = [x for x in (a[i], b[i]) if x is not None]
@@ -468,8 +469,8 @@ def _stats(jobs, weeks=12, months=12):
                 rows[i]["jobs"] += 1
                 rows[i]["hours"] += hours
                 rows[i]["spindle_hours"] += spindle
-        f = files.setdefault(j.get("file") or j.get("name"), {"name": j.get("name"), "file": j.get("file"),
-                                                                "jobs": 0, "finished": 0, "hours": 0.0, "last": 0})
+        f = files.setdefault(j.get("file") or j.get("name"), {
+            "name": j.get("name"), "file": j.get("file"), "jobs": 0, "finished": 0, "hours": 0.0, "last": 0})
         f["jobs"] += 1
         f["finished"] += outcome == "finished"
         f["hours"] += hours

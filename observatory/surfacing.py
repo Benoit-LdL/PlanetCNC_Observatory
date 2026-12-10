@@ -260,8 +260,8 @@ def _api_last(h):
 
 
 def _api_defaults(h):
-    """The /surfacing page's "More settings", and the Files folder's absolute path (files_dir; "" when none is set), so the page
-    can show where programs are saved without listing the folder."""
+    """The /surfacing page's "More settings", and the Files folder's absolute path (files_dir; "" when none is set),
+    so the page can show where programs are saved without listing the folder."""
     h.send_json(200, {"ok": True, "values": app.SURF_DEFAULTS.get(), "files_dir": files_path("") or ""})
 
 

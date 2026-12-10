@@ -208,7 +208,8 @@ class AirQuality:
         if not self.configured():
             return None
         return {"values": self.values, "age": time.time() - self.updated if self.updated else None,
-                "limits": AIR_LIMITS, "stale": not self.updated or time.time() - self.updated > AIR_STALE, "error": self.error,
+                "limits": AIR_LIMITS, "stale": not self.updated or time.time() - self.updated > AIR_STALE,
+                "error": self.error,
                 "down_for": time.time() - self.down_since if self.down_since else None,
                 # How old the readings are: since the sensor last reported (the newest of its readings in Home
                 # Assistant), or since the last poll when Home Assistant gives no time

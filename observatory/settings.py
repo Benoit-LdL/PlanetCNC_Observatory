@@ -17,6 +17,7 @@ FILES_DIR_ROOTS = ("~", "/media", "/mnt", "/run/media")
 DEFAULT_NAME = "PlanetCNC"
 OLD_DEFAULT_NAMES = ("CNC Monitor",)   # earlier defaults, saved in settings.json: shown as the new one
 MAX_NAME_LENGTH = 40
+MAX_URL_LENGTH = 1000   # a Home Assistant address or token
 AIR_DEFAULT_PREFIX = "sensor.smart_sen55"   # the air sensors' entity ids start with this (see AirQuality)
 # Which CAM program wrote the G-code, for reading the tool sizes from its comments (see gcode.js).
 TOOL_CAMS = {"fusion": "Autodesk Fusion"}
@@ -28,7 +29,8 @@ TIMELAPSE_INTERVALS = (1, 2, 5, 10, 20, 30, 60)
 
 # The schema: every setting with its default and a clean function (value -> the value to keep, or ValueError).
 # One table for the defaults (SETTINGS), for load_settings (a bad value from an old or hand-edited settings.json is
-# dropped with a warning) and for the dashboard's checks (settings_api.py and the features call clean_setting(key, value)).
+# dropped with a warning) and for the dashboard's checks (settings_api.py and the features call
+# clean_setting(key, value)).
 def _bool(v):
     return bool(v)
 
@@ -42,7 +44,7 @@ def _str(maxlen=200):
 
 
 def _opt_str(v):
-    return None if v is None else _str(1000)(v)
+    return None if v is None else _str(MAX_URL_LENGTH)(v)
 
 
 def _int_in(lo, hi):
@@ -119,7 +121,8 @@ SCHEMA = {
     "mqtt_prefix": ("homeassistant", _str(120)), "mqtt_base": ("", _str(120)),
     "mqtt_machine_every": (5, _int_in(1, 3600)), "mqtt_system_every": (30, _int_in(1, 3600)),
     # Home Assistant's REST API: the air quality (see AirQuality) and the shop devices (see ShopDevices)
-    "ha_url": ("", _str(1000)), "ha_token": ("", _str(1000)), "air_prefix": (AIR_DEFAULT_PREFIX, _str()),
+    "ha_url": ("", _str(MAX_URL_LENGTH)), "ha_token": ("", _str(MAX_URL_LENGTH)),
+    "air_prefix": (AIR_DEFAULT_PREFIX, _str()),
     "shop_devices": ([], _list),
 }
 SETTINGS = {k: copy.deepcopy(default) for k, (default, _) in SCHEMA.items()}
@@ -280,7 +283,8 @@ def norm_path(p):
     return os.path.normcase(os.path.realpath(single_slash(p)))
 
 
-_REL_CACHE = {}   # (program path, Files folder) -> files_rel result: realpath() walks the disk, and this is per snapshot
+# (program path, Files folder) -> files_rel result: realpath() walks the disk, and this is per snapshot
+_REL_CACHE = {}
 
 
 def files_rel(p):

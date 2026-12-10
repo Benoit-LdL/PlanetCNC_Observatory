@@ -112,7 +112,7 @@ class Timelapse:
         rec["thread"] = threading.Thread(target=self._record, args=(rec,), name="timelapse", daemon=True)
         rec["thread"].start()
         log_timelapse.info("timelapse started: a photo every %d s from camera %d (%s)", rec["interval"], cam.number,
-                        cam.name)
+                           cam.name)
 
     def _tool_up(self, rec):
         work = app.HUB.get("work") or []
@@ -262,11 +262,11 @@ class Timelapse:
                 return None
             if r.returncode == 0 and os.path.isfile(out):
                 log_timelapse.info("timelapse: %s (%d photos, %d with the tool lifted, %d fps, %.0f KB) made in %.0f s",
-                                os.path.basename(out), len(frames), rec["lifted"], fps,
-                                os.path.getsize(out) / 1024, time.time() - t0)
+                                   os.path.basename(out), len(frames), rec["lifted"], fps,
+                                   os.path.getsize(out) / 1024, time.time() - t0)
                 return out
             log_timelapse.warning("timelapse: ffmpeg could not make %s: %s", os.path.basename(out),
-                               (r.stderr or "").strip().replace("\n", " | ")[-300:])
+                                  (r.stderr or "").strip().replace("\n", " | ")[-300:])
             try:
                 os.remove(out)
             except OSError:

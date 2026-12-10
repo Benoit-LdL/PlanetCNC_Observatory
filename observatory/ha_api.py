@@ -18,7 +18,8 @@ def ha_configured():
     return bool(SETTINGS["ha_url"] and SETTINGS["ha_token"])
 
 
-_LOCAL = threading.local()   # one kept-alive connection per thread (air, shop, request threads): no TCP set-up per entity
+# One kept-alive connection per thread (air, shop, request threads): no TCP set-up per entity.
+_LOCAL = threading.local()
 
 
 def _connection(url):

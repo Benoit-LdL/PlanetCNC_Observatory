@@ -18,6 +18,7 @@ from observatory.logs import LOG, LOGS, LOG_FILE, log_client
 from observatory.settings import save_settings
 from observatory.util import to_float
 
+LOG_TAIL_LINES = (10, 300, 2000)   # fewest, default and most lines /api/logs/tail gives
 CLIENT_LOG_LIMIT = 120         # lines per minute a browser may send to the log
 CLIENT_LOG_RATE = {}      # browser address -> (minute started, lines received), for CLIENT_LOG_LIMIT
 CLIENT_LOG_LOCK = threading.Lock()
@@ -65,9 +66,9 @@ def _list(h):
 def _tail(h):
     """The end of the current log, optionally only warnings and errors."""
     try:
-        lines = max(10, min(2000, int(h.query("lines") or 300)))
+        lines = max(LOG_TAIL_LINES[0], min(LOG_TAIL_LINES[2], int(h.query("lines") or LOG_TAIL_LINES[1])))
     except ValueError:
-        lines = 300
+        lines = LOG_TAIL_LINES[1]
     full = LOGS.path(LOG_FILE)
     if not full:
         h.send_body(200, "No log file (the server was started with --log-dir none).", "text/plain; charset=utf-8")

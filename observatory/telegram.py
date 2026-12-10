@@ -690,9 +690,8 @@ class Notifier:
             # A photo from each camera, one after the other (named when there are several)
             cams = [c for c in app.CAMERAS if c.enabled()]
             for cam in cams:
-                self.send("\U0001f4f7 %s%s" % (html_escape(SETTINGS["name"]),
-                                                " · " + html_escape(cam.name) if len(app.CAMERAS) > 1 else ""),
-                          photo=True, cam=cam)
+                suffix = " · " + html_escape(cam.name) if len(app.CAMERAS) > 1 else ""
+                self.send("\U0001f4f7 %s%s" % (html_escape(SETTINGS["name"]), suffix), photo=True, cam=cam)
             if not cams:
                 self.send("There is no camera on this machine.")
         elif cmd == "devices":
@@ -720,11 +719,12 @@ def status_text():
         lines.append("Line %s of %s (%d %%)" % (line, total, 100 * line / total))
         left = s.get("time_to_end") or -1
         started = s.get("job_started")
-        lines.append(" · ".join(filter(None, ("running %s" % fmt_duration(time.time() - started) if started else "",
-                                                  "%s left" % fmt_duration(left) if left > 0 else ""))))
+        lines.append(" · ".join(filter(None, (
+            "running %s" % fmt_duration(time.time() - started) if started else "",
+            "%s left" % fmt_duration(left) if left > 0 else ""))))
     units = "in/min" if s.get("units") == "in" else "mm/min"
-    lines.append("Feed %d %s · spindle %d rpm · T%s" % (s.get("feed") or 0, units, s.get("spindle") or 0,
-                                                                  s.get("tool") or "-"))
+    lines.append("Feed %d %s · spindle %d rpm · T%s" % (
+        s.get("feed") or 0, units, s.get("spindle") or 0, s.get("tool") or "-"))
     pi = s.get("system") or {}
     if pi.get("temp") is not None:
         lines.append("Pi %.0f °C%s" % (pi["temp"], ", CPU %.0f %%" % pi["cpu"] if pi.get("cpu") is not None else ""))

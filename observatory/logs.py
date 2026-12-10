@@ -1,7 +1,7 @@
 """Logging: everything worth knowing afterwards goes to logs/server.log (rotated, cleaned up
 automatically) and warnings and errors also to stdout (journalctl); without a log file (--log-dir none)
-stdout gets everything at INFO. Detailed (DEBUG) logging goes to the file only, and only while switched on. Also the count of open live
-connections and the status line written every few minutes."""
+stdout gets everything at INFO. Detailed (DEBUG) logging goes to the file only, and only while switched on.
+Also the count of open live connections and the status line written every few minutes."""
 
 import logging
 import logging.handlers
@@ -117,7 +117,7 @@ class LogManager:
                 handler.setFormatter(logging.Formatter(LOG_FORMAT, LOG_DATE_FORMAT))
                 LOG.addHandler(handler)
                 self.dir, self.file_handler = os.path.abspath(log_dir), handler
-                console.setLevel(logging.WARNING)   # the file has the INFO lines: not written a second time via journald
+                console.setLevel(logging.WARNING)   # the file has the INFO lines: not written twice via journald
             except OSError as e:
                 LOG.error("cannot write logs to %s: %s - logging to the console only", log_dir, e)
         self.set_debug(debug)

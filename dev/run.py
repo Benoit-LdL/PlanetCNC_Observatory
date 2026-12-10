@@ -43,6 +43,7 @@ sys.path.insert(0, DEV)
 from fake_ha import TOKEN as HA_TOKEN   # noqa: E402  (the fakes are next to this file)
 from fake_telegram import CHAT_ID       # noqa: E402
 
+
 # The dev settings, written at the first start (and after --reset); what you change in Settings is kept
 def first_settings(ha_port):
     return {
@@ -55,6 +56,7 @@ def first_settings(ha_port):
         "telegram_token": "123456:dev-fake-telegram-bot", "telegram_chat": str(CHAT_ID),
         "timelapse_interval": 2,
     }
+
 
 SAMPLE = """(A sample program in dev/data/files: a square pocket, 2 passes)
 G21 G90 G17

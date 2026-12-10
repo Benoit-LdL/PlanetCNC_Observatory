@@ -247,13 +247,15 @@ def network_info():
 
 
 def power_status(t):
-    """vcgencmd get_throttled flags as {"level": "err" / "warn" / "", "code": id, "text": words}, None when unknown. The one
-    place that decodes them: the menu's lightning mark and the Pi popup (state.system.power, web/nav.js), MQTT and
-    the log all say it this way. Bits: 0 under-voltage, 1 frequency capped, 2 throttled, 3 soft temperature limit;
+    """vcgencmd get_throttled flags as {"level": "err" / "warn" / "", "code": id, "text": words}, None when
+    unknown. The one place that decodes them: the menu's lightning mark and the Pi popup (state.system.power,
+    web/nav.js), MQTT and the log all say it this way. Bits: 0 under-voltage, 1 frequency capped, 2 throttled,
+    3 soft temperature limit;
     16-19: the same "has happened since boot"."""
     if t is None:
         return None
-    level, code, text = (("err", "undervolt", "Under-voltage!") if t & 0x1 else ("warn", "throttled", "Throttled") if t & 0x6
+    level, code, text = (("err", "undervolt", "Under-voltage!") if t & 0x1
+                         else ("warn", "throttled", "Throttled") if t & 0x6
                          else ("warn", "temp_limit", "Temperature limit") if t & 0x8
                          else ("warn", "undervolt_boot", "Under-voltage since boot") if t & 0x10000
                          else ("warn", "throttled_boot", "Throttled since boot") if t & 0xE0000

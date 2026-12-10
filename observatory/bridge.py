@@ -141,8 +141,9 @@ class Hub:
         self.state = {}
         self.state_seq = 0
         self.last_update = 0.0       # time.time() of the last state update, for display only
-        self.last_state_mono = None  # time.monotonic() of it: every online check and gap uses this (the Pi's clock
-                                     # steps at NTP sync); None until the bridge first reported
+        # time.monotonic() of it: every online check and gap uses this (the Pi's clock steps at NTP sync); None
+        # until the bridge first reported.
+        self.last_state_mono = None
         self.program = {"id": "", "name": "", "text": ""}
         self.commands = []   # (queued_at, command) waiting for the bridge; queued_at is time.monotonic()
         self.results = {}    # command id -> {"ok": bool, "message": str}

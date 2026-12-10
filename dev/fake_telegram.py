@@ -184,9 +184,6 @@ class Handler(FakeHandler):
         self._send(200, {"ok": True})
 
 
-
-
-
 def main():
     serve(int(sys.argv[1]) if len(sys.argv) > 1 else 8092, Handler, "Fake Telegram")
 

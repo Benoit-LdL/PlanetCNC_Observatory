@@ -45,8 +45,8 @@ AIR_PRESETS = {"clean": (2.1, 4.2, 5.0, 6.0, 98, 1), "raised": (14, 22, 30, 52, 
 AIR_KEYS = ("pm_1_0um_weight_concentration", "pm_2_5um_weight_concentration", "pm_4_0um_weight_concentration",
             "pm_10_0um_weight_concentration", "voc", "nox")
 LOCK = threading.Lock()
-OPTIONS = {"offline": False, "jitter": True, "stuck": False}   # offline: every API call fails (HTTP 503); jitter:
-                                                              # readings wobble; stuck: the sensor stops reporting
+# offline: every API call fails (HTTP 503); jitter: readings wobble; stuck: the sensor stops reporting
+OPTIONS = {"offline": False, "jitter": True, "stuck": False}
 STUCK_AT = [0.0]                               # when the sensor stopped reporting (stuck)
 REPORT_EVERY = 10                              # the SEN55 reports every 10 s
 REMOVED = {}                                   # entity id -> its state, taken out of Home Assistant on the page
@@ -174,9 +174,6 @@ class Handler(FakeHandler):
             self._send(200, {"ok": True})
         else:
             self._send(404, {"message": "not found"})
-
-
-
 
 
 def main():
