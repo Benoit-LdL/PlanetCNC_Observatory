@@ -14,7 +14,7 @@ from observatory.app import DATA_DIR
 from observatory.gcode_text import FUSION_TOOL_RE, WORD_STR_RE
 from observatory.logs import log_files
 from observatory.settings import files_path, norm_path
-from observatory.util import job_finished, set_aside_corrupt
+from observatory.util import job_finished, load_json, write_json
 
 
 TUNING_FILE = os.path.join(DATA_DIR, "tuning.json")   # the feeds log, see TuningLog
@@ -96,14 +96,10 @@ class TuningLog:
         self.entries = []
         self.seq = 0
         self.job = None   # (entry id, start time) while a job with an adjusted file runs
-        try:
-            with open(path, encoding="utf-8") as f:
-                data = json.load(f)
-            self.entries = [e for e in data.get("entries", []) if isinstance(e, dict) and e.get("id")]
-        except FileNotFoundError:
-            pass
-        except (OSError, ValueError, AttributeError) as e:
-            set_aside_corrupt(path, e, "starting an empty feeds log")
+        entries = load_json(path, "starting an empty feeds log",
+                            lambda data: [e for e in data.get("entries", []) if isinstance(e, dict) and e.get("id")])
+        if entries is not None:
+            self.entries = entries
 
     @staticmethod
     def clean_ops(ops):
@@ -132,10 +128,7 @@ class TuningLog:
     def _save(self, entries=None):
         """Write `entries` (default: the current ones); they replace the current ones only once written."""
         entries = self.entries if entries is None else entries
-        tmp = self.path + ".tmp"
-        with open(tmp, "w", encoding="utf-8") as f:
-            json.dump({"entries": entries}, f, indent=1)
-        os.replace(tmp, self.path)
+        write_json(self.path, {"entries": entries}, indent=1)
         self.entries = entries
         self.seq += 1
 

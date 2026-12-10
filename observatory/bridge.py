@@ -153,7 +153,9 @@ class Hub:
         self.bridge_updates = 0
         self.offline_since = None    # time.monotonic() of the last update before the bridge went offline
         self.job_started = None      # time.time() when the running job started (None when no job runs)
+        self.job_started_mono = None  # time.monotonic() of it, for the durations in the console
         self.run_since = None        # time.time() when _hw_run last went on (a job, or homing, a jog, MDI...)
+        self.run_since_mono = None   # time.monotonic() of it
         self.run_low_line = None     # lowest program line seen since then
         self.run_late = False        # that run was already going when the server first heard from TNG
         self._hook_failed = {}       # hook name -> time.monotonic() its failure was last logged (see _run_hook)
@@ -266,8 +268,8 @@ class Hub:
                     self._tuning_later(app.TUNING.job_started, new.get("file"))
             else:
                 took = ""
-                if self.job_started:
-                    secs = int(time.time() - self.job_started)
+                if self.job_started_mono is not None:
+                    secs = int(time.monotonic() - self.job_started_mono)
                     took = " after %d:%02d:%02d" % (secs // 3600, secs // 60 % 60, secs % 60)
                 self.log("info", "Job ended at line %s of %s%s"
                          % (new.get("line", "?"), new.get("line_count", "?"), took))
@@ -329,19 +331,20 @@ class Hub:
         here so a dashboard opened mid-job still shows the real elapsed time.
         """
         if not state.get("running"):
-            self.run_since = self.run_low_line = self.job_started = None
+            self.run_since = self.run_since_mono = self.run_low_line = self.job_started = None
+            self.job_started_mono = None
             state["job"] = False
             return
         line = int(state.get("line") or 0)
         if self.run_since is None:
-            self.run_since, self.run_low_line = time.time(), line
+            self.run_since, self.run_since_mono, self.run_low_line = time.time(), time.monotonic(), line
             self.run_late = not self.state
         self.run_low_line = min(self.run_low_line, line)
         if self.job_started is None and state.get("line_count") and state.get("file") \
                 and line >= self.run_low_line + JOB_CONFIRM_LINES:
-            self.job_started = self.run_since
+            self.job_started, self.job_started_mono = self.run_since, self.run_since_mono
             log_machine.info("job confirmed: line %d of %d, %.1f s after the run started",
-                             line, state["line_count"], time.time() - self.run_since)
+                             line, state["line_count"], time.monotonic() - self.run_since_mono)
         state["job"] = self.job_started is not None
         state["job_late"] = state["job"] and self.run_late
 
@@ -407,6 +410,12 @@ class Hub:
             self.state_seq += 1   # program_id is in the dashboard's state: the live streams send it now
             self.cond.notify_all()
         return pid
+
+    def get_program(self):
+        """The loaded program as {"id", "name", "text"}, read under the lock. set_program replaces the dict as a
+        whole and never changes it, so the caller may keep it and must not change it."""
+        with self.cond:
+            return self.program
 
     def machine(self):
         """The machine state alone (a copy) with bridge_online, for requests that need a few of its fields.

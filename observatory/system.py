@@ -4,7 +4,6 @@ tools/setup-sudo.sh writes it. Without it the page still shows what can be upgra
 or reboot."""
 
 import hashlib
-import json
 import os
 import platform
 import re
@@ -21,7 +20,7 @@ from observatory.app import APP_DIR, DATA_DIR, DEV_MODE
 from observatory.bridge import BRIDGE_PROTOCOL
 from observatory.logs import log_system, log_update, start_loop
 from observatory.settings import SETTINGS, TNG_PROFILE
-from observatory.util import html_escape, lan_address, read_text
+from observatory.util import SingleFlight, html_escape, lan_address, read_json, read_text, write_json
 
 
 APT_GET = "/usr/bin/apt-get"
@@ -63,8 +62,11 @@ class OsPackages:
         self.lock = threading.Lock()
         self.info = {"checked": None, "packages": [], "error": ""}
         self.job = None   # the running or last upgrade: {running, started, ended, exit, output, seq, who}; seq counts the output lines, so a page can tell it has not changed
-        self.check_lock = threading.Lock()   # one apt-get update at a time, see check()
+        self.flight = SingleFlight()   # one apt-get update at a time, see check()
         self.stray = None   # an apt-get update that outlived its time limit and is left to finish
+
+    def start(self):
+        """Start the 6-hourly check (server.py calls this once)."""
         start_loop("os-check", self._auto_check, OS_CHECK_EVERY, log=log_update, first_wait=30)
 
     @staticmethod
@@ -127,18 +129,14 @@ class OsPackages:
         """Fetch the package lists and look again. When a check is already running (another
         browser, the 6-hourly one), wait for it and use its answer: apt allows one at a time.
         Nothing is checked while an upgrade (or a late apt-get update) still runs: it holds the apt lock."""
-        if not self.check_lock.acquire(blocking=False):
-            with self.check_lock:
-                pass
+        return self.flight.call(self._check_now, self.status)
+
+    def _check_now(self):
+        with self.lock:
+            upgrading = bool(self.job and self.job["running"])
+        if upgrading or self._stray_running():
             return self.status()
-        try:
-            with self.lock:
-                upgrading = bool(self.job and self.job["running"])
-            if upgrading or self._stray_running():
-                return self.status()
-            return self.refresh(update_lists=True)
-        finally:
-            self.check_lock.release()
+        return self.refresh(update_lists=True)
 
     @staticmethod
     def _lists_date():
@@ -164,7 +162,7 @@ class OsPackages:
                 return {"ok": False, "message": "an upgrade is already running"}
             if not self.info.get("can_upgrade"):
                 return {"ok": False, "message": "not allowed: run tools/setup-sudo.sh on the Pi once (see README)"}
-            if self.check_lock.locked() or self._stray_running():
+            if self.flight.running() or self._stray_running():
                 return {"ok": False, "message": "a package check is running: try again in a moment"}
             self.job = {"running": True, "started": time.time(), "ended": None, "exit": None,
                         "output": deque(maxlen=2000), "seq": 0, "who": who}
@@ -180,6 +178,7 @@ class OsPackages:
                                     stderr=subprocess.STDOUT, text=True, errors="replace", env=C_LOCALE, bufsize=1)
             # A long upgrade is only reported, never killed: a killed apt/dpkg can leave the system half-configured.
             timer = threading.Timer(OS_UPGRADE_WARN, app.HUB.log, ("warn", "The OS upgrade is still running"))
+            timer.daemon = True   # never keeps the process alive; cancelled below when the upgrade ends
             timer.start()
             for line in proc.stdout:
                 job["output"].append(line.rstrip("\n"))
@@ -223,14 +222,9 @@ def startup_notices():
     except (RuntimeError, OSError, subprocess.SubprocessError):
         return
     boot = read_text(BOOT_ID)
+    seen = read_json(SEEN_FILE)
     try:
-        with open(SEEN_FILE, encoding="utf-8") as f:
-            seen = json.load(f)
-    except (OSError, ValueError):
-        seen = None
-    try:
-        with open(SEEN_FILE, "w", encoding="utf-8") as f:
-            json.dump({"sha": now["sha"], "boot": boot}, f)
+        write_json(SEEN_FILE, {"sha": now["sha"], "boot": boot})
     except OSError as e:
         log_system.warning("cannot write %s: %s", SEEN_FILE, e)
     if not seen:

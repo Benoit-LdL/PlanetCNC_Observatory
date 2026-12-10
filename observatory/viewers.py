@@ -17,7 +17,7 @@ _ID = re.compile(r"^[A-Za-z0-9_-]{8,40}$")
 class Viewers:
     def __init__(self):
         self.lock = threading.Lock()
-        self.seen = {}   # id -> {ip, agent, page, since, last}
+        self.seen = {}   # id -> {ip, agent, page, since (time.time()), last (time.monotonic())}
 
     def touch(self, vid, ip, agent, page):
         """A page reported in. Without a valid id (an old page, a script) the address and browser stand in."""
@@ -25,20 +25,20 @@ class Viewers:
         if not vid or not _ID.match(vid):
             vid = "%s %s" % (ip, agent)
         page = page if page in PAGES else ""
-        now = time.time()
+        now, mono = time.time(), time.monotonic()
         with self.lock:
             v = self.seen.get(vid)
             if v is None:
-                self.seen[vid] = {"ip": ip, "agent": agent, "page": page, "since": now, "last": now}
+                self.seen[vid] = {"ip": ip, "agent": agent, "page": page, "since": now, "last": mono}
                 log_http.debug("viewer arrived: %s %s on %s (%d active)", ip, agent, page or "?", len(self.seen))
             else:
-                v.update(ip=ip, agent=agent, last=now)
+                v.update(ip=ip, agent=agent, last=mono)
                 if page:
                     v["page"] = page
 
     def view(self):
         """The browsers active now, longest first."""
-        now = time.time()
+        now = time.monotonic()
         with self.lock:
             for vid in [k for k, v in self.seen.items() if now - v["last"] > VIEWER_TTL]:
                 del self.seen[vid]

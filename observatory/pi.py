@@ -44,6 +44,9 @@ class SystemStats:
         self._seen = {}     # power/temperature: (level, samples in a row) of a change not yet held long enough
         self._text = {}     # power/temperature: the wording of the current level
         self._told = {}     # power/temperature: (level, time.monotonic()) of the last message to Telegram
+
+    def start(self):
+        """Start the sampling thread (server.py calls this once)."""
         start_loop("pi-health", self._step, self.interval, log=log_system)
 
     @staticmethod

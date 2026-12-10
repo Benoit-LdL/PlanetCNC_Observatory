@@ -11,7 +11,7 @@ import time
 from observatory import app, routes
 from observatory.app import DATA_DIR
 from observatory.logs import log_files
-from observatory.util import set_aside_corrupt
+from observatory.util import load_json, write_json
 
 
 PRESETS_FILE = os.path.join(DATA_DIR, "surfacing_presets.json")   # material presets of the /surfacing page
@@ -44,14 +44,10 @@ class SurfacingPresets:
                 log_files.info("renamed %s to %s", os.path.basename(old_path), os.path.basename(path))
             except OSError as e:
                 log_files.warning("cannot rename %s to %s: %s", old_path, path, e)
-        try:
-            with open(path, encoding="utf-8") as f:
-                data = json.load(f).get("presets", {})
-            self.presets = {str(k): v for k, v in data.items() if isinstance(v, dict)}
-        except FileNotFoundError:
-            pass
-        except (OSError, ValueError, AttributeError) as e:
-            set_aside_corrupt(path, e, "starting without surfacing %s" % what_plural)
+        presets = load_json(path, "starting without surfacing %s" % what_plural, lambda data: {
+            str(k): v for k, v in data.get("presets", {}).items() if isinstance(v, dict)})
+        if presets is not None:
+            self.presets = presets
 
     def list(self):
         with self.lock:
@@ -119,10 +115,7 @@ class SurfacingPresets:
 
     def _write(self, presets):
         """Write `presets`; they replace the current ones only once written."""
-        tmp = self.path + ".tmp"
-        with open(tmp, "w", encoding="utf-8") as f:
-            json.dump({"presets": presets}, f, indent=1, sort_keys=True)
-        os.replace(tmp, self.path)
+        write_json(self.path, {"presets": presets}, indent=1, sort_keys=True)
         self.presets = presets
 
 
@@ -138,14 +131,10 @@ class SurfacingDefaults:
         self.path = path
         self.lock = threading.Lock()
         self.values = {}
-        try:
-            with open(path, encoding="utf-8") as f:
-                data = json.load(f).get("values", {})
-            self.values = self.clean(data, strict=False)
-        except FileNotFoundError:
-            pass
-        except (OSError, ValueError, AttributeError) as e:
-            set_aside_corrupt(path, e, "starting from the page's own defaults")
+        values = load_json(path, "starting from the page's own defaults",
+                           lambda data: self.clean(data.get("values", {}), strict=False))
+        if values is not None:
+            self.values = values
 
     def get(self):
         with self.lock:
@@ -174,10 +163,7 @@ class SurfacingDefaults:
         """Merge the (cleaned) values in and write the file; returns all of them."""
         with self.lock:
             new = dict(self.values, **values)
-            tmp = self.path + ".tmp"
-            with open(tmp, "w", encoding="utf-8") as f:
-                json.dump({"values": new}, f, indent=1, sort_keys=True)
-            os.replace(tmp, self.path)
+            write_json(self.path, {"values": new}, indent=1, sort_keys=True)
             self.values = new
             return dict(new)
 
@@ -201,14 +187,8 @@ class SurfacingLast:
         self.path = path
         self.lock = threading.Lock()
         self.last = None
-        try:
-            with open(path, encoding="utf-8") as f:
-                last = json.load(f)
-            self.last = last if isinstance(last, dict) and isinstance(last.get("params"), dict) else None
-        except FileNotFoundError:
-            pass
-        except (OSError, ValueError) as e:
-            set_aside_corrupt(path, e, "Surface more starts from the next program loaded")
+        last = load_json(path, "Surface more starts from the next program loaded")
+        self.last = last if isinstance(last, dict) and isinstance(last.get("params"), dict) else None
 
     def get(self):
         with self.lock:
@@ -216,10 +196,7 @@ class SurfacingLast:
 
     def set(self, last):
         with self.lock:
-            tmp = self.path + ".tmp"
-            with open(tmp, "w", encoding="utf-8") as f:
-                json.dump(last, f, indent=1)
-            os.replace(tmp, self.path)
+            write_json(self.path, last, indent=1)
             self.last = last
             return dict(last)
 

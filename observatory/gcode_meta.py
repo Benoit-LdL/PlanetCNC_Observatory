@@ -36,8 +36,8 @@ from collections import OrderedDict
 from observatory import app, routes
 from observatory.gcode_text import FUSION_TOOL_RE, WORD_RE
 from observatory.settings import files_path as _files_path   # the Files folder's paths, as handler.py
+from observatory.util import GCODE_EXTS, read_json, write_text
 
-GCODE_EXTS = (".nc", ".ngc", ".gcode", ".gc", ".tap", ".cnc", ".txt")   # as handler.py: what the Files tab runs
 CACHE_FORMAT = 2                 # bump when the facts or the picture change: older entries are read again
 RAPID_MM_MIN = 5000.0            # assumed rapid rate, for the estimate
 INLINE_MAX = 1 << 20             # files up to 1 MB are read in the worker thread; bigger ones in their own process
@@ -107,10 +107,8 @@ def _cached(full, key, retry=True):
     with _lock:
         entry = _memory.get(full)
     if entry is None:
-        try:
-            with open(_cache_name(full) + ".json", encoding="utf-8") as f:
-                entry = json.load(f)
-        except (OSError, ValueError):
+        entry = read_json(_cache_name(full) + ".json")
+        if entry is None:
             return None
         _remember(full, entry)
     if (entry.get("format") != CACHE_FORMAT or entry.get("path") != full
@@ -142,10 +140,7 @@ def _store(full, key, meta, svgs):
 
 
 def _write(path, text):
-    tmp = path + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as f:
-        f.write(text)
-    os.replace(tmp, path)
+    write_text(path, text, sync=False)   # a cache: a power cut costs a re-read, not worth an fsync per picture
 
 
 def _clean_cache():
@@ -156,11 +151,7 @@ def _clean_cache():
         return
     for name in names:
         base = os.path.join(_cache_dir(), name[:-5])
-        try:
-            with open(base + ".json", encoding="utf-8") as f:
-                path = json.load(f).get("path") or ""
-        except (OSError, ValueError):
-            path = ""
+        path = read_json(base + ".json", {}).get("path") or ""
         if path and os.path.isfile(path):
             continue
         for ext in (".json", ".s.svg", ".l.svg"):
@@ -184,12 +175,12 @@ def _queue_file(full, size):
 
 def _worker():
     global _busy
-    cleaned = 0.0
+    cleaned = float("-inf")   # time.monotonic() of the last clean-up: the first idle round cleans
     while True:
         with _lock:
             while not _queue:
                 _wake.wait(timeout=600)
-                if not _queue and time.time() - cleaned > CLEAN_EVERY:
+                if not _queue and time.monotonic() - cleaned > CLEAN_EVERY:
                     break
             # The smallest first: a folder's small programs don't wait behind one big 3D job
             full = min(_queue, key=_queue.get) if _queue else None
@@ -199,8 +190,8 @@ def _worker():
         try:
             if full:
                 _read(full)
-            elif time.time() - cleaned > CLEAN_EVERY:
-                cleaned = time.time()
+            elif time.monotonic() - cleaned > CLEAN_EVERY:
+                cleaned = time.monotonic()
                 _clean_cache()
         except Exception as e:   # one odd file must not stop the worker
             _log("cannot read %s: %s" % (full, e))
@@ -220,7 +211,7 @@ def _read(full):
     key = _stat(full)
     if key is None or _cached(full, key):
         return
-    started = time.time()
+    started = time.monotonic()
     if key[0] > MAX_SIZE:
         meta, svgs = {"error": "too big to read (%d MB)" % (key[0] >> 20)}, {}
     elif key[0] <= INLINE_MAX:
@@ -234,7 +225,7 @@ def _read(full):
         meta, svgs = _parse_apart(full)
     if meta.get("retry_after") and _cached(full, key, retry=False):
         del meta["retry_after"]   # it failed the same way the last time (that entry has expired): give up
-    meta.update(size=key[0], mtime=key[1], parse_seconds=round(time.time() - started, 2))
+    meta.update(size=key[0], mtime=key[1], parse_seconds=round(time.monotonic() - started, 2))
     if _stat(full) == key:   # not changed while it was read
         _store(full, key, meta, svgs)
 

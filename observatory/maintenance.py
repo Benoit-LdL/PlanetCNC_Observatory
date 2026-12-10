@@ -22,7 +22,7 @@ import time
 from observatory import app, routes
 from observatory.logs import LOG
 from observatory.outline import is_trace
-from observatory.util import MAX_GAP, set_aside_corrupt, spindle_turning
+from observatory.util import MAX_GAP, expect_dict, finite_float, load_json, spindle_turning, write_json
 
 log_maint = LOG.getChild("maint")
 
@@ -59,19 +59,12 @@ DEFAULT_TASKS = (
 )
 
 
-def _num(v, default=None):
-    try:
-        f = float(v)
-    except (TypeError, ValueError):
-        return default
-    return f if f == f and abs(f) != float("inf") else default
-
-
 class Maintenance:
     """Maintenance reminders: tasks counted in spindle, job or running hours, days or hours per bit, the counters that
     on_state advances from the machine state, and the log of what was done. Saved in the maintenance file."""
 
     def __init__(self, path=None):
+        """Load the saved file (or start from the default tasks)."""
         self.path = path or os.path.join(app.DATA_DIR, MAINT_FILE)
         self.lock = threading.Lock()       # the data; the state hook takes it too, so never hold it for I/O
         self.save_lock = threading.Lock()  # one write of the file at a time
@@ -88,19 +81,10 @@ class Maintenance:
     # ----- the file -----
 
     def _load(self):
-        write_defaults = True   # not when the file that can't be read is still in place: it isn't overwritten
-        try:
-            with open(self.path, encoding="utf-8") as f:
-                data = json.load(f)
-            if not isinstance(data, dict):
-                raise ValueError("not a JSON object")
-        except FileNotFoundError:
-            data = None
-        except (OSError, ValueError) as e:
-            write_defaults = set_aside_corrupt(
-                self.path, e, "starting from the default tasks and zero counters") is not None
-            data = None
+        """Read the maintenance file; a missing or unreadable one starts the default tasks and zero counters."""
+        data = load_json(self.path, "starting from the default tasks and zero counters", expect_dict)
         if data is None:
+            write_defaults = not os.path.exists(self.path)   # not when a file that can't be read is still in place
             now = time.time()
             self.tasks = [self._new_task(name, kind, interval, notes, now=now)
                           for name, kind, interval, notes in DEFAULT_TASKS]
@@ -109,18 +93,19 @@ class Maintenance:
             return
         c = data.get("counters") or {}
         for key in ("running_s", "job_s", "spindle_s"):
-            self.counters[key] = max(0.0, _num(c.get(key), 0.0))
-        self.counters["jobs"] = int(max(0, _num(c.get("jobs"), 0)))
-        self.counters["since"] = _num(c.get("since"), time.time())
+            self.counters[key] = max(0.0, finite_float(c.get(key), 0.0))
+        self.counters["jobs"] = int(max(0, finite_float(c.get("jobs"), 0)))
+        self.counters["since"] = finite_float(c.get("since"), time.time())
         for n, t in (data.get("tools") or {}).items():
             if isinstance(t, dict) and str(n).isdigit():
-                self.tools[str(int(n))] = {"s": max(0.0, _num(t.get("s"), 0.0)), "name": str(t.get("name") or ""),
-                                           "t": _num(t.get("t"), 0)}
+                self.tools[str(int(n))] = {"s": max(0.0, finite_float(t.get("s"), 0.0)),
+                                           "name": str(t.get("name") or ""), "t": finite_float(t.get("t"), 0)}
         self.tasks = [t for t in data.get("tasks") or []
                       if isinstance(t, dict) and t.get("id") and t.get("counts") in KIND_KEYS]
         self._summarize()
 
     def _snapshot(self):
+        """A copy of everything that is saved (the caller holds self.lock)."""
         return {"version": 1, "counters": dict(self.counters), "tools": {k: dict(v) for k, v in self.tools.items()},
                 "tasks": json.loads(json.dumps(self.tasks))}
 
@@ -130,11 +115,8 @@ class Maintenance:
             data = self._snapshot()
             self.dirty = False
         with self.save_lock:
-            tmp = self.path + ".tmp"
             try:
-                with open(tmp, "w", encoding="utf-8") as f:
-                    json.dump(data, f, separators=(",", ":"))
-                os.replace(tmp, self.path)
+                write_json(self.path, data, separators=(",", ":"))
             except OSError as e:
                 log_maint.error("could not save %s: %s", self.path, e)
                 with self.lock:
@@ -143,6 +125,8 @@ class Maintenance:
     # ----- counting (the state hook: in memory only) -----
 
     def on_state(self, old, new):
+        """State hook: add the time since the previous update to the counters, by what the machine was doing.
+                Memory only: the hub's lock is held."""
         now = time.monotonic()
         last, self.last_mono = self.last_mono, now
         dt = now - last if last is not None else 0.0
@@ -157,7 +141,7 @@ class Maintenance:
             # The spindle counts whenever it turns: in a program, or switched on by hand in TNG while idle
             if counting and spindle_turning(old):
                 self.counters["spindle_s"] += dt
-                tool = int(_num(old.get("tool"), 0) or 0)
+                tool = int(finite_float(old.get("tool"), 0) or 0)
                 if tool > 0:
                     t = self.tools.setdefault(str(tool), {"s": 0.0, "name": "", "t": 0})
                     t["s"] += dt
@@ -192,6 +176,7 @@ class Maintenance:
         return 0.0
 
     def _new_task(self, name, kind, interval, notes="", tool=None, warn=10, now=None):
+        """A new task with its first 'last done' mark at the current count (counting starts when it is added)."""
         task = {"id": secrets.token_hex(4), "name": name, "counts": kind, "tool": tool, "interval": interval,
                 "warn": warn, "notes": notes, "last": None, "log": [], "notified": 0}
         task["last"] = {"t": now or time.time(), "value": self._value(kind, tool), "note": "", "start": True}
@@ -200,9 +185,9 @@ class Maintenance:
     def _progress(self, task):
         """(since last done, share of the interval, ok | soon | due)"""
         since = max(0.0, self._value(task["counts"], task.get("tool")) - (task.get("last") or {}).get("value", 0.0))
-        interval = max(1e-9, _num(task.get("interval"), 1))
+        interval = max(1e-9, finite_float(task.get("interval"), 1))
         share = since / interval
-        warn = min(90, max(0, _num(task.get("warn"), 10))) / 100
+        warn = min(90, max(0, finite_float(task.get("warn"), 10))) / 100
         status = "due" if share >= 1 else "soon" if warn and share >= 1 - warn else "ok"
         return since, share, status
 
@@ -216,6 +201,7 @@ class Maintenance:
         self.summary = {"due": due, "soon": soon}
 
     def _find(self, task_id):
+        """The task with this id, or None (the caller holds self.lock)."""
         return next((t for t in self.tasks if t["id"] == task_id), None)
 
     def view(self):
@@ -245,10 +231,10 @@ class Maintenance:
         """Add a task, or edit one (data["id"]). Returns (task id, error)."""
         name = str(data.get("name") or "").strip()[:80]
         kind = data.get("counts")
-        interval = _num(data.get("interval"))
-        warn = _num(data.get("warn"), 10)
+        interval = finite_float(data.get("interval"))
+        warn = finite_float(data.get("warn"), 10)
         notes = str(data.get("notes") or "").strip()[:1000]
-        tool = int(_num(data.get("tool"), 0) or 0) if kind == "tool" else None
+        tool = int(finite_float(data.get("tool"), 0) or 0) if kind == "tool" else None
         if not name:
             return None, "a name is needed"
         if kind not in KIND_KEYS:
@@ -281,6 +267,7 @@ class Maintenance:
         return task["id"], None
 
     def delete_task(self, task_id):
+        """Delete a task. False when there is no such task."""
         with self.lock:
             task = self._find(task_id)
             if task:
@@ -291,6 +278,8 @@ class Maintenance:
         return bool(task)
 
     def mark_done(self, task_id, note=""):
+        """Mark a task as done now, with an optional note, and keep it in the task's log. False when there is no
+        such task."""
         with self.lock:
             task = self._find(task_id)
             if not task:
@@ -310,10 +299,10 @@ class Maintenance:
         """Set a counter by hand (e.g. the spindle hours from before the app). Tasks counting it keep
         what they had counted since last done. Returns an error, or None."""
         which = data.get("counter")
-        value = _num(data.get("value"))
+        value = finite_float(data.get("value"))
         with self.lock:
             if which == "tool":
-                tool = int(_num(data.get("tool"), 0) or 0)
+                tool = int(finite_float(data.get("tool"), 0) or 0)
                 if tool < 1:
                     return "a tool number (1 or more) is needed"
                 if data.get("remove"):
@@ -347,6 +336,8 @@ class Maintenance:
         return None
 
     def _shift(self, kind, delta, tool=None):
+        """Move the 'last done' value of the tasks counting `kind` by `delta`, so that a counter set by hand
+        doesn't change them."""
         for t in self.tasks:
             if t["counts"] == kind and (kind != "tool" or t.get("tool") == tool) and t.get("last"):
                 t["last"]["value"] += delta
@@ -354,14 +345,17 @@ class Maintenance:
     # ----- the thread: reminders and saving -----
 
     def start(self):
+        """Start the thread that reminds and saves, and save at exit (server.py's setup does)."""
         threading.Thread(target=self._run, name="maintenance", daemon=True).start()
         atexit.register(self._at_exit)
 
     def _at_exit(self):
+        """Save counters that changed since the last save."""
         if self.dirty:
             self.save()
 
     def _run(self):
+        """The thread: check the tasks every 10 s (or when woken) and save the counters every SAVE_EVERY s."""
         last_save = time.monotonic()
         while True:
             woken = self.wake.wait(10)
@@ -417,10 +411,12 @@ def fmt_amount(value, kind, tool=None):
 # ----- the API (observatory/routes.py) -----
 
 def api_get(handler):
+    """GET /api/maintenance: the counters and tasks."""
     handler._json(200, app.MAINTENANCE.view())
 
 
 def api_task(handler):
+    """POST /api/maintenance/task: add or change a task."""
     data = handler.json_body()
     if data is None:
         return
@@ -429,6 +425,7 @@ def api_task(handler):
 
 
 def api_delete(handler):
+    """POST /api/maintenance/delete {id}: delete a task."""
     data = handler.json_body()
     if data is not None:
         ok = app.MAINTENANCE.delete_task(data.get("id"))
@@ -436,6 +433,7 @@ def api_delete(handler):
 
 
 def api_done(handler):
+    """POST /api/maintenance/done {id, note}: mark a task as done."""
     data = handler.json_body()
     if data is not None:
         ok = app.MAINTENANCE.mark_done(data.get("id"), data.get("note"))
@@ -443,6 +441,7 @@ def api_done(handler):
 
 
 def api_counter(handler):
+    """POST /api/maintenance/counter: set a counter by hand."""
     data = handler.json_body()
     if data is None:
         return

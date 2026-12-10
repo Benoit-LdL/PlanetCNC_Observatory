@@ -12,7 +12,6 @@ The job to go back to is the file TNG itself had loaded (never a path from the p
 trace is kept. A trace run isn't a job: History and Telegram leave it out (is_trace).
 """
 
-import json
 import os
 import threading
 import time
@@ -22,6 +21,7 @@ from observatory.app import DATA_DIR
 from observatory.logs import log_files
 from observatory.programs import open_in_tng, safe_name, write_program
 from observatory.settings import norm_path
+from observatory.util import plain_path, read_json, write_json
 
 OUTLINE_DIR = os.path.join(DATA_DIR, "outline")          # the trace program (only the latest)
 LAST_FILE = os.path.join(DATA_DIR, "outline_last.json")  # {"file": the trace, "of": the job before it, "time"}
@@ -35,15 +35,9 @@ _norm_cache = {}      # raw path -> norm_path(raw): state["outline"] is read in 
 
 def setup():
     global _last
-    try:
-        with open(LAST_FILE, encoding="utf-8") as f:
-            last = json.load(f)
-        if isinstance(last, dict) and last.get("file") and last.get("of"):
-            _last = last
-    except FileNotFoundError:
-        pass
-    except (OSError, ValueError) as e:
-        log_files.warning("cannot read %s: %s - Back to the job starts with the next trace", LAST_FILE, e)
+    last = read_json(LAST_FILE, log=log_files)
+    if isinstance(last, dict) and last.get("file") and last.get("of"):
+        _last = last
     routes.post("/api/outline/load", _api_load, slow_ok=True)
     routes.post("/api/outline/back", _api_back, slow_ok=True)
     routes.STATE["outline"] = _state
@@ -60,21 +54,14 @@ def _norm(p):
     return v
 
 
-def _plain(p):
-    """norm_path without asking the file system (TNG writes //home/...)."""
-    if p.startswith("//") and os.sep == "/":
-        p = "/" + p.lstrip("/")
-    return os.path.normcase(os.path.normpath(p))
-
-
 # The trace folder as written, and with its links resolved (TNG may report either)
-_TRACE_DIRS = {_plain(OUTLINE_DIR), os.path.normcase(os.path.realpath(OUTLINE_DIR))}
+_TRACE_DIRS = {plain_path(OUTLINE_DIR), os.path.normcase(os.path.realpath(OUTLINE_DIR))}
 
 
 def is_trace(p):
     """Is `p` (a path as TNG reports it) a trace program written here? No file system access, so the state
     hooks can ask it with the hub's lock held: History and Telegram leave trace runs out."""
-    return bool(p) and os.path.dirname(_plain(str(p))) in _TRACE_DIRS
+    return bool(p) and os.path.dirname(plain_path(str(p))) in _TRACE_DIRS
 
 
 def _state():
@@ -120,10 +107,7 @@ def _api_load(h):
         if result["ok"]:
             last = {"file": full, "of": job, "time": time.time()}
             try:
-                tmp = LAST_FILE + ".tmp"
-                with open(tmp, "w", encoding="utf-8") as f:
-                    json.dump(last, f, indent=1)
-                os.replace(tmp, LAST_FILE)
+                write_json(LAST_FILE, last, indent=1)
             except OSError as e:
                 log_files.error("cannot save %s: %s", LAST_FILE, e)
             _last = last

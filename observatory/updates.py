@@ -9,6 +9,7 @@ import time
 
 from observatory.app import APP_DIR
 from observatory.logs import log_update, start_loop
+from observatory.util import SingleFlight
 
 
 UPDATE_SCRIPT = os.path.join(APP_DIR, "update.sh")
@@ -25,7 +26,10 @@ class Updater:
         self.lock = threading.Lock()
         self.info = {"git": True, "checked": None, "error": ""}
         self.busy = False
-        self.check_lock = threading.Lock()   # one GitHub check at a time, see check()
+        self.flight = SingleFlight()   # one GitHub check at a time, see check()
+
+    def start(self):
+        """Start the 6-hourly check (server.py calls this once)."""
         start_loop("update-check", self.check, UPDATE_CHECK_EVERY, log=log_update, first_wait=20)
 
     @staticmethod
@@ -105,15 +109,11 @@ class Updater:
         with self.lock:
             if self.busy:
                 return dict(self.info, ok=not self.info["error"])
-        if not self.check_lock.acquire(blocking=False):
-            with self.check_lock:
-                pass
-            with self.lock:
-                return dict(self.info, ok=not self.info["error"])
-        try:
-            return self.refresh(fetch=True)
-        finally:
-            self.check_lock.release()
+        return self.flight.call(lambda: self.refresh(fetch=True), self._last_answer)
+
+    def _last_answer(self):
+        with self.lock:
+            return dict(self.info, ok=not self.info["error"])
 
     def apply(self, action):
         """Run update.sh (update | rollback). Returns {ok, output, restarting}. Waits for a running check
@@ -123,7 +123,7 @@ class Updater:
                 return {"ok": False, "message": "an update is already running"}
             self.busy = True
         try:
-            with self.check_lock:
+            with self.flight.lock:
                 before = self._git("rev-parse", "HEAD")
                 r = subprocess.run(["sh", UPDATE_SCRIPT, action], cwd=APP_DIR, stdin=subprocess.DEVNULL,
                                    capture_output=True, text=True, timeout=180, env=GIT_ENV)

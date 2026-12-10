@@ -117,7 +117,9 @@ def sync_cameras():
         if i < len(cams):
             cams[i].configure(device, size, fps)
         else:
-            cams.append(Camera(device, size, fps, command=COMMANDS[i] if i < len(COMMANDS) else "", number=i + 1))
+            cam = Camera(device, size, fps, command=COMMANDS[i] if i < len(COMMANDS) else "", number=i + 1)
+            cam.start()
+            cams.append(cam)
         cams[i].name, cams[i].view = e["name"], e["view"]
     for gone in cams[len(entries):]:
         gone.close()
@@ -197,6 +199,40 @@ def cameras_state():
     return out
 
 
+class MjpegSplitter:
+    """Cuts the stream of concatenated JPEGs ffmpeg writes into pictures: feed() it what was read."""
+
+    MAX_BUFFER = 16 * 1024 * 1024   # no picture end in this much data: it is not MJPEG, start over
+
+    def __init__(self):
+        self.buf = bytearray()
+        self.scan = 0   # where the search for the end of the frame goes on: nothing before it was one
+
+    def feed(self, chunk):
+        """Add `chunk`; yields each complete picture (bytes) now in the buffer."""
+        buf = self.buf
+        buf += chunk
+        # Split the concatenated JPEGs on SOI/EOI markers (0xFFD9 can't occur
+        # inside entropy-coded data, so this is safe for webcam frames).
+        while True:
+            start = buf.find(b"\xff\xd8")
+            if start < 0:
+                del buf[:-1]
+                self.scan = 0
+                break
+            end = buf.find(b"\xff\xd9", max(start + 2, self.scan))
+            if end < 0:
+                del buf[:start]
+                self.scan = max(2, len(buf) - 1)  # not again over what was searched (the marker may be split)
+                break
+            yield bytes(memoryview(buf)[start:end + 2])  # one copy, not two
+            del buf[:end + 2]
+            self.scan = 0
+        if len(buf) > self.MAX_BUFFER:
+            buf.clear()
+            self.scan = 0
+
+
 class Camera:
     """Runs ffmpeg while at least one viewer is connected and keeps the latest JPEG frame.
 
@@ -217,7 +253,8 @@ class Camera:
         self.cond = threading.Condition()
         self.frame = None
         self.frame_seq = 0
-        self.frame_time = 0.0        # time.time() of the latest frame (timelapse.py compares it with its own time.time())
+        self.frame_time = 0.0        # time.time() of the latest frame (timelapse.py compares it with its own
+                                     # time.time())
         self.frame_mono = None       # time.monotonic() of it: what live() and the stall checks use
         self.clients = 0
         self.transcode = False       # current capture mode for a V4L2 device
@@ -228,7 +265,10 @@ class Camera:
         self.generation = 0          # bumped when the device changes
         self._resolved = (float("-inf"), None)   # (time.monotonic() of the lookup, device)
         self._reported = set()  # errors already printed since the last good capture
-        threading.Thread(target=self._run, name="camera-%d" % number, daemon=True).start()
+
+    def start(self):
+        """Start the camera's thread (sync_cameras does, for a camera it just made)."""
+        threading.Thread(target=self._run, name="camera-%d" % self.number, daemon=True).start()
 
     def device(self):
         """The device to open now, or None. Looked up at most every few seconds."""
@@ -378,23 +418,10 @@ class Camera:
     def _capture(self, device, gen):
         """Run one ffmpeg process until it dies, stalls or nobody watches. True if it produced frames."""
         cmd = self._cmd(device)
-        try:
-            proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                                    stderr=subprocess.PIPE)
-        except OSError as e:
-            self._report("cannot start %s: %s" % (cmd[0], e))
-            return False
         started = time.monotonic()
-        # INFO for the first start after a good capture, DEBUG for the retries of one that keeps failing
-        (log_camera.info if not self.failures else log_camera.debug)(
-            "camera %d: starting capture (pid %d): %s", self.number, proc.pid, " ".join(cmd))
-        with self.cond:
-            self.proc = proc
-            self.stop_reason = ""
-            if gen != self.generation:
-                self.stop_reason = "camera changed"
-                proc.kill()  # the choice changed while starting
-
+        proc = self._spawn(cmd, gen)
+        if proc is None:
+            return False
         errors = deque(maxlen=20)
         threading.Thread(target=lambda: errors.extend(
             ln.decode("utf-8", "replace").strip() for ln in proc.stderr),
@@ -402,60 +429,17 @@ class Camera:
 
         last_data = [time.monotonic()]
         stop = threading.Event()
-
-        def watchdog():
-            idle_since = None
-            while not stop.wait(1.0):
-                now = time.monotonic()
-                with self.cond:
-                    idle_since = None if self.clients else (idle_since or now)
-                if now - last_data[0] > CAMERA_STALL or (idle_since and now - idle_since > CAMERA_IDLE_STOP):
-                    with self.cond:
-                        self.stop_reason = ("no viewers for %d s" % CAMERA_IDLE_STOP if idle_since and
-                                            now - idle_since > CAMERA_IDLE_STOP else
-                                            "stalled: no data from the camera for %d s" % CAMERA_STALL)
-                    proc.kill()
-                    return
-        threading.Thread(target=watchdog, name="camera-%d-watchdog" % self.number, daemon=True).start()
-
-        got = False
-        frames = 0
-        buf = bytearray()
-        scan = 0  # where the search for the end of the frame goes on: nothing before it was one
+        threading.Thread(target=self._watchdog, args=(proc, last_data, stop),
+                         name="camera-%d-watchdog" % self.number, daemon=True).start()
         try:
-            while True:
-                chunk = proc.stdout.read1(65536)
-                if not chunk:
-                    break
-                last_data[0] = time.monotonic()
-                buf += chunk
-                # Split the concatenated JPEGs on SOI/EOI markers (0xFFD9 can't occur
-                # inside entropy-coded data, so this is safe for webcam frames).
-                while True:
-                    start = buf.find(b"\xff\xd8")
-                    if start < 0:
-                        del buf[:-1]
-                        scan = 0
-                        break
-                    end = buf.find(b"\xff\xd9", max(start + 2, scan))
-                    if end < 0:
-                        del buf[:start]
-                        scan = max(2, len(buf) - 1)  # not again over what was searched (the marker may be split)
-                        break
-                    self._publish(bytes(memoryview(buf)[start:end + 2]))  # one copy, not two
-                    got = True
-                    frames += 1
-                    del buf[:end + 2]
-                    scan = 0
-                if len(buf) > 16 * 1024 * 1024:
-                    buf.clear()
-                    scan = 0
+            frames = self._read_frames(proc, last_data)
         finally:
             stop.set()
             proc.kill()
             code = proc.wait()
             with self.cond:
                 self.proc = None
+        got = frames > 0
         reason = self.stop_reason or "exited with code %s" % code
         took = time.monotonic() - started
         (log_camera.info if got else log_camera.debug)(
@@ -468,6 +452,55 @@ class Camera:
         else:
             self._report("%s produced no image%s" % (cmd[0], (" - " + " | ".join(list(errors)[-3:])) if errors else ""))
         return got
+
+    def _spawn(self, cmd, gen):
+        """Start the ffmpeg process `cmd` and make it self.proc; None (reported) when it can't be started.
+        It is killed at once when the device choice changed meanwhile (`gen` is no longer the generation)."""
+        try:
+            proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                    stderr=subprocess.PIPE)
+        except OSError as e:
+            self._report("cannot start %s: %s" % (cmd[0], e))
+            return None
+        # INFO for the first start after a good capture, DEBUG for the retries of one that keeps failing
+        (log_camera.info if not self.failures else log_camera.debug)(
+            "camera %d: starting capture (pid %d): %s", self.number, proc.pid, " ".join(cmd))
+        with self.cond:
+            self.proc = proc
+            self.stop_reason = ""
+            if gen != self.generation:
+                self.stop_reason = "camera changed"
+                proc.kill()  # the choice changed while starting
+        return proc
+
+    def _watchdog(self, proc, last_data, stop):
+        """Kill `proc` when it gave no data for CAMERA_STALL s, or nobody watched for CAMERA_IDLE_STOP s, and say
+        why in self.stop_reason. Ends with `stop`. last_data[0] is the time.monotonic() of its latest data."""
+        idle_since = None
+        while not stop.wait(1.0):
+            now = time.monotonic()
+            with self.cond:
+                idle_since = None if self.clients else (idle_since or now)
+            if now - last_data[0] > CAMERA_STALL or (idle_since and now - idle_since > CAMERA_IDLE_STOP):
+                with self.cond:
+                    self.stop_reason = ("no viewers for %d s" % CAMERA_IDLE_STOP if idle_since and
+                                        now - idle_since > CAMERA_IDLE_STOP else
+                                        "stalled: no data from the camera for %d s" % CAMERA_STALL)
+                proc.kill()
+                return
+
+    def _read_frames(self, proc, last_data):
+        """Publish each picture ffmpeg writes until its output ends; returns how many there were."""
+        frames = 0
+        splitter = MjpegSplitter()
+        while True:
+            chunk = proc.stdout.read1(65536)
+            if not chunk:
+                return frames
+            last_data[0] = time.monotonic()
+            for jpeg in splitter.feed(chunk):
+                self._publish(jpeg)
+                frames += 1
 
     def _publish(self, jpeg):
         with self.cond:

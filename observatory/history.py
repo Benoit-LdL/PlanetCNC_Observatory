@@ -16,11 +16,9 @@ worker thread or by the API's requests.
 
 import calendar
 import json
-import math
 import os
 import queue
 import re
-import tempfile
 import threading
 import time
 from datetime import date, datetime, timedelta
@@ -31,7 +29,8 @@ from observatory.app import DATA_DIR
 from observatory.logs import LOG
 from observatory.settings import files_rel
 from observatory.timelapse import TIMELAPSE_DIR
-from observatory.util import MAX_GAP, job_finished, job_name, set_aside_corrupt, spindle_turning
+from observatory.util import (MAX_GAP, expect_dict, finite_float, job_finished, job_name, load_json, read_json,
+                              remove_file, spindle_turning, write_json, write_text)
 
 log_history = LOG.getChild("history")
 
@@ -49,47 +48,8 @@ CHECKPOINT_EVERY = 300.0  # the running job is saved this often, in case the ser
 META_RETRY = 5.0          # gcode_meta still parsing the file: ask again after this many seconds...
 META_TRIES = 12           # ... this many times
 TIMELAPSE_WAIT = 3600     # a job's timelapse is looked for until this long after its end (ffmpeg takes a while)
+COMPACT = (",", ":")   # json separators of the files here
 META_KEYS = ("size", "mtime", "lines", "units", "tools", "extents", "est_seconds")
-
-
-def _write_text(path, text):
-    """Write atomically: a crash leaves the old file or the new one, never half of one. Each write has its own
-    temporary file, so two writers of the same path can't mix their bytes."""
-    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path), prefix=os.path.basename(path) + ".", suffix=".tmp")
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            f.write(text)
-            f.flush()
-            os.fsync(f.fileno())
-        os.replace(tmp, path)
-    except BaseException:
-        _remove(tmp)
-        raise
-
-
-def _write_json(path, obj):
-    # dumps, not dump: the C encoder, about 5 times faster than json.dump's
-    _write_text(path, json.dumps(obj, separators=(",", ":")))
-
-
-def _read_json(path, default=None):
-    try:
-        with open(path, encoding="utf-8") as f:
-            return json.load(f)
-    except FileNotFoundError:
-        return default
-    except (OSError, ValueError) as e:
-        log_history.warning("cannot read %s: %s", path, e)
-        return default
-
-
-def _num(v):
-    """A finite float, or None."""
-    try:
-        v = float(v)
-    except (TypeError, ValueError):
-        return None
-    return v if math.isfinite(v) else None
 
 
 def _meta(path):
@@ -109,6 +69,7 @@ class History:
     timelapse link in the history files, and works out the statistics. self.lock guards the running job and the list."""
 
     def __init__(self):
+        """Load the saved job list, record a job the last run left unfinished; start() runs the worker."""
         self.lock = threading.Lock()   # self.cur, self.jobs
         self.save_lock = threading.Lock()   # one write of jobs.json at a time (taken before self.lock)
         self.q = queue.Queue()         # work for the worker: ("start", path), ("end", job)
@@ -120,30 +81,27 @@ class History:
             os.makedirs(HISTORY_DIR, exist_ok=True)
             for name in os.listdir(HISTORY_DIR):   # a write cut short by a crash or a power cut
                 if name.endswith(".tmp"):
-                    _remove(os.path.join(HISTORY_DIR, name))
+                    remove_file(os.path.join(HISTORY_DIR, name))
         except OSError as e:
             log_history.warning("cannot create %s: %s", HISTORY_DIR, e)
         self.jobs = self._load_index()
         self._recover()
+
+    def start(self):
+        """Start the worker thread (setup does)."""
         threading.Thread(target=self._work, name="history", daemon=True).start()
 
     def _load_index(self):
         """The saved jobs. A jobs.json that can't be read is renamed aside, not overwritten by the next save."""
-        try:
-            with open(INDEX_FILE, encoding="utf-8") as f:
-                data = json.load(f)
-            if not isinstance(data, dict):
-                raise ValueError("not a JSON object")
-        except FileNotFoundError:
-            return []
-        except (OSError, ValueError) as e:
-            set_aside_corrupt(INDEX_FILE, e, "starting with an empty job history")
+        data = load_json(INDEX_FILE, "starting with an empty job history", expect_dict)
+        if data is None:
             return []
         return [j for j in (data.get("jobs") or []) if isinstance(j, dict) and j.get("id")]
 
     # ----- the state hook: with the hub's lock held, so only memory -----
 
     def on_state(self, old, new):
+        """State hook: follow the machine through a job (start, samples, end). Memory only: the hub's lock is held."""
         if not old:
             return
         now, mono = time.time(), time.monotonic()
@@ -158,9 +116,10 @@ class History:
                 self._follow(cur, old, new, now, mono)
             elif was:
                 self.cur = None
-                self._end(cur, old, new, now)
+                self._end(cur, old, new, now, mono)
 
     def _begin(self, s, now, mono):
+        """A job starts: make the running job (self.cur) from the state `s` and ask gcode_meta to parse the file."""
         start = (app.HUB.job_started if app.HUB else None) or now
         jid = time.strftime("%Y%m%d-%H%M%S", time.localtime(start))
         if any(j["id"] == jid for j in self.jobs[-5:]):
@@ -170,13 +129,14 @@ class History:
             "start": start, "late": bool(s.get("job_late")), "paused": 0.0, "spindle_s": 0.0,
             "line": int(s.get("line") or 0), "line_count": int(s.get("line_count") or 0),
             "tools": [], "coordsys": s.get("coordsys") or "", "units": s.get("units") or "",
-            "rows": [], "interval": SAMPLE_EVERY, "next": now + SAMPLE_EVERY, "acc": None, "last": mono,
+            "rows": [], "interval": SAMPLE_EVERY, "next": mono + SAMPLE_EVERY, "acc": None, "last": mono,
         }
         self.q.put(("start", self.cur["file"]))   # gcode_meta starts parsing it, if it hasn't already
 
     def _follow(self, cur, old, s, now, mono):
         # Counted as Maintenance does (util.MAX_GAP, spindle_turning): the time since the previous update belongs
         # to the previous state, measured on the monotonic clock (the wall clock jumps when NTP sets it)
+        """Add the state update `s` (after `old`) to the running job: time, tools, and the sample being averaged."""
         dt = mono - cur["last"]
         cur["last"] = mono
         if 0 <= dt <= MAX_GAP:
@@ -195,27 +155,29 @@ class History:
         acc = cur["acc"] or {"n": 0, "feed": 0.0, "z": None}
         cur["acc"] = acc
         acc["n"] += 1
-        acc["feed"] += _num(s.get("feed")) or 0.0
+        acc["feed"] += finite_float(s.get("feed")) or 0.0
         work = s.get("work") or []
-        z = _num(work[2]) if len(work) > 2 else None
+        z = finite_float(work[2]) if len(work) > 2 else None
         if z is not None:
             acc["z"] = z if acc["z"] is None else min(acc["z"], z)
-        if now >= cur["next"]:
-            self._sample(cur, now)
+        if mono >= cur["next"]:
+            self._sample(cur, now, mono)
 
-    def _sample(self, cur, now):
+    def _sample(self, cur, now, mono):
+        """Close the sample being averaged into a row of the job, and halve the rows when there are too many."""
         acc, cur["acc"] = cur["acc"], None
         n = acc["n"] or 1
         cur["rows"].append([round(now - cur["start"], 1), round(acc["feed"] / n, 1),
                             round(acc["z"], 3) if acc["z"] is not None else None])
-        cur["next"] = now + cur["interval"]
+        cur["next"] = mono + cur["interval"]   # monotonic, like "last"
         if len(cur["rows"]) >= MAX_SAMPLES:
             cur["rows"] = _halve(cur["rows"])
             cur["interval"] *= 2
 
-    def _end(self, cur, old, new, now):
+    def _end(self, cur, old, new, now, mono):
+        """The job ended: give it its outcome and hand it to the worker to be written."""
         if cur["acc"]:
-            self._sample(cur, now)
+            self._sample(cur, now, mono)
         line, total = int(old.get("line") or 0), int(old.get("line_count") or 0)
         cur["line"], cur["line_count"] = line or cur["line"], total or cur["line_count"]
         # As the Telegram message says it (telegram.py)
@@ -229,7 +191,8 @@ class History:
     # ----- the worker: files -----
 
     def _work(self):
-        last_checkpoint = 0.0
+        """The worker thread: writes the ended jobs, retries the G-code details, and saves the running job."""
+        last_checkpoint = float("-inf")   # time.monotonic() of the last one: the first round saves at once
         while True:
             try:
                 kind, data = self.q.get(timeout=META_RETRY)
@@ -243,8 +206,8 @@ class History:
                 elif kind == "save":
                     self._save_index()
                 self._retry_meta()
-                if time.time() - last_checkpoint >= CHECKPOINT_EVERY:
-                    last_checkpoint = time.time()
+                if time.monotonic() - last_checkpoint >= CHECKPOINT_EVERY:
+                    last_checkpoint = time.monotonic()
                     self._checkpoint()
             except Exception:
                 log_history.exception("%s failed", kind or "background work")
@@ -256,8 +219,9 @@ class History:
         if outcome:
             job["outcome"] = outcome
         try:
-            _write_json(os.path.join(HISTORY_DIR, "job-%s.json" % job["id"]),
-                        {"id": job["id"], "fields": SAMPLE_FIELDS, "interval": cur["interval"], "rows": cur["rows"]})
+            write_json(os.path.join(HISTORY_DIR, "job-%s.json" % job["id"]),
+                       {"id": job["id"], "fields": SAMPLE_FIELDS, "interval": cur["interval"], "rows": cur["rows"]},
+                       mode=0o600, separators=COMPACT)
         except OSError as e:
             log_history.error("cannot save the samples of job %s: %s", job["id"], e)
             job["samples"] = 0
@@ -269,14 +233,15 @@ class History:
             for j in old_samples:
                 j["samples"] = 0
         for j in dropped + old_samples:
-            _remove(os.path.join(HISTORY_DIR, "job-%s.json" % j["id"]))
+            remove_file(os.path.join(HISTORY_DIR, "job-%s.json" % j["id"]))
         if meta is None and cur["file"]:
             self.meta_wait.append((job["id"], cur["file"], 0))
         self._save_index()
-        _remove(CURRENT_FILE)
+        remove_file(CURRENT_FILE)
         log_history.info("job %s recorded: %s, %s, %d samples", job["id"], job["name"], job["outcome"], job["samples"])
 
     def _retry_meta(self):
+        """Look again for the G-code details of the jobs that ended before gcode_meta had parsed their file."""
         waiting, self.meta_wait = self.meta_wait, []
         changed = False
         for jid, path, tries in waiting:
@@ -297,11 +262,11 @@ class History:
         with self.lock:
             cur = self.cur and {k: (list(v) if isinstance(v, list) else v) for k, v in self.cur.items() if k != "acc"}
         if cur:
-            _write_json(CURRENT_FILE, cur)
+            write_json(CURRENT_FILE, cur, mode=0o600, separators=COMPACT)
 
     def _recover(self):
         """A job that was running when the server stopped: recorded as interrupted, up to its last sample."""
-        cur = _read_json(CURRENT_FILE)
+        cur = read_json(CURRENT_FILE, log=log_history)
         if not isinstance(cur, dict) or not cur.get("id"):
             return
         rows = cur.get("rows") or []
@@ -311,16 +276,17 @@ class History:
             self._finish(cur, outcome="interrupted")
         except (OSError, KeyError, TypeError, IndexError) as e:
             log_history.warning("cannot recover the interrupted job: %s", e)
-            _remove(CURRENT_FILE)
+            remove_file(CURRENT_FILE)
 
     def _save_index(self):
+        """Write jobs.json (the list is serialized under the lock, the file written outside it)."""
         with self.save_lock:   # so the newest list is also the last one written
             with self.lock:
                 # Serialized here: request threads add keys to these dicts (link_timelapses, set_note)
-                text = json.dumps({"version": 1, "jobs": self.jobs}, separators=(",", ":"))
+                text = json.dumps({"version": 1, "jobs": self.jobs}, separators=COMPACT)
                 self.seq += 1
             try:
-                _write_text(INDEX_FILE, text)
+                write_text(INDEX_FILE, text, mode=0o600)
             except OSError as e:
                 log_history.error("cannot save %s: %s", INDEX_FILE, e)
 
@@ -358,6 +324,7 @@ class History:
         return job
 
     def find(self, jid):
+        """A copy of job `jid` from the list, or None."""
         with self.lock:
             return next((dict(j) for j in self.jobs if j["id"] == jid), None)
 
@@ -385,6 +352,7 @@ class History:
             self.q.put(("save", None))
 
     def set_note(self, jid, note):
+        """Set the note of job `jid`. False when there is no such job."""
         with self.lock:
             job = next((j for j in self.jobs if j["id"] == jid), None)
             if job:
@@ -394,32 +362,28 @@ class History:
         return job is not None
 
     def delete(self, jid):
+        """Delete job `jid` and its samples. False when there is no such job."""
         with self.lock:
             n = len(self.jobs)
             self.jobs = [j for j in self.jobs if j["id"] != jid]
             found = len(self.jobs) != n
         if found:
-            _remove(os.path.join(HISTORY_DIR, "job-%s.json" % jid))
+            remove_file(os.path.join(HISTORY_DIR, "job-%s.json" % jid))
             self._save_index()
         return found
 
     def stats(self):
+        """The statistics of the History page (see _stats) for all jobs."""
         with self.lock:
             jobs = list(self.jobs)
         return _stats(jobs)
-
-
-def _remove(path):
-    try:
-        os.remove(path)
-    except OSError:
-        pass
 
 
 def _halve(rows):
     """Average neighbouring samples in pairs (Z: the deepest of the two)."""
     out = []
     def mean(a, b, i, nd):
+        """The mean of column `i` of the rows a and b (ignoring empty values), rounded to `nd` decimals, or None."""
         vals = [x for x in (a[i], b[i]) if x is not None]
         return round(sum(vals) / len(vals), nd) if vals else None
 
@@ -465,15 +429,19 @@ def _match_timelapse(job, videos):
 # ----- statistics -----
 
 def _week_start(d):
+    """The Monday of the week of date `d`."""
     return d - timedelta(days=d.weekday())
 
 
 def _month_add(d, n):
+    """The first day of the month `n` months after the month of `d` (n may be negative)."""
     m = d.month - 1 + n
     return date(d.year + m // 12, m % 12 + 1, 1)
 
 
 def _stats(jobs, weeks=12, months=12):
+    """Jobs, hours and spindle hours per week and per month (the last `weeks` and `months`), the totals by outcome
+    and the most run files, for the History page."""
     today = date.today()
     week0 = _week_start(today) - timedelta(weeks=weeks - 1)
     month0 = _month_add(today.replace(day=1), -(months - 1))
@@ -518,6 +486,7 @@ def _stats(jobs, weeks=12, months=12):
 # ----- the API (observatory/routes.py) -----
 
 def _int_query(h, name, default, lo, hi):
+    """The integer query parameter `name`, kept between `lo` and `hi`; `default` when missing or not a number."""
     try:
         return max(lo, min(hi, int(h._query(name) or default)))
     except ValueError:
@@ -525,6 +494,7 @@ def _int_query(h, name, default, lo, hi):
 
 
 def api_list(h):
+    """GET /api/history: one page of the jobs, newest first, and the running job."""
     hist = app.HISTORY
     hist.link_timelapses()
     limit, offset = _int_query(h, "limit", 50, 1, 500), _int_query(h, "offset", 0, 0, 10 ** 6)
@@ -537,6 +507,7 @@ def api_list(h):
 
 
 def api_job(h):
+    """GET /api/history/job?id=: a job with its samples ('current': the running one, with ?after=)."""
     hist, jid = app.HISTORY, h._query("id")
     if jid == "current":
         try:
@@ -554,7 +525,7 @@ def api_job(h):
     if not job:
         h._json(404, {"ok": False, "message": "no such job"})
         return
-    data = _read_json(os.path.join(HISTORY_DIR, "job-%s.json" % jid), {}) if job.get("samples") else {}
+    data = read_json(os.path.join(HISTORY_DIR, "job-%s.json" % jid), {}, log_history) if job.get("samples") else {}
     job["fields"], job["rows"] = (data or {}).get("fields") or SAMPLE_FIELDS, (data or {}).get("rows") or []
     tl = job.get("timelapse")
     job["timelapse_ok"] = bool(tl) and app.TIMELAPSE is not None and os.path.isfile(_timelapse_path(tl))
@@ -562,6 +533,7 @@ def api_job(h):
 
 
 def _timelapse_path(name):
+    """Where the timelapse video `name` is kept."""
     return os.path.join(TIMELAPSE_DIR, os.path.basename(name))
 
 
@@ -615,10 +587,12 @@ def api_timelapse(h):
 
 
 def api_stats(h):
+    """GET /api/history/stats: the statistics."""
     h._json(200, dict(app.HISTORY.stats(), ok=True))
 
 
 def api_note(h):
+    """POST /api/history/note {id, note}: set or clear a job's note."""
     data = h.json_body()
     if data is None:
         return
@@ -631,6 +605,7 @@ def api_note(h):
 
 
 def api_delete(h):
+    """POST /api/history/delete {id}: delete a job."""
     data = h.json_body()
     if data is None:
         return
@@ -643,6 +618,7 @@ def api_delete(h):
 def setup():
     """Create this feature's objects and register its routes (observatory/routes.py). Called by server.py."""
     app.HISTORY = History()
+    app.HISTORY.start()
     routes.STATE_HOOKS.append(app.HISTORY.on_state)
     routes.STATE["history"] = lambda: {"seq": app.HISTORY.seq, "running": app.HISTORY.running()}
     routes.GET["/api/history"] = api_list

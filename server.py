@@ -156,9 +156,11 @@ def main():
     threading.Thread(target=heartbeat, name="heartbeat", daemon=True).start()
     if SystemStats.available():
         app.SYSTEM = SystemStats()
+        app.SYSTEM.start()
     if Updater.available() and not DEV_MODE:
         app.UPDATER = Updater()
         app.UPDATER.refresh(fetch=False)
+        app.UPDATER.start()
     else:
         app.UPDATES_OFF_REASON = ("off in dev mode: the app folder is a working copy" if DEV_MODE else
                                   "git is not installed (sudo apt install git)" if not shutil.which("git") else
@@ -166,6 +168,7 @@ def main():
         log_update.warning(app.UPDATES_OFF_REASON)
     if OsPackages.available() and not args.demo:
         app.OS_PACKAGES = OsPackages()
+        app.OS_PACKAGES.start()
     # The cameras of Settings (camera 1 is --camera unless Settings chose one); a custom command makes
     # camera 1, and each --more-camera-cmd the next camera
     setup_cameras(args.camera, args.camera_size, args.camera_fps, [args.camera_cmd] + (args.more_camera_cmd or []))

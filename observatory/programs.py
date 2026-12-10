@@ -12,9 +12,9 @@ from observatory import app
 from observatory.app import DATA_DIR
 from observatory.bridge import OPEN_PROTOCOL
 from observatory.settings import norm_path
+from observatory.util import GCODE_EXTS   # also imported from here by files_api and tng_api
 
 
-GCODE_EXTS = (".nc", ".ngc", ".gcode", ".gc", ".tap", ".cnc", ".txt")  # as the Files tab and the bridge
 SENT_DIR = os.path.join(DATA_DIR, "sent")    # programs loaded in TNG without being saved (/api/tng/send)
 MAX_SEND_BYTES = 20 * 2**20
 MAX_FILE_NAME = 100       # a file or folder name made in the Files tab: at most this long...
@@ -80,10 +80,10 @@ def open_in_tng(h, full):
 
 def wait_loaded(full, timeout=LOAD_WAIT):
     """True once TNG reports `full` as its loaded program (TNG may open it a moment later)."""
-    end = time.time() + timeout
+    end = time.monotonic() + timeout
     while True:
         if norm_path(app.HUB.machine().get("file")) == norm_path(full):
             return True
-        if time.time() >= end:
+        if time.monotonic() >= end:
             return False
         time.sleep(0.25)

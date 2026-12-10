@@ -142,8 +142,7 @@ class Timelapse:
         held = True   # False while the camera is let go between two photos (a long interval)
         n = 0
         try:
-            with app.HUB.cond:
-                text = app.HUB.program["text"]
+            text = app.HUB.get_program()["text"]
             try:
                 rec["clear_z"] = retract_height(text)
             except Exception:
