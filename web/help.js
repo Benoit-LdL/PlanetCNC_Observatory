@@ -7,17 +7,8 @@
 let open = null;   // { btn, pop, pinned }
 let hideTimer = null;
 
-function place(btn, pop) {
-  const r = btn.getBoundingClientRect();
-  pop.style.left = '0px';
-  pop.style.top = '0px';
-  const w = pop.offsetWidth, h = pop.offsetHeight;
-  const left = Math.min(Math.max(8, r.left - 12), window.innerWidth - w - 8);
-  let top = r.bottom + 6;
-  if (top + h > window.innerHeight - 8) top = Math.max(8, r.top - h - 6);   // no room below: above
-  pop.style.left = left + 'px';
-  pop.style.top = top + 'px';
-}
+// Placement is the shared helper (tooltip.js, on every page): under the "?", its left edge 12 px before it
+const place = (btn, pop) => window.placePop(pop, btn, { gap: 6, align: 'start', dx: -12 });
 
 function show(btn, pop, pinned = false) {
   clearTimeout(hideTimer);

@@ -5,10 +5,43 @@
 // setting .title as before. Mouse only: a phone has no hover, and a tap does what it always did.
 // In the top layer (a popover) where the browser has it, so it shows over an open dialog too.
 (function () {
-  var SHOW_AFTER = 450;     // ms resting on it, about the browser's own delay
-  var AGAIN_WITHIN = 300;   // ms: moving on to the next button shows its tip at once
-  var tip = null, el = null, timer = 0, lastHide = 0, poll = 0;
-  var popover = typeof HTMLElement !== 'undefined' && 'showPopover' in HTMLElement.prototype;
+  'use strict';
+  const SHOW_AFTER = 450;     // ms resting on it, about the browser's own delay
+  const AGAIN_WITHIN = 300;   // ms: moving on to the next button shows its tip at once
+  let tip = null, el = null, timer = 0, lastHide = 0, poll = 0;
+  const popover = typeof HTMLElement !== 'undefined' && 'showPopover' in HTMLElement.prototype;
+
+  /**
+   * The one place that puts a popup (.help-pop: tips, "?" help, gauge popups, the shop toast and the
+   * panels under the top bar) next to something and keeps it inside the window (8 px from every edge).
+   * Shared with help.js and topbar-boot.js through window, because this script is on every page.
+   * `anchor` is an element or a rect. Options:
+   *   gap     px between the anchor and the popup (default 8)
+   *   side    'below' (default: under the anchor, above it when there is no room) or 'right' (beside it,
+   *           centred on it; below when there is no room beside)
+   *   align   'center' (default), 'start' (left edges level, plus `dx`) or 'end' (right edges level)
+   *   top     an exact top (px) instead of the anchor's: for panels hanging from the top bar
+   */
+  window.placePop = function (pop, anchor, o) {
+    o = o || {};
+    const M = 8, gap = o.gap == null ? 8 : o.gap;
+    const r = anchor.getBoundingClientRect ? anchor.getBoundingClientRect() : anchor;
+    pop.style.left = '0px';    // measured where it can take its natural width
+    pop.style.top = '0px';
+    const w = pop.offsetWidth, h = pop.offsetHeight;
+    let x, y;
+    if (o.side === 'right' && r.right + gap + w <= innerWidth - M) {
+      x = r.right + gap;
+      y = r.top + r.height / 2 - h / 2;
+    } else {
+      x = o.align === 'start' ? r.left + (o.dx || 0) : o.align === 'end' ? r.right - w : r.left + r.width / 2 - w / 2;
+      y = r.bottom + gap + h <= innerHeight - M ? r.bottom + gap : r.top - gap - h;   // below, or above when no room
+    }
+    x = Math.max(M, Math.min(x, innerWidth - w - M));
+    y = o.top != null ? o.top : Math.max(M, Math.min(y, innerHeight - h - M));
+    pop.style.left = Math.round(x) + 'px';
+    pop.style.top = Math.round(y) + 'px';
+  };
 
   function box() {
     if (tip) return tip;
@@ -23,7 +56,7 @@
 
   /** Take the title over from `t` (the browser doesn't show it then); false when it has none. */
   function take(t) {
-    var text = t.getAttribute('title');
+    const text = t.getAttribute('title');
     if (!text || !text.trim()) return false;
     t.setAttribute('data-tip', text);
     t.removeAttribute('title');
@@ -31,12 +64,13 @@
   }
   // The page sets a new title while the pointer is on it (a status, every second): take that one too, and
   // show it, so the browser's box never comes back and the tip stays up to date
-  var watch = typeof MutationObserver !== 'undefined' && new MutationObserver(function () {
+  const watch = typeof MutationObserver !== 'undefined' && new MutationObserver(() => {
     if (!el || !el.hasAttribute('title')) return;
-    var before = el.getAttribute('data-tip');
+    const before = el.getAttribute('data-tip');
     take(el);
-    var now = el.getAttribute('data-tip') || '';
-    if (tip && !tip.hidden && now !== before) { tip.textContent = now; place(); }   // same text again: nothing to redo
+    const now = el.getAttribute('data-tip') || '';
+    // same text again: nothing to redo
+    if (tip && !tip.hidden && now !== before) { tip.textContent = now; place(); }
   });
   /** Give the title back, unless the page set a new one meanwhile. */
   function giveBack(t) {
@@ -49,11 +83,7 @@
   }
 
   function place() {
-    var r = el.getBoundingClientRect(), w = tip.offsetWidth, h = tip.offsetHeight, gap = 8;
-    var x = Math.max(8, Math.min(r.left + r.width / 2 - w / 2, innerWidth - w - 8));
-    var y = r.bottom + gap + h <= innerHeight - 8 ? r.bottom + gap : r.top - gap - h;   // below, or above when no room
-    tip.style.left = Math.round(x) + 'px';
-    tip.style.top = Math.round(Math.max(8, y)) + 'px';
+    window.placePop(tip, el, { gap: 8 });
   }
   function show() {
     if (!el || !el.isConnected) return;
@@ -61,8 +91,8 @@
     tip.textContent = el.getAttribute('data-tip') || '';
     // Without popovers, inside an open modal dialog: in it, or the dialog would cover the tip
     if (!popover) {
-      var dlg = el.closest('dialog[open]');
-      var home = dlg || document.body;
+      const dlg = el.closest('dialog[open]');
+      const home = dlg || document.body;
       if (tip.parentNode !== home) home.appendChild(tip);
     }
     tip.hidden = false;
@@ -81,10 +111,10 @@
     clearInterval(poll); poll = 0;   // nothing followed: no polling
   }
 
-  var since = 0;   // when the pointer came onto it (kept when the page redraws it: see below)
+  let since = 0;   // when the pointer came onto it (kept when the page redraws it: see below)
   /** The pointer is on `target`: its tip after the usual delay, or after `wait` ms. */
   function hover(target, wait) {
-    var t = target && target.closest ? target.closest('[title], [data-tip]') : null;
+    const t = target && target.closest ? target.closest('[title], [data-tip]') : null;
     if (t === el) return;
     hide();
     if (!t || !take(t) && !t.hasAttribute('data-tip')) return;
@@ -94,24 +124,28 @@
     if (wait == null) { since = Date.now(); wait = since - lastHide < AGAIN_WITHIN ? 0 : SHOW_AFTER; }
     timer = setTimeout(show, wait);
   }
-  document.addEventListener('pointerover', function (e) { if (e.pointerType === 'mouse') hover(e.target); }, true);
+  document.addEventListener('pointerover', (e) => { if (e.pointerType === 'mouse') hover(e.target); }, true);
   // The page redraws what is under the pointer (values updated every second): the tip follows the new one
-  var px = -1, py = -1;
-  document.addEventListener('pointermove', function (e) { if (e.pointerType === 'mouse') { px = e.clientX; py = e.clientY; } }, true);
+  let px = -1, py = -1;
+  document.addEventListener('pointermove', (e) => {
+    if (e.pointerType === 'mouse') { px = e.clientX; py = e.clientY; }
+  }, true);
   function follow() {
     if (!el || el.isConnected) return;
-    var shown = tip && !tip.hidden;
+    const shown = tip && !tip.hidden;
     el = null;   // gone: nothing to give back
     hide();
     // Shown: at once; not yet: after what was left of the delay (a value redrawn faster than it, every
     // second, would otherwise never show its tip)
-    var keep = since;
-    if (px >= 0) hover(document.elementFromPoint(px, py), shown ? 0 : Math.max(0, SHOW_AFTER - (Date.now() - since)));
+    const keep = since;
+    if (px >= 0) {
+      hover(document.elementFromPoint(px, py), shown ? 0 : Math.max(0, SHOW_AFTER - (Date.now() - since)));
+    }
     since = keep;
   }
   document.addEventListener('pointerout', function (e) {
     if (!el || e.pointerType !== 'mouse') return;
-    var to = e.relatedTarget;
+    const to = e.relatedTarget;
     if (!to || !el.contains(to)) hide();
   }, true);
   // A click, a key, scrolling it away or leaving the window: gone, as the browser's own. Only the scrolling of

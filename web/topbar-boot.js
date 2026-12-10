@@ -9,9 +9,11 @@
 // Pi's power mean, in the gauge popups (climateHtml); the day / night switch; the viewers button
 // (showViewers, viewerRows); the logo's parallax.
 (function () {
-  var FILLED = { system: true };   // filled icons; the others are drawn as outlines
-  var ICON = {
-    dashboard: '<rect x="3" y="3" width="7" height="9" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="16" width="7" height="5" rx="1.5"/>',
+  'use strict';
+  let FILLED = { system: true };   // filled icons; the others are drawn as outlines
+  let ICON = {
+    dashboard: '<rect x="3" y="3" width="7" height="9" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/>'
+      + '<rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="16" width="7" height="5" rx="1.5"/>',
     // media/surfacing-a.svg: the bit (shank and wide head) over the stock, one half surfaced, and the way it goes
     surfacing: '<g class="a-bit"><rect x="7.5" y="2" width="3" height="5" rx="0.5"/><rect x="4" y="7" width="10" height="3.5" rx="1"/></g>'
       + '<path d="M3 14.5H15V12.5H21V21H3Z"/><path d="M16 5H21M19 3l2 2-2 2"/>',
@@ -21,11 +23,21 @@
       + '<path d="M17.5 11.5l3-1.5M17.5 14.5l3-1.5M17.5 17.5l3-1.5"/></g>',
     // a clock with an arrow going back round it: the jobs so far
     history: '<path d="M3 12a9 9 0 1 0 2.64-6.36L3 8.3"/><path d="M3 3v5.3h5.3"/><path d="M12 7v5l3.5 2"/>',
-    settings: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>',
+    settings: '<circle cx="12" cy="12" r="3"/>'
+      + '<path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06'
+        + 'a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4'
+        + 'a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3'
+        + 'a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06'
+        + 'A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09'
+        + 'a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9'
+        + 'a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>',
     // mdiServerOutline (Material Design Icons, Apache 2.0): a filled shape, see .pagelink svg.fill
-    system: '<path d="M2 4.6V9.4C2 10.3 2.5 11 3.2 11H20.9C21.5 11 22.1 10.3 22.1 9.4V4.6C22 3.7 21.5 3 20.8 3H3.2C2.5 3 2 3.7 2 4.6M20 9H4V5H20V9M2 14.6V19.4C2 20.3 2.5 21 3.2 21H20.9C21.5 21 22.1 20.3 22.1 19.4V14.6C22.1 13.7 21.6 13 20.9 13H3.2C2.5 13 2 13.7 2 14.6M20 19H4V15H20V19Z"/><path class="a-led" d="M10 8V6H9V8H10ZM5 8H7V6H5V8ZM10 18V16H9V18H10ZM5 18H7V16H5V18Z"/>',
+    system: '<path d="M2 4.6V9.4C2 10.3 2.5 11 3.2 11H20.9C21.5 11 22.1 10.3 22.1 9.4V4.6C22 3.7 21.5 3 20.8 3H3.2'
+      + 'C2.5 3 2 3.7 2 4.6M20 9H4V5H20V9M2 14.6V19.4C2 20.3 2.5 21 3.2 21H20.9C21.5 21 22.1 20.3 22.1 19.4'
+      + 'V14.6C22.1 13.7 21.6 13 20.9 13H3.2C2.5 13 2 13.7 2 14.6M20 19H4V15H20V19Z"/>'
+      + '<path class="a-led" d="M10 8V6H9V8H10ZM5 8H7V6H5V8ZM10 18V16H9V18H10ZM5 18H7V16H5V18Z"/>',
   };
-  var PAGES = [
+  let PAGES = [
     ['dashboard', '/', 'Dashboard', 'The machine, live'],
     ['surfacing', '/surfacing', 'Surfacing', 'Make a program that surfaces rough stock flat'],
     ['materials', '/materials', 'Stock &amp; Bit', 'The stocks and surfacing bits used by Surfacing'],
@@ -33,11 +45,11 @@
     ['settings', '/settings', 'Settings', 'Machine name, camera, Files folder, tool in the 3D view, Telegram and timelapse, MQTT, air quality, logs'],
     ['system', '/system', 'System', 'Versions, updates, the Raspberry Pi'],
   ];
-  var nav = document.getElementById('pagenav');
+  let nav = document.getElementById('pagenav');
   if (nav) {
-    var cur = nav.getAttribute('data-page');
+    let cur = nav.getAttribute('data-page');
     nav.innerHTML = PAGES.map(function (p) {
-      var on = p[0] === cur;
+      let on = p[0] === cur;
       return '<a class="pagelink' + (on ? ' active' : '') + '" href="' + p[1] + '" data-nav="' + p[0] + '" data-desc="' + p[3] + '" title="' + p[3] + '"'
         + (on ? ' aria-current="page"' : '') + '><span class="ind"><svg viewBox="0 0 24 24" aria-hidden="true"'
         + (FILLED[p[0]] ? ' class="fill"' : '') + '>' + ICON[p[0]] + '</svg>'
@@ -50,26 +62,24 @@
     // The icons' animations (style.css, .play): with a mouse, while it is on the item; on a phone (no
     // hover), the item tapped plays once the page it opens is there: after it is built and the page
     // transition is done, never on the page being left
-    var links = nav.querySelectorAll('.pagelink');
-    var mouse = matchMedia('(hover: hover)').matches;
-    for (var li = 0; li < links.length; li++) {
-      (function (link) {
-        if (mouse) {
-          link.addEventListener('mouseenter', function () { link.classList.add('play'); });
-          link.addEventListener('mouseleave', function () { link.classList.remove('play'); });
-        } else {
-          link.addEventListener('click', function () {
-            try { sessionStorage.setItem('menuPlay', link.getAttribute('data-nav')); } catch (e) { /* no storage */ }
-          });
-        }
-      })(links[li]);
+    let links = nav.querySelectorAll('.pagelink');
+    let mouse = matchMedia('(hover: hover)').matches;
+    for (const link of links) {
+      if (mouse) {
+        link.addEventListener('mouseenter', () => link.classList.add('play'));
+        link.addEventListener('mouseleave', () => link.classList.remove('play'));
+      } else {
+        link.addEventListener('click', () => {
+          try { sessionStorage.setItem('menuPlay', link.getAttribute('data-nav')); } catch (e) { /* no storage */ }
+        });
+      }
     }
     if (!mouse) {
-      var tapped = null;
+      let tapped = null;
       try { tapped = sessionStorage.getItem('menuPlay'); sessionStorage.removeItem('menuPlay'); } catch (e) { /* no storage */ }
-      var mine = tapped === cur && nav.querySelector('.pagelink[data-nav="' + cur + '"]');
+      let mine = tapped === cur && nav.querySelector('.pagelink[data-nav="' + cur + '"]');
       if (mine) {
-        var play = function () { setTimeout(function () { mine.classList.add('play'); }, 350); };
+        let play = function () { setTimeout(function () { mine.classList.add('play'); }, 350); };
         if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', play); else play();
       }
     }
@@ -92,26 +102,28 @@
   /** Draw the rings of `gauges` in `box` (rebuilt only when the set of rings changes); `before` and
    *  `after` are extra HTML around them, put in when the box is rebuilt. */
   function fillRings(box, gauges, before, after) {
-    var keys = gauges.map(function (g) { return g.key; }).join(',');
+    let keys = gauges.map(function (g) { return g.key; }).join(',');
     if (box.getAttribute('data-keys') !== keys) {
       box.setAttribute('data-keys', keys);
       box.innerHTML = before + gauges.map(ringHtml).join('') + after;
     }
-    for (var k = 0; k < gauges.length; k++) {
-      var g = gauges[k], el = box.querySelector('[data-g="' + g.key + '"]');
+    for (let k = 0; k < gauges.length; k++) {
+      let g = gauges[k], el = box.querySelector('[data-g="' + g.key + '"]');
       setAttr(el, 'data-level', g.level);
       setAttr(el.querySelector('.g-val'), 'stroke-dasharray', Math.round(Math.max(0, Math.min(1, g.frac)) * 100) + ' 100');
       setHtml(el.querySelector('b'), esc(g.value) + '<small>' + esc(g.unit) + '</small>');
     }
   }
   window.piGauges = function (pi) {
-    var boxes = document.querySelectorAll('.pi-gauges');
-    for (var i = 0; i < boxes.length; i++) {
-      var box = boxes[i];
+    let boxes = document.querySelectorAll('.pi-gauges');
+    for (let i = 0; i < boxes.length; i++) {
+      let box = boxes[i];
       setHidden(box, !pi || !pi.gauges.length);
       if (box.hidden) continue;
-      fillRings(box, pi.gauges, '<span class="air-cap pi-cap"><i></i>Pi</span>', '<span class="pi-power" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13 2 4 14h7l-1 8 9-12h-7z"/></svg></span>');
-      var pw = box.querySelector('.pi-power');
+      fillRings(box, pi.gauges, '<span class="air-cap pi-cap"><i></i>Pi</span>',
+        '<span class="pi-power" hidden><svg viewBox="0 0 24 24" aria-hidden="true">'
+        + '<path d="M13 2 4 14h7l-1 8 9-12h-7z"/></svg></span>');
+      let pw = box.querySelector('.pi-power');
       setHidden(pw, !pi.power || !pi.power.level);
       // The dot before "Pi", as before "Air": green when the power is fine, amber or red on a power
       // problem, grey when the Pi doesn't say (no vcgencmd)
@@ -119,15 +131,15 @@
       if (pi.power) setAttr(pw, 'data-level', pi.power.level);
       // The rings and "Pi" speak for themselves: no popup, no tooltip, nothing to click or focus. Only the
       // power sign (a problem) explains itself, in the same popup as the air rings (below).
-      for (var k = 0; k < pi.gauges.length; k++) {
-        var g = pi.gauges[k], el = box.querySelector('[data-g="' + g.key + '"]');
+      for (let k = 0; k < pi.gauges.length; k++) {
+        let g = pi.gauges[k], el = box.querySelector('[data-g="' + g.key + '"]');
         setAttr(el, 'aria-label', g.tip);
       }
       piSummaryOn(pw, pi);
       if (gaugePop && !gaugePop.box.hidden && gaugePop.el.isConnected && box.contains(gaugePop.el)) showGaugePop(gaugePop.el);
     }
     // The dashboard's Pi card (a phone): its power chip
-    var chip = document.getElementById('sysPower');
+    let chip = document.getElementById('sysPower');
     if (chip && pi) {
       piSummaryOn(chip, pi);
       if (gaugePop && !gaugePop.box.hidden && gaugePop.el === chip) showGaugePop(chip);
@@ -144,7 +156,7 @@
   // at: when the sensor last reported (ms, this device's clock)} as nav.js makes it, or null to hide them.
   // How old the readings are: "5 s ago", and the time itself ("Last update 14:16:43 (5 s ago)")
   function airAgo(air) {
-    var s = Math.max(0, (Date.now() - air.at) / 1000);
+    let s = Math.max(0, (Date.now() - air.at) / 1000);
     return s < 60 ? Math.round(s) + ' s ago' : s < 3600 ? Math.round(s / 60) + ' min ago'
       : s < 86400 ? Math.floor(s / 3600) + ' h ' + Math.round(s % 3600 / 60) + ' min ago' : Math.floor(s / 86400) + ' d ago';
   }
@@ -163,23 +175,23 @@
   }
   window.airGauges = function (air) {
     airButton(air);   // first: its panel holds a box of rings, filled below
-    var boxes = document.querySelectorAll('.air-gauges');
-    for (var i = 0; i < boxes.length; i++) {
-      var box = boxes[i];
+    let boxes = document.querySelectorAll('.air-gauges');
+    for (let i = 0; i < boxes.length; i++) {
+      let box = boxes[i];
       setHidden(box, !air);
       if (!air) continue;
       fillRings(box, air.gauges, '<span class="air-cap"><i></i>Air</span>', '<span class="air-climate"></span>');
       box.classList.toggle('down', !!air.down);   // the rings greyed: what they show isn't measured now
-      var cap = box.querySelector('.air-cap');
+      let cap = box.querySelector('.air-cap');
       setAttr(cap, 'data-level', air.status.level);
-      var clim = box.querySelector('.air-climate');
+      let clim = box.querySelector('.air-climate');
       setHtml(clim, climateHtml(air, ' '));   // side by side, on one line
       // "Air": the status and the last update in the same popup as the rings (below), not a browser tooltip.
       // The temperature and humidity have none: they speak for themselves.
       airSummaryOn(cap, air);
       // The rings explain themselves in a popup (below), instead of a browser tooltip
-      for (var k = 0; k < air.gauges.length; k++) {
-        var g = air.gauges[k], el = box.querySelector('[data-g="' + g.key + '"]');
+      for (let k = 0; k < air.gauges.length; k++) {
+        let g = air.gauges[k], el = box.querySelector('[data-g="' + g.key + '"]');
         if (el.tabIndex !== 0) el.tabIndex = 0;
         setAttr(el, 'aria-label', g.tip);
         el.airGauge = g;
@@ -197,20 +209,20 @@
   // (the button is on every page). It can't be hidden (for now): it goes when the values are back in the green.
   // While nothing is measured (air.down: the sensor offline, Home Assistant unreachable) the same box says so,
   // in a steady red frame: the air isn't being watched, so no alert would come.
-  var ALERT_PAGES = { dashboard: true, surfacing: true };
-  var alertEl = null;
-  var alertHtml = '';        // what the box says now: a live region announces what is put into it, so it is only rewritten when this changes
-  var alertOffPage = false;  // hidden because this page is none of ALERT_PAGES (on a computer): nothing to place until the window is resized
+  let ALERT_PAGES = { dashboard: true, surfacing: true };
+  let alertEl = null;
+  let alertHtml = '';        // what the box says now: a live region announces what is put into it, so it is only rewritten when this changes
+  let alertOffPage = false;  // hidden because this page is none of ALERT_PAGES (on a computer): nothing to place until the window is resized
   function alertPage() {
-    var nav = document.getElementById('pagenav');
+    let nav = document.getElementById('pagenav');
     return !!nav && !!ALERT_PAGES[nav.getAttribute('data-page')];
   }
   function airAlert(air) {
     if (!document.getElementById('pagenav')) return;
-    var over = air && air.fresh ? air.gauges.filter(function (g) { return g.level; }) : [];
-    var high = over.some(function (g) { return g.level === 'err'; });
-    var down = air && air.down;
-    var on = over.length > 0 || !!down;
+    let over = air && air.fresh ? air.gauges.filter(function (g) { return g.level; }) : [];
+    let high = over.some(function (g) { return g.level === 'err'; });
+    let down = air && air.down;
+    let on = over.length > 0 || !!down;
     // On a phone the same frame goes around the air button (its panel holds the message)
     if (airBtn) {
       airBtn.classList.toggle('alert', !!on);
@@ -230,20 +242,20 @@
     alertEl.classList.toggle('high', high && !down);
     alertEl.classList.toggle('down', !!down);
     // Assertive for what is bad (a high value, nothing measured), polite for "raised"
-    var role = high || down ? 'alert' : 'status';
+    let role = high || down ? 'alert' : 'status';
     if (alertEl.getAttribute('role') !== role) alertEl.setAttribute('role', role);
-    var html = down
+    let html = down
       ? '<div class="air-alert-in"><b class="air-alert-head">⚠ ' + esc(down.head) + '</b>'
         + '<p>' + esc(down.text) + '</p><p class="air-alert-foot">The air isn\'t being watched: no alert would come.</p></div>'
       : '<div class="air-alert-in"><b class="air-alert-head">⚠ Air quality ' + (high ? 'high' : 'raised')
         + '</b><ul>'
         + over.map(function (g) {
-          var unit = AIR_INFO[g.key] && AIR_INFO[g.key].unit;
+          let unit = AIR_INFO[g.key] && AIR_INFO[g.key].unit;
           return '<li class="' + g.level + '"><b>' + esc(g.label) + '</b> ' + esc(g.value) + (unit ? ' ' + unit : '')
             + ' <span>' + (g.level === 'err' ? 'high' : 'raised') + '</span></li>';
         }).join('') + '</ul></div>';
     // This runs on every state message: only rewrite and place the box when what it says changed
-    var changed = html !== alertHtml;
+    let changed = html !== alertHtml;
     if (changed) {
       alertHtml = html;
       alertEl.innerHTML = html;
@@ -257,12 +269,12 @@
   // Beside the menu's air rings; on a phone (no rings in the menu) in the air button's panel, under its rings
   function placeAirAlert() {
     if (!alertEl || alertEl.hidden) return;
-    var rail = document.querySelector('.rail .air-gauges');
+    let rail = document.querySelector('.rail .air-gauges');
     if (rail && rail.offsetParent) {
       if (!alertPage()) { alertEl.hidden = true; alertOffPage = true; return; }   // on a computer: the dashboard and Surfacing only
       if (alertEl.parentNode !== document.body) document.body.appendChild(alertEl);
       alertEl.classList.remove('inline');
-      var r = rail.getBoundingClientRect();
+      let r = rail.getBoundingClientRect();
       alertEl.style.left = Math.round(r.right + 8) + 'px';
       alertEl.style.top = Math.round(Math.max(8, Math.min(r.top, innerHeight - alertEl.offsetHeight - 8))) + 'px';
     } else if (airPanel) {
@@ -276,9 +288,9 @@
   // ---- The air button in the top bar, on a phone (the menu there is a bottom bar, without the air rings).
   // Its colour is the worst reading's (as the dot next to Air); the alert's frame around it while the air
   // alert is on (above). A tap opens a panel under the top bar: status, temperature and humidity, the rings, the alert.
-  var airBtn = null, airPanel = null;
+  let airBtn = null, airPanel = null;
   function airButton(air) {
-    var bar = document.querySelector('.topbar');
+    let bar = document.querySelector('.topbar');
     if (!bar) return;
     if (!airBtn) {
       airBtn = document.createElement('button');
@@ -304,16 +316,16 @@
     setHidden(airBtn, !air);
     if (!air) { openAirPanel(false); return; }
     setAttr(airBtn, 'data-level', air.status.level);
-    var upd = airUpdated(air);
-    var airTitle = 'Air quality: ' + air.status.text;
+    let upd = airUpdated(air);
+    let airTitle = 'Air quality: ' + air.status.text;
     if (airBtn.title !== airTitle) airBtn.title = airTitle;
     setAttr(airBtn, 'aria-label', airTitle + (upd ? ', ' + upd : ''));
     // How old the readings are, next to the title; a tap shows the summary popup, with the time itself
-    var age = airPanel.querySelector('.air-age');
+    let age = airPanel.querySelector('.air-age');
     setText(age, air.at == null ? '' : airAgo(air));
     airSummaryOn(age, air);
     if (gaugePop && !gaugePop.box.hidden && gaugePop.el === age) showGaugePop(age);
-    var st = airPanel.querySelector('.air-panel-status');
+    let st = airPanel.querySelector('.air-panel-status');
     setAttr(st, 'data-level', air.status.level);
     setText(st, air.status.text);   // in full: it wraps (a title never shows on a phone)
     setHtml(airPanel.querySelector('.air-panel-clim'), climateHtml(air, ' · '));
@@ -336,26 +348,38 @@
   // half to its chip, showing the preset, that opens the list under it. shop = state.shop as the server sends
   // it, {devices: [{entity, name, icon, state, pct, presets, preset}], error}, or null when none are set up
   // (nav.js passes it on). The server only switches the devices in that list (ShopDevices in observatory/shop.py).
-  var SHOP_ICONS = {
-    plug: { label: 'Plug', svg: '<path d="M9 3v5M15 3v5"/><path d="M6 8h12v3a6 6 0 0 1-12 0z"/><path d="M12 17v4"/>' },
+  let SHOP_ICONS = {
+    plug: {
+      label: 'Plug',
+      svg: '<path d="M9 3v5M15 3v5"/><path d="M6 8h12v3a6 6 0 0 1-12 0z"/><path d="M12 17v4"/>',
+    },
     fan: { label: 'Fan', svg: '<g class="shop-spin"><circle cx="12" cy="12" r="1.5"/>'
-      + [0, 120, 240].map(function (a) { return '<path transform="rotate(' + a + ' 12 12)" d="M12 10.2C8.6 8.6 8 3.2 12.5 2.6c4.2-.5 4.6 5-.5 7.6"/>'; }).join('')
+      + [0, 120, 240].map((a) => '<path transform="rotate(' + a + ' 12 12)" '
+        + 'd="M12 10.2C8.6 8.6 8 3.2 12.5 2.6c4.2-.5 4.6 5-.5 7.6"/>').join('')
       + '</g>' },
-    light: { label: 'Light', svg: '<path d="M9 18h6M10 21h4"/><path d="M12 3a6 6 0 0 0-3.6 10.8c.7.6 1.1 1.3 1.1 2.2h5c0-.9.4-1.6 1.1-2.2A6 6 0 0 0 12 3z"/>' },
+    light: {
+      label: 'Light',
+      svg: '<path d="M9 18h6M10 21h4"/>'
+        + '<path d="M12 3a6 6 0 0 0-3.6 10.8c.7.6 1.1 1.3 1.1 2.2h5c0-.9.4-1.6 1.1-2.2A6 6 0 0 0 12 3z"/>',
+    },
     air: { label: 'Air filter', svg: '<path d="M3 8h11a3 3 0 1 0-3-3"/><path d="M3 12h15a3 3 0 1 1-3 3"/><path d="M3 16h7"/>' },
-    vacuum: { label: 'Dust extraction', svg: '<rect x="3" y="11" width="10" height="8" rx="3"/><path d="M5 11V9h6v2"/><path d="M8 9V6a2 2 0 0 1 2-2h7a3 3 0 0 1 3 3v14"/><path d="M17 21h5"/><path d="M5 21h.01M11 21h.01"/>' },
+    vacuum: {
+      label: 'Dust extraction',
+      svg: '<rect x="3" y="11" width="10" height="8" rx="3"/><path d="M5 11V9h6v2"/>'
+        + '<path d="M8 9V6a2 2 0 0 1 2-2h7a3 3 0 0 1 3 3v14"/><path d="M17 21h5"/><path d="M5 21h.01M11 21h.01"/>',
+    },
   };
   function shopIcon(key) { return '<svg viewBox="0 0 24 24" aria-hidden="true">' + (SHOP_ICONS[key] || SHOP_ICONS.plug).svg + '</svg>'; }
   window.SHOP_ICONS = SHOP_ICONS;   // for Settings (shop.js)
   window.shopIcon = shopIcon;
-  var SHOP_PENDING_FOR = 8000;   // after a switch, wait this long for Home Assistant to show the new state
-  var shopBar = null, shopMore = null, shopBtn = null, shopPanel = null, shopToast = null;
-  var shopLast = null, shopShape = '', shopToastTimer = 0, shopFrom = null;
-  var shopSig = '';              // the whole input of the last redraw: nothing is redrawn while it is the same
-  var shopFitSig = '', shopFitAt = 0;   // what the top bar's text said when the chips were last fitted, and when
-  var shopPending = {};          // entity -> {on, until}: switched here, the new state not seen yet
-  var shopPresetPending = {};    // entity -> {preset, until}: a preset chosen here, not seen yet
-  var CARET = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 10l5 5 5-5"/></svg>';
+  let SHOP_PENDING_FOR = 8000;   // after a switch, wait this long for Home Assistant to show the new state
+  let shopBar = null, shopMore = null, shopBtn = null, shopPanel = null, shopToast = null;
+  let shopLast = null, shopShape = '', shopToastTimer = 0, shopFrom = null;
+  let shopSig = '';              // the whole input of the last redraw: nothing is redrawn while it is the same
+  let shopFitSig = '', shopFitAt = 0;   // what the top bar's text said when the chips were last fitted, and when
+  let shopPending = {};          // entity -> {on, until}: switched here, the new state not seen yet
+  let shopPresetPending = {};    // entity -> {preset, until}: a preset chosen here, not seen yet
+  let CARET = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 10l5 5 5-5"/></svg>';
 
   function shopStateText(d, p, pp) {
     if (pp) return 'Setting ' + pp.preset + '…';
@@ -389,7 +413,7 @@
     document.body.appendChild(shopPanel);
     shopBtn.addEventListener('click', function () { openShopPanel(shopPanel.hidden, shopBtn); });
     shopBar.addEventListener('click', function (e) {
-      var chip = e.target.closest('.shop-chip');
+      let chip = e.target.closest('.shop-chip');
       if (!chip) return;
       if (chip.hasAttribute('aria-haspopup')) {   // "+N", or a fan's preset half: the list, under it
         openShopPanel(shopPanel.hidden || shopFrom !== chip, chip);
@@ -398,11 +422,11 @@
       shopSwitch(chip.getAttribute('data-entity'), chip.getAttribute('aria-pressed') !== 'true', chip);
     });
     shopPanel.addEventListener('change', function (e) {
-      var row = e.target.closest('.shop-dev');
+      let row = e.target.closest('.shop-dev');
       if (row) shopSwitch(row.getAttribute('data-entity'), e.target.checked, row);
     });
     shopPanel.addEventListener('click', function (e) {
-      var b = e.target.closest('.shop-preset');
+      let b = e.target.closest('.shop-preset');
       if (b && !b.disabled && b.getAttribute('aria-pressed') !== 'true') {
         shopPreset(b.parentNode.getAttribute('data-entity'), b.getAttribute('data-preset'), b);
       }
@@ -419,31 +443,30 @@
     shopPanel.hidden = !open;
     shopFrom = open ? from : null;
     shopBtn.setAttribute('aria-expanded', String(!!open && from === shopBtn));
-    var openers = shopBar.querySelectorAll('[aria-haspopup]');
-    for (var i = 0; i < openers.length; i++) openers[i].setAttribute('aria-expanded', String(!!open && from === openers[i]));
+    let openers = shopBar.querySelectorAll('[aria-haspopup]');
+    for (let i = 0; i < openers.length; i++) openers[i].setAttribute('aria-expanded', String(!!open && from === openers[i]));
     if (!open) return;
     if (shopToast) shopToast.hidden = true;   // the list says it from now on
-    var top = document.querySelector('.topbar').getBoundingClientRect().bottom + 8;
-    shopPanel.style.top = Math.round(top) + 'px';
+    let top = document.querySelector('.topbar').getBoundingClientRect().bottom + 8;
     // On a computer, under the "+N" chip or the preset half; on a phone (style.css), across the screen like the air panel
     if (from && shopBar.contains(from)) {
-      var r = from.getBoundingClientRect();
-      shopPanel.style.left = Math.round(Math.max(8, Math.min(r.left, innerWidth - shopPanel.offsetWidth - 8))) + 'px';
+      window.placePop(shopPanel, from, { align: 'start', top: top });
     } else {
+      shopPanel.style.top = Math.round(top) + 'px';
       shopPanel.style.left = '';
     }
     // Opened from a fan's preset half: its presets, ready for the keyboard
-    var ent = from && from.getAttribute('data-preset-for');
-    var cur = ent && shopPanel.querySelector('.shop-presets[data-entity="' + ent + '"] .shop-preset[aria-pressed="true"]');
+    let ent = from && from.getAttribute('data-preset-for');
+    let cur = ent && shopPanel.querySelector('.shop-presets[data-entity="' + ent + '"] .shop-preset[aria-pressed="true"]');
     if (cur && !cur.disabled) cur.focus();
   }
   /** Fold the chips that don't fit into the "+N" chip (on a computer; on a phone the bar isn't shown). */
   function shopFit() {
     if (!shopBar || shopBar.hidden || !shopBar.offsetParent) return;
-    var chips = Array.prototype.filter.call(shopBar.children, function (el) { return el !== shopMore; });   // a chip, or a fan's two halves
-    for (var i = 0; i < chips.length; i++) chips[i].hidden = false;
+    let chips = Array.prototype.filter.call(shopBar.children, function (el) { return el !== shopMore; });   // a chip, or a fan's two halves
+    for (let i = 0; i < chips.length; i++) chips[i].hidden = false;
     shopMore.hidden = true;
-    var n = chips.length;
+    let n = chips.length;
     while (n > 0 && shopBar.scrollWidth > shopBar.clientWidth + 1) {
       chips[--n].hidden = true;
       shopMore.hidden = false;
@@ -454,14 +477,14 @@
   /** shopFit() on every state message would un-hide the chips and measure them each time: only when the top bar's text
    *  (names, status, viewers, the "+N") is not what it was, and now and then for what the text doesn't tell (fonts). */
   function shopFitIfNeeded(bar) {
-    var sig = bar.textContent, now = Date.now();
+    let sig = bar.textContent, now = Date.now();
     if (sig === shopFitSig && now - shopFitAt < 2000) return;
     shopFit();
     shopFitSig = bar.textContent;
     shopFitAt = now;
   }
   function shopSay(text, near) {
-    var msg = shopPanel.querySelector('.shop-msg');
+    let msg = shopPanel.querySelector('.shop-msg');
     if (!shopPanel.hidden) { msg.textContent = text; return; }
     // Not in the open list: a note under the chip or the button for a few seconds
     if (!shopToast) {
@@ -472,9 +495,8 @@
     }
     shopToast.textContent = text;
     shopToast.hidden = false;
-    var r = (near && near.offsetParent ? near : shopBtn).getBoundingClientRect();
-    shopToast.style.left = Math.round(Math.max(8, Math.min(r.left, innerWidth - shopToast.offsetWidth - 8))) + 'px';
-    shopToast.style.top = Math.round(r.bottom + 8) + 'px';
+    let r = (near && near.offsetParent ? near : shopBtn).getBoundingClientRect();
+    window.placePop(shopToast, r, { align: 'start', top: r.bottom + 8 });
     clearTimeout(shopToastTimer);
     shopToastTimer = setTimeout(function () { shopToast.hidden = true; }, 6000);
   }
@@ -483,7 +505,7 @@
   }
   /** POST to /api/shop/<path>; on a failure (also no answer within 8 s) fail(why), else clear the message. */
   function shopPost(path, body, fail) {
-    var ctl = new AbortController(), t = setTimeout(function () { ctl.abort(); }, 8000);
+    let ctl = new AbortController(), t = setTimeout(function () { ctl.abort(); }, 8000);
     fetch('/api/shop/' + path, {
       method: 'POST', headers: { 'X-CNC-Control': '1', 'Content-Type': 'application/json' },
       body: JSON.stringify(body), signal: ctl.signal,
@@ -501,7 +523,7 @@
   function shopSwitch(entity, on, el) {
     shopPending[entity] = { on: on, until: Date.now() + SHOP_PENDING_FOR };
     if (shopLast) window.shopDevices(shopLast);
-    var d = shopDevice(entity);
+    let d = shopDevice(entity);
     shopPost('switch', { entity: entity, on: on }, function (why) {
       delete shopPending[entity];
       if (shopLast) window.shopDevices(shopLast);
@@ -510,7 +532,7 @@
   }
   /** Set a fan's preset; an off fan is turned on with it (the server does both in one call). */
   function shopPreset(entity, preset, el) {
-    var d = shopDevice(entity);
+    let d = shopDevice(entity);
     shopPresetPending[entity] = { preset: preset, until: Date.now() + SHOP_PENDING_FOR };
     if (d && d.state === 'off') shopPending[entity] = { on: true, until: Date.now() + SHOP_PENDING_FOR };
     if (shopLast) window.shopDevices(shopLast);
@@ -522,11 +544,11 @@
     });
   }
   window.shopDevices = function (shop) {
-    var bar = document.querySelector('.topbar');
+    let bar = document.querySelector('.topbar');
     if (!bar || !document.getElementById('pagenav')) return;
     shopBuild(bar);
     shopLast = shop;
-    var none = !shop || !shop.devices.length;
+    let none = !shop || !shop.devices.length;
     setHidden(shopBar, none);
     setHidden(shopBtn, none);
     if (none) { openShopPanel(false); return; }
@@ -535,27 +557,27 @@
     shop.devices.forEach(function (d) {
       if (d.path) SHOP_ICONS[d.icon] = { label: d.icon, svg: '<path style="fill:currentColor;stroke:none" d="' + d.path + '"/>' };
     });
-    var now = Date.now();
-    for (var eid in shopPending) {
-      var p0 = shopPending[eid], d0 = shop.devices.find(function (x) { return x.entity === eid; });
+    let now = Date.now();
+    for (let eid in shopPending) {
+      let p0 = shopPending[eid], d0 = shop.devices.find(function (x) { return x.entity === eid; });
       if (!d0 || now > p0.until || d0.state === (p0.on ? 'on' : 'off')) delete shopPending[eid];
     }
-    for (var pid in shopPresetPending) {
-      var q0 = shopPresetPending[pid], e0 = shop.devices.find(function (x) { return x.entity === pid; });
+    for (let pid in shopPresetPending) {
+      let q0 = shopPresetPending[pid], e0 = shop.devices.find(function (x) { return x.entity === pid; });
       if (!e0 || now > q0.until || e0.preset === q0.preset) delete shopPresetPending[pid];
     }
     // The same as the last time (the messages come 5-10 times a second, this changes every few seconds): only the fit
-    var sig = JSON.stringify([shop, shopPending, shopPresetPending]);
+    let sig = JSON.stringify([shop, shopPending, shopPresetPending]);
     if (sig === shopSig) { shopFitIfNeeded(bar); return; }
     shopSig = sig;
-    var shape = JSON.stringify(shop.devices.map(function (d) { return [d.entity, d.name, d.icon, d.presets || []]; }));
-    var list = shopPanel.querySelector('.shop-devs');
+    let shape = JSON.stringify(shop.devices.map(function (d) { return [d.entity, d.name, d.icon, d.presets || []]; }));
+    let list = shopPanel.querySelector('.shop-devs');
     if (shape !== shopShape) {
       shopShape = shape;
       shopFitAt = 0;   // the chips are new: fit them now
-      var wasOpen = !shopPanel.hidden;
+      let wasOpen = !shopPanel.hidden;
       shopBar.innerHTML = shop.devices.map(function (d) {
-        var chip = '<button type="button" class="shop-chip" data-entity="' + esc(d.entity) + '">' + shopIcon(d.icon)
+        let chip = '<button type="button" class="shop-chip" data-entity="' + esc(d.entity) + '">' + shopIcon(d.icon)
           + '<span>' + esc(d.name) + '</span></button>';
         if (!(d.presets || []).length) return chip;
         return '<span class="shop-group">' + chip + '<button type="button" class="shop-chip shop-preset-btn" data-preset-for="'
@@ -564,7 +586,7 @@
       shopMore = shopBar.querySelector('.shop-more');
       if (wasOpen && shopFrom && !shopBar.contains(shopFrom) && shopFrom !== shopBtn) openShopPanel(false);   // its chip is gone
       list.innerHTML = shop.devices.map(function (d) {
-        var presets = d.presets || [];
+        let presets = d.presets || [];
         return '<label class="shop-dev" data-entity="' + esc(d.entity) + '"><span class="shop-ic">' + shopIcon(d.icon) + '</span>'
           + '<span class="shop-txt"><b>' + esc(d.name) + '</b><small></small></span>'
           + '<input type="checkbox" role="switch" aria-label="' + esc(d.name) + '"></label>'
@@ -574,37 +596,40 @@
             }).join('') + '</div>' : '');
       }).join('');
     }
-    var anyOn = false;
-    for (var i = 0; i < shop.devices.length; i++) {
-      var d = shop.devices[i], p = shopPending[d.entity], pp = shopPresetPending[d.entity];
-      var usable = !shop.error && (d.state === 'on' || d.state === 'off');
-      var on = p ? p.on : d.state === 'on';
-      var state = p ? 'pending' : usable ? d.state : 'bad';
-      var text = shop.error ? 'Home Assistant not reachable' : shopStateText(d, p, pp);
+    let anyOn = false;
+    for (let i = 0; i < shop.devices.length; i++) {
+      let d = shop.devices[i], p = shopPending[d.entity], pp = shopPresetPending[d.entity];
+      let usable = !shop.error && (d.state === 'on' || d.state === 'off');
+      let on = p ? p.on : d.state === 'on';
+      let state = p ? 'pending' : usable ? d.state : 'bad';
+      let text = shop.error ? 'Home Assistant not reachable' : shopStateText(d, p, pp);
       anyOn = anyOn || d.state === 'on';
-      var chip = shopBar.querySelector('.shop-chip[data-entity="' + d.entity + '"]');
+      let chip = shopBar.querySelector('.shop-chip[data-entity="' + d.entity + '"]');
       chip.setAttribute('data-state', state);
       chip.setAttribute('aria-pressed', String(on));
       chip.disabled = !usable || !!p;
-      chip.title = d.name + ': ' + text + (usable && !p ? (on ? ' – click to turn it off' : ' – click to turn it on') : '');
-      var row = list.querySelector('.shop-dev[data-entity="' + d.entity + '"]');
+      chip.title = d.name + ': ' + text
+        + (usable && !p ? (on ? ' – click to turn it off' : ' – click to turn it on') : '');
+      let row = list.querySelector('.shop-dev[data-entity="' + d.entity + '"]');
       row.setAttribute('data-state', state);
-      var input = row.querySelector('input');
+      let input = row.querySelector('input');
       input.checked = on;
       input.disabled = !usable || !!p;
       row.querySelector('small').textContent = text;
       row.title = d.entity;
-      var group = list.querySelector('.shop-presets[data-entity="' + d.entity + '"]');
+      let group = list.querySelector('.shop-presets[data-entity="' + d.entity + '"]');
       if (group) {
-        var preset = pp ? pp.preset : d.preset, pbs = group.querySelectorAll('.shop-preset');
-        for (var j = 0; j < pbs.length; j++) {
-          var mine = pbs[j].getAttribute('data-preset') === preset;
+        let preset = pp ? pp.preset : d.preset, pbs = group.querySelectorAll('.shop-preset');
+        for (let j = 0; j < pbs.length; j++) {
+          let mine = pbs[j].getAttribute('data-preset') === preset;
           pbs[j].setAttribute('aria-pressed', String(mine));
           pbs[j].setAttribute('data-state', mine ? (pp ? 'pending' : on ? 'on' : 'off') : '');
           pbs[j].disabled = !usable || !!p || !!pp;
-          pbs[j].title = mine ? (pp ? 'Setting it…' : 'The preset' + (on ? '' : ' (when on)')) : on ? 'Switch to ' + pbs[j].getAttribute('data-preset') : 'Turn on in ' + pbs[j].getAttribute('data-preset');
+          const pname = pbs[j].getAttribute('data-preset');
+          pbs[j].title = mine ? (pp ? 'Setting it…' : 'The preset' + (on ? '' : ' (when on)'))
+            : on ? 'Switch to ' + pname : 'Turn on in ' + pname;
         }
-        var half = shopBar.querySelector('.shop-preset-btn[data-preset-for="' + d.entity + '"]');
+        let half = shopBar.querySelector('.shop-preset-btn[data-preset-for="' + d.entity + '"]');
         half.querySelector('span').textContent = preset || 'Preset';
         half.setAttribute('data-state', state);
         half.disabled = !usable;
@@ -615,7 +640,7 @@
     shopBtn.title = 'Shop devices' + (anyOn ? ' (some on)' : '');
     shopBtn.setAttribute('aria-label', shopBtn.title);
     // Home Assistant not reachable: why, in the list (until it is back)
-    var msg = shopPanel.querySelector('.shop-msg');
+    let msg = shopPanel.querySelector('.shop-msg');
     if (shop.error) msg.textContent = shop.error.charAt(0).toUpperCase() + shop.error.slice(1) + '.';
     else if (msg.getAttribute('data-ha')) msg.textContent = '';
     msg.setAttribute('data-ha', shop.error ? '1' : '');
@@ -627,8 +652,8 @@
   // the average of the last 24 h, NOx 1 = clean air), so they show events, not health limits; the band
   // edges are a rule of thumb (the same as the rings' amber and red). Dust is measured (µg/m³), so it
   // has health guidelines: WHO 2021, which are 24-hour and yearly averages, not limits for one reading.
-  var LEARN = 'A rule of thumb, not a health limit. Learns the room in about a day after a first start.';
-  var AIR_INFO = {
+  let LEARN = 'A rule of thumb, not a health limit. Learns the room in about a day after a first start.';
+  let AIR_INFO = {
     voc: {
       name: 'VOC index', unit: '',
       text: 'Compared with this room\'s last 24 hours (= 100). Rises with finishes, glue, paint, solvents or cooking.',
@@ -670,34 +695,34 @@
     },
   };
 
-  var gaugePop = null;   // {el: the ring (or "Air", "Pi"...), box: the popup}
+  let gaugePop = null;   // {el: the ring (or "Air", "Pi"...), box: the popup}
   // bands: [first value, meaning]. The indexes (VOC, NOx) are whole numbers up to 500, shown as 1–100, 101–149...;
   // dust is measured with decimals, shown as 0–5, 5–15... (a value on the edge is in the higher range, as for the rings)
   function bandOf(info, v) {
-    var i = info.bands.length - 1;
+    let i = info.bands.length - 1;
     while (i > 0 && (info.measured ? v : Math.round(v)) < info.bands[i][0]) i--;
     return i;
   }
   function gaugePopHtml(g) {
-    var info = AIR_INFO[g.key], v = g.v;
-    var num = function (x) { return x == null ? '–' : x < 10 && info.unit ? x.toFixed(1) : String(Math.round(x)); };
-    var level = function (from) { return g.errAt != null && from >= g.errAt ? 'err' : g.warnAt != null && from >= g.warnAt ? 'warn' : ''; };
-    var h = '<b class="gp-head">' + esc(info.name) + ' <span>' + (v == null ? 'no value' : esc(num(v)) + (info.unit ? ' ' + info.unit : ''))
+    let info = AIR_INFO[g.key], v = g.v;
+    let num = function (x) { return x == null ? '–' : x < 10 && info.unit ? x.toFixed(1) : String(Math.round(x)); };
+    let level = function (from) { return g.errAt != null && from >= g.errAt ? 'err' : g.warnAt != null && from >= g.warnAt ? 'warn' : ''; };
+    let h = '<b class="gp-head">' + esc(info.name) + ' <span>' + (v == null ? 'no value' : esc(num(v)) + (info.unit ? ' ' + info.unit : ''))
       + '</span></b>';
     // The table first, under the title: where the value is, at a glance; the explanation after it
     if (info.bands) {
-      var on = v == null ? -1 : bandOf(info, v);
+      let on = v == null ? -1 : bandOf(info, v);
       h += '<table class="gp-bands">';
-      for (var i = 0; i < info.bands.length; i++) {
-        var from = info.bands[i][0], next = i + 1 < info.bands.length ? info.bands[i + 1][0] : null;
-        var range = info.measured ? from + (next == null ? '+' : '–' + next) : from + '–' + (next == null ? 500 : next - 1);
+      for (let i = 0; i < info.bands.length; i++) {
+        let from = info.bands[i][0], next = i + 1 < info.bands.length ? info.bands[i + 1][0] : null;
+        let range = info.measured ? from + (next == null ? '+' : '–' + next) : from + '–' + (next == null ? 500 : next - 1);
         h += '<tr class="' + (i === on ? 'on ' : '') + level(from) + '"><td>' + range + '</td><td>' + esc(info.bands[i][1]) + '</td></tr>';
       }
       h += '</table>';
     }
     h += '<p>' + esc(info.text) + '</p>';
     // One footnote: the caveat, and the source last
-    var foot = info.who ? 'Short peaks while sanding are normal: the guidelines are averages.'
+    let foot = info.who ? 'Short peaks while sanding are normal: the guidelines are averages.'
       + ' Source: WHO 2021 guidelines, ' + info.who[0] + ' ' + info.unit + ' over 24 h, ' + info.who[1] + ' over a year.'
       : info.foot + (info.source ? ' Source: ' + info.source + '.' : '');
     h += '<p class="gp-foot">' + esc(foot) + '</p>';
@@ -706,7 +731,7 @@
   // The summary, on "Air", the temperature and humidity, and (phone) the age next to the panel's title:
   // the status with its dot (as on "Air"), when the sensor last reported, the temperature and humidity
   function airSummaryHtml(air) {
-    var rows = [];
+    let rows = [];
     if (air.at != null) rows.push(['Last update', airClock(air) + ' · ' + airAgo(air)]);
     if (air.temp) rows.push(['Temperature', air.temp + 'C']);
     if (air.hum) rows.push(['Humidity', air.hum]);
@@ -718,32 +743,32 @@
   }
   // ---- The Raspberry Pi's summary, in the same popup, on the power sign (a power problem); the rings
   // themselves have none. Their names in it:
-  var PI_INFO = { cpu: { name: 'CPU' }, mem: { name: 'Memory' }, temp: { name: 'Temperature' }, disk: { name: 'Disk' } };
+  let PI_INFO = { cpu: { name: 'CPU' }, mem: { name: 'Memory' }, temp: { name: 'Temperature' }, disk: { name: 'Disk' } };
   // What a power problem means (vcgencmd get_throttled), by the server's stable power code
   // (pi.py power_status); the display text is the fallback key for an older server
-  var PI_POWER = {
+  let PI_POWER = {
     undervolt: 'The power supply gives too little right now: use a good 5 V supply and a short, thick cable.',
     throttled: 'The Pi runs slower to protect itself (power or heat).',
     temp_limit: 'The Pi is at its temperature limit and slows down: check its cooling.',
     undervolt_boot: 'The power dipped at some point since the Pi started: check the supply and its cable.',
     throttled_boot: 'The Pi ran slower at some point since it started (power or heat).',
   };
-  var PI_POWER_BY_TEXT = { 'Under-voltage!': 'undervolt', 'Throttled': 'throttled', 'Temperature limit': 'temp_limit',
+  let PI_POWER_BY_TEXT = { 'Under-voltage!': 'undervolt', 'Throttled': 'throttled', 'Temperature limit': 'temp_limit',
     'Under-voltage since boot': 'undervolt_boot', 'Throttled since boot': 'throttled_boot' };
   function piSummaryHtml(pi) {
-    var rows = [];
+    let rows = [];
     if (pi.up) rows.push(['Running for', pi.up.replace(/^Up /, '')]);
     pi.gauges.forEach(function (g) {
       if (!PI_INFO[g.key]) return;
-      var v = g.value + ' ' + (g.unit === '°' ? '°C' : g.unit);
+      let v = g.value + ' ' + (g.unit === '°' ? '°C' : g.unit);
       rows.push([PI_INFO[g.key].name, /GB/.test(g.detail || '') ? v + ' · ' + g.detail.replace(/^\S+ /, '') : v]);
     });
-    var h = '<b class="gp-head">Raspberry Pi</b>';
+    let h = '<b class="gp-head">Raspberry Pi</b>';
     if (pi.power) h += '<span class="gp-status" data-level="' + esc(pi.power.level) + '"><i></i>' + esc(pi.power.text) + '</span>';
     if (rows.length) {
       h += '<table class="gp-facts">' + rows.map(function (r) { return '<tr><td>' + esc(r[0]) + '</td><td>' + esc(r[1]) + '</td></tr>'; }).join('') + '</table>';
     }
-    var why = pi.power && PI_POWER[pi.power.code || PI_POWER_BY_TEXT[pi.power.text]];
+    let why = pi.power && PI_POWER[pi.power.code || PI_POWER_BY_TEXT[pi.power.text]];
     if (why) h += '<p>' + esc(why) + '</p>';
     if (pi.throttled != null) h += '<p class="gp-foot">vcgencmd get_throttled = 0x' + pi.throttled.toString(16) + '</p>';
     return h;
@@ -755,34 +780,30 @@
   function showGaugePop(el) {
     if (!hasPop(el)) return;
     if (!gaugePop) {
-      var box = document.createElement('div');
+      let box = document.createElement('div');
       box.className = 'help-pop gauge-pop';
       box.setAttribute('role', 'tooltip');
       document.body.appendChild(box);
       gaugePop = { el: el, box: box };
     }
     gaugePop.el = el;
-    var pop = gaugePop.box;
+    let pop = gaugePop.box;
     pop.innerHTML = popHtml(el);
     pop.hidden = false;
     // Beside the ring (the menu), or below it when there's no room (the phone's Air card)
-    var r = el.getBoundingClientRect(), w = pop.offsetWidth, ph = pop.offsetHeight, gap = 10;
-    var x = r.right + gap + w <= innerWidth - 8 ? r.right + gap : Math.max(8, Math.min(r.left + r.width / 2 - w / 2, innerWidth - w - 8));
-    var y = x === r.right + gap ? r.top + r.height / 2 - ph / 2 : (r.bottom + gap + ph <= innerHeight - 8 ? r.bottom + gap : r.top - gap - ph);
-    pop.style.left = Math.round(x) + 'px';
-    pop.style.top = Math.round(Math.max(8, Math.min(y, innerHeight - ph - 8))) + 'px';
+    window.placePop(pop, el, { side: 'right', gap: 10 });
   }
   function hideGaugePop() { if (gaugePop) gaugePop.box.hidden = true; }
-  var airRing = function (t) {
+  let airRing = function (t) {
     return t && t.closest ? t.closest('.air-gauges .gauge, .air-gauges .air-cap, .air-age, '
       + '.pi-gauges .pi-power, #sysPower') : null;
   };
   function hasPop(el) { return !!el && !!(el.airGauge || el.airSummary || el.piSummary); }
-  document.addEventListener('mouseover', function (e) { var el = airRing(e.target); if (hasPop(el)) showGaugePop(el); });
+  document.addEventListener('mouseover', function (e) { let el = airRing(e.target); if (hasPop(el)) showGaugePop(el); });
   document.addEventListener('mouseout', function (e) { if (airRing(e.target) && !airRing(e.relatedTarget)) hideGaugePop(); });
-  document.addEventListener('focusin', function (e) { var el = airRing(e.target); if (el) showGaugePop(el); else hideGaugePop(); });
+  document.addEventListener('focusin', function (e) { let el = airRing(e.target); if (el) showGaugePop(el); else hideGaugePop(); });
   document.addEventListener('click', function (e) {   // a tap on a phone: show it; elsewhere: hide it
-    var el = airRing(e.target);
+    let el = airRing(e.target);
     if (hasPop(el)) showGaugePop(el); else hideGaugePop();
   });
   document.addEventListener('keydown', function (e) { if (e.key === 'Escape') hideGaugePop(); });
@@ -795,7 +816,7 @@
 
   // The temperature and humidity, each after its icon (a thermometer, a drop), joined by `sep`
   // (a line break in the narrow menu).
-  var CLIMATE_ICON = {
+  let CLIMATE_ICON = {
     temp: '<path d="M14 14.76V3.5a2.5 2.5 0 0 0-5 0v11.26a4.5 4.5 0 1 0 5 0z"/>',
     hum: '<path d="M12 2.69l5.66 5.66a8 8 0 1 1-11.31 0z"/>',
   };
@@ -809,9 +830,9 @@
   // Parallax: when the page scrolls, the sky behind the cards follows at a quarter of the speed,
   // so it seems far away. Only the page itself (the document, or a page's main.page), not the
   // panels inside it (G-code, console). style.css reads --sky-shift.
-  var skyAt = 0, skyFrame = 0;
+  let skyAt = 0, skyFrame = 0;
   document.addEventListener('scroll', function (e) {
-    var t = e.target === document ? document.scrollingElement : e.target;
+    let t = e.target === document ? document.scrollingElement : e.target;
     if (!t || !(t === document.scrollingElement || (t.classList && t.classList.contains('page')))) return;
     skyAt = t.scrollTop;
     if (!skyFrame) {
@@ -825,17 +846,17 @@
   // Day / night: the logo at the top left is the switch (its turning wheel is in style.css, .logo-btn).
   // The new theme spreads over the page in a circle growing from the logo, as a view transition; where
   // the browser has none, or with reduced motion, it just switches.
-  var root = document.documentElement;
-  var btn = document.getElementById('themeBtn');
+  let root = document.documentElement;
+  let btn = document.getElementById('themeBtn');
   function label() {
     if (!btn) return;
-    var dark = root.getAttribute('data-theme') !== 'light';
+    let dark = root.getAttribute('data-theme') !== 'light';
     btn.title = dark ? 'Switch to day mode' : 'Switch to night mode';
     btn.setAttribute('aria-label', btn.title);
   }
   // The device's own day / night (theme-boot.js): followed live; a click on the logo overrides it until
   // the device switches next, and a click back to the device's theme drops the override.
-  var deviceMq = matchMedia('(prefers-color-scheme: light)');
+  let deviceMq = matchMedia('(prefers-color-scheme: light)');
   function deviceTheme() { return deviceMq.matches ? 'light' : 'dark'; }
   function applyTheme(next) {
     if (root.getAttribute('data-theme') === next) return;
@@ -844,7 +865,7 @@
     document.dispatchEvent(new CustomEvent('themechange', { detail: next }));   // the 3D views recolour
   }
   function setTheme(next) {
-    var device = deviceTheme();
+    let device = deviceTheme();
     try {
       if (next === device) localStorage.removeItem('themePick');
       else localStorage.setItem('themePick', JSON.stringify({ theme: next, device: device }));
@@ -858,7 +879,7 @@
   // Another tab switched with its logo, or the device switched there first: the same here
   window.addEventListener('storage', function (e) {
     if (e.key !== 'themePick') return;
-    var pick = null;
+    let pick = null;
     try { pick = JSON.parse(e.newValue); } catch (err) { /* unreadable: follow the device */ }
     applyTheme(window.themeFor(pick, deviceTheme()));
   });
@@ -866,18 +887,18 @@
   if (btn) {
     // After a click the wheel turns all the way (the new logo upright), not back to the hover preview:
     // that waits until the pointer has left the logo, or the focus has
-    var unswitch = function () { btn.classList.remove('switched'); };
+    let unswitch = function () { btn.classList.remove('switched'); };
     btn.addEventListener('mouseleave', unswitch);
     btn.addEventListener('blur', unswitch);
     btn.addEventListener('click', function () {
       btn.classList.add('switched');
-      var next = root.getAttribute('data-theme') === 'light' ? 'dark' : 'light';
-      var calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
+      let next = root.getAttribute('data-theme') === 'light' ? 'dark' : 'light';
+      let calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
       if (!document.startViewTransition || calm) { setTheme(next); return; }
-      var r = btn.getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + r.height / 2;
-      var end = Math.hypot(Math.max(x, innerWidth - x), Math.max(y, innerHeight - y));   // to the farthest corner
+      let r = btn.getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + r.height / 2;
+      let end = Math.hypot(Math.max(x, innerWidth - x), Math.max(y, innerHeight - y));   // to the farthest corner
       root.classList.add('theme-anim');   // before the old picture is taken: the whole page in one (style.css)
-      var vt = document.startViewTransition(function () { setTheme(next); });
+      let vt = document.startViewTransition(function () { setTheme(next); });
       vt.ready.then(function () {
         root.animate({ clipPath: ['circle(0px at ' + x + 'px ' + y + 'px)', 'circle(' + end + 'px at ' + x + 'px ' + y + 'px)'] },
           { duration: 650, easing: 'cubic-bezier(.4, 0, .2, 1)', pseudoElement: '::view-transition-new(root)' });
@@ -888,12 +909,12 @@
 
   // ---- Viewers: left of the status, how many browsers have the app open (observatory/viewers.py); hovering
   // lists them. The pages' HTML only has the status: the button is added here, before the page shows.
-  var PEOPLE_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0"/>'
+  let PEOPLE_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0"/>'
     + '<path d="M15.5 4.7a3.5 3.5 0 0 1 0 6.6M18 14.2a6.5 6.5 0 0 1 3.5 5.8"/></svg>';
-  var VIEW_PAGES = { camera: 'Camera' };   // the page names (the menu's, PAGES above) and the camera page, which has no menu
+  let VIEW_PAGES = { camera: 'Camera' };   // the page names (the menu's, PAGES above) and the camera page, which has no menu
   PAGES.forEach(function (p) { VIEW_PAGES[p[0]] = p[2].replace('&amp;', '&'); });
-  var viewBtn = null, viewPanel = null, viewLast = null;
-  var statusEl = document.getElementById('status');
+  let viewBtn = null, viewPanel = null, viewLast = null;
+  let statusEl = document.getElementById('status');
   if (statusEl && statusEl.parentNode.classList.contains('topbar')) {
     viewBtn = document.createElement('button');
     viewBtn.type = 'button';
@@ -910,7 +931,7 @@
     viewPanel.innerHTML = '<div class="sys-head"><h2>Viewers</h2></div><div class="viewer-list"></div>';
     document.body.appendChild(viewPanel);
     // Shown while the pointer is over the button or the list; a short delay to cross the gap between them.
-    var viewHide = null;
+    let viewHide = null;
     function viewEnter() { clearTimeout(viewHide); if (viewPanel.hidden) openViewers(true); }
     function viewLeave() { clearTimeout(viewHide); viewHide = setTimeout(function () { openViewers(false); }, 200); }
     viewBtn.addEventListener('mouseenter', viewEnter);
@@ -930,7 +951,7 @@
   }
   /** The viewers as rows: the browser, then the page, the address and for how long. Also used by the System page. */
   window.viewerRows = function (v) {
-    var me = window.myViewerId ? window.myViewerId() : null;   // this browser's id, kept by nav.js
+    let me = window.myViewerId ? window.myViewerId() : null;   // this browser's id, kept by nav.js
     return v.list.map(function (x) {
       return '<div class="viewer-row' + (x.id === me ? ' me' : '') + '"><b>' + esc(x.agent || 'Unknown browser') + '</b>'
         + '<small>' + esc([VIEW_PAGES[x.page] || '', x.ip, ago(v.now - x.since)].filter(Boolean).join(' · ')) + '</small></div>';
@@ -941,32 +962,35 @@
     viewBtn.setAttribute('aria-expanded', String(!!open));
     if (!open) return;
     viewPanel.querySelector('.viewer-list').innerHTML = window.viewerRows(viewLast);
-    var bar = document.querySelector('.topbar').getBoundingClientRect(), r = viewBtn.getBoundingClientRect();
-    viewPanel.style.top = Math.round(bar.bottom + 8) + 'px';
-    viewPanel.style.left = innerWidth <= 700 ? ''
-      : Math.round(Math.max(8, Math.min(r.right - viewPanel.offsetWidth, innerWidth - viewPanel.offsetWidth - 8))) + 'px';
+    let top = document.querySelector('.topbar').getBoundingClientRect().bottom + 8;
+    if (innerWidth <= 700) {   // on a phone: across the screen (style.css)
+      viewPanel.style.top = Math.round(top) + 'px';
+      viewPanel.style.left = '';
+    } else {
+      window.placePop(viewPanel, viewBtn, { align: 'end', top: top });
+    }
   }
   /** v = {list: state.viewers, now: state.server_time}, from nav.js. */
   window.showViewers = function (v) {
     if (!viewBtn || !v || !v.list) return;
     viewLast = v;
-    var n = v.list.length;
+    let n = v.list.length;
     setHidden(viewBtn, false);
     setText(viewBtn.querySelector('span'), String(n));
     setAttr(viewBtn, 'aria-label', n + (n === 1 ? ' browser has' : ' browsers have') + ' the app open');
     if (!viewPanel.hidden) viewPanel.querySelector('.viewer-list').innerHTML = window.viewerRows(v);
   };
 
-  var c = null;
+  let c = null;
   try { c = JSON.parse(sessionStorage.getItem('topbar') || 'null'); } catch (e) { /* no storage */ }
   if (!c) return;
-  var name = document.getElementById('machineName');
+  let name = document.getElementById('machineName');
   if (name && c.name) { name.textContent = c.name; }
-  var st = document.getElementById('status');
+  let st = document.getElementById('status');
   if (st && c.status) { st.setAttribute('data-state', c.status[0]); st.textContent = c.status[1]; }
-  var dot = nav && nav.querySelector('[data-nav=system] .nav-dot');
+  let dot = nav && nav.querySelector('[data-nav=system] .nav-dot');
   if (dot) dot.hidden = !c.dot;
-  var mdot = nav && nav.querySelector('[data-nav=history] .nav-dot');
+  let mdot = nav && nav.querySelector('[data-nav=history] .nav-dot');
   if (mdot) mdot.hidden = !c.maint;
   if (c.pi) window.piGauges(c.pi);
   if (c.air) window.airGauges(c.air);
@@ -975,8 +999,8 @@
   if (c.estop) {
     // As last shown. Pressing it before this page's first update just asks the server, which
     // refuses when TNG isn't connected - the E-stop only ever switches TNG's E-stop on.
-    var bs = document.querySelectorAll('.topbar [data-estop]');
-    for (var i = 0; i < bs.length; i++) {
+    let bs = document.querySelectorAll('.topbar [data-estop]');
+    for (let i = 0; i < bs.length; i++) {
       bs[i].querySelector('.estop-label').textContent = c.estop.label;
       bs[i].title = c.estop.title;
       bs[i].disabled = c.estop.disabled;
