@@ -18,3 +18,6 @@ export function setAttr(el, name, value) { value = String(value); if (el.getAttr
 export function setText(el, text) { if (el.textContent !== text) el.textContent = text; }
 export function setHtml(el, html) { if (el.lastHtml !== html) { el.lastHtml = html; el.innerHTML = html; } }
 export function setHidden(el, hidden) { if (el.hidden !== hidden) el.hidden = hidden; }
+
+/** A path in the Files folder: `name` in `dir` ('' = the folder itself). */
+export const joinPath = (dir, name) => (dir ? dir + '/' : '') + name;

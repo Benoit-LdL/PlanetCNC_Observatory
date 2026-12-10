@@ -1,10 +1,10 @@
 // The 3D view needs three.js, which comes from a CDN (the import map in index.html). viewer.js is imported
-// here, once the page is running, and not with a static import at the top of app.js: a static import that
+// here, once the page is running, and not with a static import at the top of the dashboard: a static import that
 // fails (a workshop Wi-Fi without internet, a CDN outage) stops the whole module graph from loading, and
 // the dashboard would show no position, no program and no E-stop. This way only the 3D view is missing,
 // and it says so.
 //
-// lazyViewer() returns an object with the methods app.js uses. Until the real Viewer has loaded, the
+// lazyViewer() returns an object with the methods the dashboard uses (view3d.js). Until the real Viewer has loaded, the
 // latest call of each setter is kept and handed to it then; if it never loads, they are dropped.
 
 import { log } from './log.js';
@@ -16,7 +16,7 @@ const KEPT = ['machineButton', 'setView', 'setFollow', 'setTraceVisible', 'setPr
 export function lazyViewer(container) {
   let real = null;
   let failed = false;
-  let inches = false;       // the program's units, which app.js reads for the tool's size
+  let inches = false;       // the program's units, which view3d.js reads for the tool's size
   const kept = new Map();   // setter -> its latest arguments
 
   const viewer = {

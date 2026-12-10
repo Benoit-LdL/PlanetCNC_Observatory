@@ -132,7 +132,7 @@ function message(text, kind = '') {
 
 // ---------------------------------------------------------------- reading the program
 
-/** Opens the dialog (the button does; app.js calls it for the first click, which loads this file). */
+/** Opens the dialog (the button does; features.js calls it for the first click, which loads this file). */
 export function openOutline() {
   const id = ctx.programId();
   $('outlineTitle').textContent = ctx.programName() || 'the job';

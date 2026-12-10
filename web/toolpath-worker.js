@@ -8,7 +8,7 @@ self.onmessage = (e) => {
   if (cam) {
     // The tools first: they take a fraction of the time the path does, and the tool in the 3D view waits for them
     try {
-      const lines = text.replace(/\r?\n$/, '').split(/\r?\n/);   // the lines app.js lists, so the row numbers agree
+      const lines = text.replace(/\r?\n$/, '').split(/\r?\n/);   // the lines code-listing.js lists, so the row numbers agree
       self.postMessage({ seq, cam, tools: parseTools(lines, cam) });
     } catch (err) {
       console.error('tool comments failed', err);

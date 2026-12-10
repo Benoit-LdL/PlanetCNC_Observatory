@@ -1573,7 +1573,7 @@ table.mt.narrow .acts { width: auto; }   /* a 1% cell would stretch the table to
 }
 /* ======== end Maintenance ======== */
 
-/* ======== Files tab: G-code details and thumbnails (app.js) ======== */
+/* ======== Files tab: G-code details and thumbnails (files-gcode.js) ======== */
 /* A program's row: its thumbnail, the name and the actions, and a line of facts under both (click: the details) */
 .frow.gfile, .frow.gfile[draggable="true"] { display: grid; grid-template-columns: 40px minmax(0, 1fr) auto; column-gap: 10px;
                                              padding: 4px 4px 4px 6px; cursor: pointer; }
@@ -1633,7 +1633,7 @@ table.mt.narrow .acts { width: auto; }   /* a 1% cell would stretch the table to
 }
 /* ======== end Files details ======== */
 
-/* ======== Cameras: more than one (app.js, camera.html, settings.js) ======== */
+/* ======== Cameras: more than one (camera-panel.js, camera.html, settings.js) ======== */
 /* Dashboard: with two or more cameras, a button per camera on the picture (bottom left), as the fps chip */
 .cam-pick { position: absolute; z-index: 2; left: 8px; bottom: 8px; max-width: calc(100% - 16px); display: flex; overflow: hidden;
             border-radius: 14px; background: var(--video-scrim); box-shadow: inset 0 0 0 1px rgba(238, 231, 209, .35); }

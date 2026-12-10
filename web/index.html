@@ -158,7 +158,7 @@
       <button type="button" class="ptab" data-ptab="files" id="filesTab" role="tab" aria-selected="false" aria-controls="filesPanel" tabindex="-1" hidden>Files</button>
       <button type="button" class="ptab" data-ptab="feeds" id="feedsTab" role="tab" aria-selected="false" aria-controls="tunePanel" tabindex="-1" hidden title="Adjusted feeds and steps, and what worked">Feeds</button>
     </div>
-    <p class="set-hint" id="featureMsg" role="alert" hidden></p>   <!-- a window that could not be loaded (app.js) -->
+    <p class="set-hint" id="featureMsg" role="alert" hidden></p>   <!-- a window that could not be loaded (features.js) -->
     <div class="panel-actions">
       <button type="button" class="vbtn text" id="resumeBtn" hidden>Follow line</button>
       <button type="button" class="vbtn tonal" id="tuneLoadedBtn" hidden title="Change feeds and step height of the loaded program (saved as a new file)">Feeds &amp; steps</button>
@@ -227,7 +227,7 @@
   </footer>
 </dialog>
 
-<!-- Files tab: a program's details (app.js fills it from /api/gcode/meta) -->
+<!-- Files tab: a program's details (files-gcode.js fills it from /api/gcode/meta) -->
 <dialog class="m3-dlg gdet-dlg" id="gdetDlg" aria-labelledby="gdetTitle">
   <header class="dlg-head">
     <span class="dlg-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M9 13h6M9 17h4"/></svg></span>

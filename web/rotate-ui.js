@@ -107,7 +107,7 @@ function syncSend() {
   if (tip !== sendTip) { sendTip = tip; b.title = tip; }   // not read back: tooltip.js moves a hovered title aside
 }
 
-/** Opens the bar (the button does; app.js calls it for the first click, which loads this file). */
+/** Opens the bar (the button does; features.js calls it for the first click, which loads this file). */
 export async function openRotate() {
   const s = hooks.source();
   if (!s) return;
