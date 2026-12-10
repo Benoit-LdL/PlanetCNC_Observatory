@@ -148,12 +148,15 @@ class OsPackages:
         except OSError:
             return None
 
-    def status(self):
+    def status(self, have=""):
+        """have: "started:seq" of the job output the caller already holds: the output is left out when it is
+        still that one (the page keeps what it has: an upgrade's 400 lines are not sent again every 5 s)."""
         with self.lock:
             out = dict(self.info)
             job = dict(self.job) if self.job else None
         if job:
-            job["output"] = list(job["output"])[-400:]
+            job["output"] = None if have == "%s:%s" % (job.get("started"), job.get("seq")) \
+                else list(job["output"])[-400:]
             out["job"] = job
         out["busy"] = bool(job and job["running"])
         return out
@@ -311,8 +314,8 @@ def _os_release():
     return info.get("PRETTY_NAME") or platform.platform()
 
 
-def system_view():
-    """Everything the System window shows."""
+def system_view(have=""):
+    """Everything the System window shows. have: see OsPackages.status."""
     state = app.HUB.machine()
     installed = os.path.join(TNG_PROFILE, "Scripts", "planetcnc_bridge.py")
     ours, theirs = _file_digest(os.path.join(APP_DIR, "bridge", "planetcnc_bridge.py")), _file_digest(installed)
@@ -337,6 +340,6 @@ def system_view():
             "installed": "missing" if theirs is None else "current" if theirs == ours else "different",
             "path": installed,
         },
-        "os": app.OS_PACKAGES.status() if app.OS_PACKAGES else None,
+        "os": app.OS_PACKAGES.status(have) if app.OS_PACKAGES else None,
         "running": bool(state.get("running")),
     }

@@ -66,7 +66,7 @@ def _os(h, action):
 def setup():
     """Register this feature's routes (observatory/routes.py). Called by server.py."""
     routes.get("/api/update", _status)
-    routes.get("/api/system", lambda h: h.send_json(200, system_view()))
+    routes.get("/api/system", lambda h: h.send_json(200, system_view(h.query("have"))))
     for action in ("check", "apply", "rollback"):
         # the page's words for what UPDATER.apply is told: "apply" installs ("update")
         routes.post("/api/update/" + action, functools.partial(_update, action={"apply": "update"}.get(action, action)),

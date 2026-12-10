@@ -11,6 +11,7 @@ import { initHelp } from './help.js';
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 let osOutKey = null;       // which upgrade output is shown (see renderOs)
+let osLines = null;        // the upgrade output held: {key: 'started:seq', lines}
 let sys = null;             // last /api/system answer
 let pollTimer = null;
 let restarting = false;
@@ -253,8 +254,13 @@ function render() {
 
 async function load() {
   try {
-    const r = await fetch('/api/system', { cache: 'no-store' });
+    // `have`: the upgrade output already held, which the server then doesn't send again
+    const r = await fetch(`/api/system?have=${encodeURIComponent(osLines?.key || '')}`, { cache: 'no-store' });
     sys = await r.json();
+    const job = sys?.os?.job;
+    if (job && job.output) osLines = { key: `${job.started}:${job.seq}`, lines: job.output };
+    else if (job && osLines) job.output = osLines.lines;
+    else osLines = null;
     syncClock(sys?.now, r.headers.get('Date'));
     render();
   } catch {
