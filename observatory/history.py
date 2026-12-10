@@ -30,6 +30,7 @@ from observatory.outline import is_trace
 from observatory.app import DATA_DIR
 from observatory.logs import LOG
 from observatory.settings import files_rel
+from observatory.timelapse import TIMELAPSE_DIR
 from observatory.util import MAX_GAP, job_finished, job_name, set_aside_corrupt, spindle_turning
 
 log_history = LOG.getChild("history")
@@ -92,12 +93,11 @@ def _num(v):
 
 
 def _meta(path):
-    """The G-code's details from gcode_meta.py, or None (not parsed yet, or that module isn't there)."""
-    fn = getattr(gcode_meta, "meta_for", None)
-    if not fn or not path:
+    """The G-code's details from gcode_meta.py, or None (not parsed yet)."""
+    if not path:
         return None
     try:
-        m = fn(path)
+        m = gcode_meta.meta_for(path)
     except Exception:
         log_history.exception("gcode_meta.meta_for failed")
         return None
@@ -105,7 +105,8 @@ def _meta(path):
 
 
 class History:
-    """Job history: the finished jobs, their samples and statistics, saved on the Pi."""
+    """Job history (the History page): follows each job from the machine state, keeps its samples, note and
+    timelapse link in the history files, and works out the statistics. self.lock guards the running job and the list."""
 
     def __init__(self):
         self.lock = threading.Lock()   # self.cur, self.jobs
@@ -561,7 +562,6 @@ def api_job(h):
 
 
 def _timelapse_path(name):
-    from observatory.timelapse import TIMELAPSE_DIR
     return os.path.join(TIMELAPSE_DIR, os.path.basename(name))
 
 

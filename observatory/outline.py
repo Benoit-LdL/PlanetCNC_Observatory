@@ -78,7 +78,7 @@ def is_trace(p):
 
 def _state():
     last = _last
-    loaded = (app.HUB.state or {}).get("file") if app.HUB else None
+    loaded = app.HUB.get("file") if app.HUB else None
     if not last or not loaded or _norm(loaded) != _norm(last["file"]):
         return None
     return {"name": os.path.basename(last["file"]), "of": os.path.basename(last["of"])}

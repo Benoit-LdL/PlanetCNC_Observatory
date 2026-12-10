@@ -68,7 +68,8 @@ def _num(v, default=None):
 
 
 class Maintenance:
-    """The maintenance tasks, their counters and the log of what was done."""
+    """Maintenance reminders: tasks counted in spindle, job or running hours, days or hours per bit, the counters that
+    on_state advances from the machine state, and the log of what was done. Saved in the maintenance file."""
 
     def __init__(self, path=None):
         self.path = path or os.path.join(app.DATA_DIR, MAINT_FILE)

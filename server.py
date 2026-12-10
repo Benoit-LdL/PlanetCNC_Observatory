@@ -186,8 +186,9 @@ def main():
         if not app.SYSTEM:
             app.SYSTEM = DemoStats()
         # dev/run.py --idle: the machine waits instead of cutting its demo part
-        threading.Thread(target=run_demo, args=(os.environ.get("PCNC_DEMO_IDLE") == "1",), daemon=True).start()
-        threading.Thread(target=demo_commands, daemon=True).start()
+        threading.Thread(target=run_demo, args=(os.environ.get("PCNC_DEMO_IDLE") == "1",), name="demo",
+                         daemon=True).start()
+        threading.Thread(target=demo_commands, name="demo-commands", daemon=True).start()
 
     try:
         httpd = Server((args.host, args.port), Handler)

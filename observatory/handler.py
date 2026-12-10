@@ -142,6 +142,8 @@ def sse_delta(parts, now, sent):
 
 
 class Handler(BaseHTTPRequestHandler):
+    """One web request: the dashboard's pages and API, the bridge's posts, the live streams, files, settings and logs.
+    A thread of Server runs one per connection; do_GET / do_POST route by path."""
     server_version = "PlanetCNCWeb/1.0"
     protocol_version = "HTTP/1.1"
     # The stdlib default (None) waits for ever: a phone that left the Wi-Fi without closing its connection would hold
@@ -178,12 +180,17 @@ class Handler(BaseHTTPRequestHandler):
         """The Host name of this request if this server doesn't answer to it, else "". A page on another site
         can point its own name at this server's address (DNS rebinding) and then read the server as if it were
         its own, with the browser's checks gone: refuse names that are not an IP number, a name without
-        a dot, a private name (PRIVATE_SUFFIXES), or one of --allow-host. The bridge's posts are not from a browser, and have
-        the token: any name will do for them."""
+        a dot, a private name (PRIVATE_SUFFIXES), or one of --allow-host. The bridge's posts are not from a browser,
+        and have the token: any name will do for them."""
         host = (self.headers.get("Host") or "").strip().lower()
         if not host or (self.command == "POST" and urlparse(self.path).path in BRIDGE_PATHS):
             return ""
-        name = host[1:].split("]")[0] if host.startswith("[") else host.rsplit(":", 1)[0] if host.count(":") == 1 else host
+        if host.startswith("["):
+            name = host[1:].split("]")[0]
+        elif host.count(":") == 1:
+            name = host.rsplit(":", 1)[0]
+        else:
+            name = host
         name = name.rstrip(".")
         try:
             ipaddress.ip_address(name.split("%")[0])
@@ -540,8 +547,9 @@ class Handler(BaseHTTPRequestHandler):
                 level = {"debug": logging.DEBUG, "warn": logging.WARNING,
                          "error": logging.ERROR}.get(e.get("level"), logging.INFO)
                 late = now - to_float(e.get("t"), now)  # sent later, e.g. after the connection came back
+                page_time = time.strftime("%H:%M:%S", time.localtime(e["t"])) if late > 5 else ""
                 log_client.log(level, "[%s] %s%s", who, str(e.get("msg", ""))[:MAX_LOG_MSG],
-                               " (page time %s)" % time.strftime("%H:%M:%S", time.localtime(e["t"])) if late > 5 else "")
+                               " (page time %s)" % page_time if page_time else "")
         if len(entries) > allowed:
             log_client.warning("[%s] %d log lines dropped (more than %d per minute)", who,
                                len(entries) - allowed, CLIENT_LOG_LIMIT)
@@ -592,9 +600,7 @@ class Handler(BaseHTTPRequestHandler):
         except OSError as e:
             LOG.warning("could not save the log level: %s", e)
         LOG.info("detailed (debug) logging %s from %s", "on" if debug else "off", self.client_address[0])
-        with app.HUB.cond:
-            app.HUB.state_seq += 1  # tell the dashboards, so they send their debug lines too
-            app.HUB.cond.notify_all()
+        app.HUB.push()  # tell the dashboards, so they send their debug lines too
         self._json(200, {"ok": True, "debug": debug})
 
     # ---------- E-stop: the one command the dashboard can give the machine ----------
@@ -860,7 +866,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def _settings_view(self):
         return {"ok": True, "name": SETTINGS["name"], "settings_rev": SETTINGS_REV[0],
-                "camera": app.CAMERA.choice if app.CAMERA else "none", "camera_cmd": bool(app.CAMERA and app.CAMERA.command),
+                "camera": app.CAMERA.choice if app.CAMERA else "none",
+                "camera_cmd": bool(app.CAMERA and app.CAMERA.command),
                 "camera_view": bool(SETTINGS["camera_view"]),
                 "camera_note": CONFIG.camera_note, "cameras": list_cameras() if app.CAMERA else [],
                 "camera_list": self._camera_list(), "camera_photos": photo_camera().number if app.CAMERA else 1,
@@ -904,8 +911,8 @@ class Handler(BaseHTTPRequestHandler):
                     return
                 refused = files_dir_refusal(folder)
                 if refused:
-                    log_files.warning("refused %s as the Files folder (asked by %s): %s", folder, self.client_address[0],
-                                      refused)
+                    log_files.warning("refused %s as the Files folder (asked by %s): %s", folder,
+                                      self.client_address[0], refused)
                     self._json(400, {"ok": False, "message": "%s: %s" % (folder, refused)})
                     return
             changes["files_dir"] = folder or None  # empty: back to --files-dir
@@ -1033,9 +1040,10 @@ class Handler(BaseHTTPRequestHandler):
         moved = [k for k in ("ha_url", "mqtt_host", "telegram_chat", "telegram_token")
                  if k in changes and changes[k] != SETTINGS[k]]
         if app.NOTIFY and app.NOTIFY.configured() and {"telegram_chat", "telegram_token"} & set(moved):
-            app.NOTIFY.send("\U000026a0 <b>The Telegram settings were changed</b> from %s (%s): %s. If this was not you, "
-                            "someone on your network changed them." % (
-                                html_escape(self.client_address[0]), html_escape(short_agent(self.headers.get("User-Agent"))),
+            app.NOTIFY.send("\U000026a0 <b>The Telegram settings were changed</b> from %s (%s): %s. "
+                            "If this was not you, someone on your network changed them." % (
+                                html_escape(self.client_address[0]),
+                                html_escape(short_agent(self.headers.get("User-Agent"))),
                                 " and ".join({"telegram_chat": "the chat", "telegram_token": "the bot token"}[k]
                                              for k in moved if k.startswith("telegram_"))),
                             timeout=5)
@@ -1046,7 +1054,8 @@ class Handler(BaseHTTPRequestHandler):
             return
         (LOG.warning if moved else LOG.info)(
             "settings changed from %s: %s", self.client_address[0],
-            {k: ("***" if k in ("telegram_token", "mqtt_password", "ha_token") and v else v) for k, v in changes.items()})
+            {k: ("***" if k in ("telegram_token", "mqtt_password", "ha_token") and v else v)
+             for k, v in changes.items()})
         if removed:
             LOG.warning("the %s was removed: its address changed", " and ".join(removed))
         if "telegram_token" in changes and app.NOTIFY:
@@ -1057,13 +1066,13 @@ class Handler(BaseHTTPRequestHandler):
         if app.HA and any(k in changes for k in ("mqtt_enabled", "mqtt_host", "mqtt_port", "mqtt_user", "mqtt_password",
                                               "mqtt_prefix", "mqtt_base")):
             app.HA.settings_changed()
-            app.HUB.log("info", "Home Assistant (MQTT): %s" % ("connecting to %s" % SETTINGS["mqtt_host"] if app.HA.enabled()
-                                                            else "off"))
+            app.HUB.log("info", "Home Assistant (MQTT): %s" % (
+                "connecting to %s" % SETTINGS["mqtt_host"] if app.HA.enabled() else "off"))
         if app.SHOP and changes.keys() & {"ha_url", "ha_token", "shop_devices"}:
             app.SHOP.reconfigure()
             if "shop_devices" in changes:
-                app.HUB.log("info", "Shop devices: %s" % (", ".join(d["name"] or d["entity"] for d in changes["shop_devices"])
-                                                      or "none"))
+                app.HUB.log("info", "Shop devices: %s" % (
+                    ", ".join(d["name"] or d["entity"] for d in changes["shop_devices"]) or "none"))
         if app.AIR and changes.keys() & {"ha_url", "ha_token", "air_prefix"}:
             app.AIR.reconfigure()
             app.HUB.log("info", "Air quality: %s" % ("reading %s from %s" % (SETTINGS["air_prefix"], SETTINGS["ha_url"])
@@ -1078,11 +1087,10 @@ class Handler(BaseHTTPRequestHandler):
         if "files_dir" in changes:
             apply_files_dir()
             app.HUB.log("info", "Files folder: %s" % (CONFIG.files_dir or "none"))
-        with app.HUB.cond:
-            app.HUB.state_seq += 1  # push the change to every open dashboard
-            app.HUB.cond.notify_all()
+        app.HUB.push()  # push the change to every open dashboard
         self._json(200, dict(self._settings_view(), message="Saved" if not removed else
-                             "Saved. The address changed, so the saved %s was removed: enter it again." % " and ".join(removed)))
+                             "Saved. The address changed, so the saved %s was removed: enter it again."
+                             % " and ".join(removed)))
 
     # ---------- cameras (Settings → Camera) ----------
 
@@ -1489,9 +1497,11 @@ class Handler(BaseHTTPRequestHandler):
                     self._json(400, {"ok": False, "message": "invalid operations"})
                     return
                 entry = app.TUNING.add({"time": time.time(), "name": os.path.basename(full), "path": rel, "abs": full,
-                                    "source": str(data.get("source", ""))[:300], "base": str(data.get("base", ""))[:300],
-                                    "units": "in" if data.get("units") == "in" else "mm", "ops": TuningLog.clean_ops(ops),
-                                    "status": "", "note": str(data.get("note", ""))[:1000], "runs": []})
+                                        "source": str(data.get("source", ""))[:300],
+                                        "base": str(data.get("base", ""))[:300],
+                                        "units": "in" if data.get("units") == "in" else "mm",
+                                        "ops": TuningLog.clean_ops(ops),
+                                        "status": "", "note": str(data.get("note", ""))[:1000], "runs": []})
                 log_files.info("feeds log: %s adjusted from %s (from %s)", rel, entry["source"], self.client_address[0])
                 result = (200, {"ok": True, "entry": entry})
             elif action == "update":
@@ -1515,9 +1525,7 @@ class Handler(BaseHTTPRequestHandler):
             log_files.error("cannot save the feeds log: %s", e)
             self._json(500, {"ok": False, "message": "could not save: %s" % e})
             return
-        with app.HUB.cond:
-            app.HUB.state_seq += 1  # every open dashboard reloads the log
-            app.HUB.cond.notify_all()
+        app.HUB.push()  # every open dashboard reloads the log
         self._json(*result)
 
     # ---------- material presets of the /surfacing page ----------
@@ -1556,8 +1564,8 @@ class Handler(BaseHTTPRequestHandler):
                 result = {"ok": True, "name": name, "message": "Saved %s" % name}
             elif action == "import":   # many at once, one write of the file
                 added, errors = store.import_many(data.get("presets"), data.get("replace") is True)
-                log_files.info("surfacing %s imported: %d saved, %d refused (from %s)", store.what_plural, len(added), len(errors),
-                               self.client_address[0])
+                log_files.info("surfacing %s imported: %d saved, %d refused (from %s)", store.what_plural,
+                               len(added), len(errors), self.client_address[0])
                 result = {"ok": True, "added": len(added), "errors": errors, "message": "Imported %d" % len(added)}
             elif action == "delete":
                 name = str(data.get("name", ""))
@@ -1804,7 +1812,8 @@ class Handler(BaseHTTPRequestHandler):
         finally:
             cam.remove_client()
             log_camera.info("camera %d viewer disconnected: %s after %s, %d frames sent (%s; %d still open)",
-                            cam.number, who, fmt_duration(time.time() - started), sent, reason, STREAMS.change("camera", -1))
+                            cam.number, who, fmt_duration(time.time() - started), sent, reason,
+                            STREAMS.change("camera", -1))
 
     def _camera_still(self):
         """One JPEG from the camera, for bookmarks, other programs (home automation,

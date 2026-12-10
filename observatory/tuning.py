@@ -34,7 +34,7 @@ def program_operations(text):
     skip = range(0)
     start = next((i for i, line in enumerate(lines[:400]) if line.strip().startswith(TUNE_HEADER_START)), None)
     if start is not None:
-        end = next((i for i in range(start, min(len(lines), 400)) if lines[i].strip() == TUNE_HEADER_END), None)
+        end = next((i for i in range(start, len(lines)) if lines[i].strip() == TUNE_HEADER_END), None)
         if end is not None:
             skip = range(start, end + 1)
     ops, op, moved, motion = [], None, True, 0

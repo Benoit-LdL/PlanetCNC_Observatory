@@ -11,7 +11,8 @@ from observatory.logs import LOG, log_files
 
 SETTINGS_FILE = os.path.join(DATA_DIR, "settings.json")
 TNG_PROFILE = os.environ.get("PCNC_PROFILE", os.path.expanduser("~/PlanetCNC/Profiles/Default"))   # the bridge TNG runs
-FILES_DIR_ROOTS = ("~", "/media", "/mnt", "/run/media")   # where Settings may put the Files folder (besides --files-dir)
+# Where Settings may put the Files folder (besides --files-dir)
+FILES_DIR_ROOTS = ("~", "/media", "/mnt", "/run/media")
 DEFAULT_NAME = "PlanetCNC"
 OLD_DEFAULT_NAMES = ("CNC Monitor",)   # earlier defaults, saved in settings.json: shown as the new one
 MAX_NAME_LENGTH = 40
@@ -29,7 +30,8 @@ SETTINGS = {"name": DEFAULT_NAME, "camera": None, "camera_view": True, "cameras"
             # Telegram notifications and the job timelapse (see Notifier, Timelapse)
             "telegram_token": "", "telegram_chat": "", "notify_progress": 10, "notify_minutes": 0,
             "notify_photos": True, "notify_replace": True,
-            "notify_events": {},   # per message kind: {"send": bool, "silent": bool}, where it differs from NOTIFY_EVENTS
+            # per message kind: {"send": bool, "silent": bool}, where it differs from NOTIFY_EVENTS
+            "notify_events": {},
             "timelapse": True, "timelapse_interval": 2,
             # Home Assistant over MQTT (see HomeAssistant); mqtt_base "" = planetcnc_observatory/<host name>
             "mqtt_enabled": False, "mqtt_host": "", "mqtt_port": 1883, "mqtt_user": "", "mqtt_password": "",
@@ -99,7 +101,8 @@ def save_settings(changes):
             new["notify_events"] = events
         tmp = SETTINGS_FILE + ".tmp"
         try:
-            # Only this user may read it: it holds the Telegram bot token, the MQTT password and the Home Assistant token.
+            # Only this user may read it: it holds the Telegram bot token, the MQTT password and the Home Assistant
+            # token.
             with open(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w", encoding="utf-8") as f:
                 json.dump(new, f, indent=2)
                 f.flush()
@@ -136,11 +139,14 @@ def files_dir_refusal(folder):
     path = _real(folder)
     default = _real(CONFIG.files_default) if CONFIG.files_default else ""
     in_default = bool(default) and _within(path, default)
-    for what, root in (("the app's folder", APP_DIR), ("its data folder", DATA_DIR), ("TNG's profile folder", TNG_PROFILE)):
+    for what, root in (("the app's folder", APP_DIR), ("its data folder", DATA_DIR),
+                       ("TNG's profile folder", TNG_PROFILE)):
         root = _real(root)
         # --files-dir may itself be in one of them (dev mode keeps it in the data folder): then it is the owner's choice
-        if (_within(path, root) and not (in_default and _within(default, root))) or (_within(root, path) and path != default):
-            return "that folder is inside or holds %s, which has passwords and scripts: choose a folder just for G-code" % what
+        if ((_within(path, root) and not (in_default and _within(default, root)))
+                or (_within(root, path) and path != default)):
+            return ("that folder is inside or holds %s, which has passwords and scripts: choose a folder just for "
+                    "G-code" % what)
     below = os.path.relpath(path, default) if in_default else path
     if any(part.startswith(".") and part != "." for part in below.split(os.sep)):
         return "that is a hidden folder: choose a folder just for G-code"
@@ -150,6 +156,14 @@ def files_dir_refusal(folder):
     return ""
 
 
+def _inside(full, root):
+    """Is `full` the folder `root` or inside it? (commonpath, so a drive root such as C:\\ or / works too)"""
+    try:
+        return os.path.commonpath([os.path.normcase(full), os.path.normcase(root)]) == os.path.normcase(root)
+    except ValueError:  # another drive
+        return False
+
+
 def files_path(rel):
     """Absolute path for `rel` inside the Files folder, or None if it would leave it or reach a hidden file or folder
     (.ssh...): the Files tab never lists those either."""
@@ -157,7 +171,7 @@ def files_path(rel):
         return None
     root = os.path.realpath(CONFIG.files_dir)
     full = os.path.realpath(os.path.join(root, rel.strip("/\\")))
-    if full != root and not full.startswith(root + os.sep):
+    if not _inside(full, root):
         return None  # "..", absolute paths or links pointing outside
     if full != root and any(part.startswith(".") for part in os.path.relpath(full, root).split(os.sep)):
         return None
@@ -193,6 +207,6 @@ def files_rel(p):
     if not p or not CONFIG.files_dir:
         return ""
     full, root = norm_path(p), norm_path(CONFIG.files_dir)
-    if not full.startswith(root + os.sep):
+    if full == root or not _inside(full, root):
         return ""
     return os.path.relpath(full, root).replace(os.sep, "/")
