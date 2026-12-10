@@ -7,11 +7,10 @@ import os
 import re
 import shutil
 import subprocess
-import threading
 import time
 
 from observatory import app
-from observatory.logs import log_system
+from observatory.logs import log_system, start_loop
 from observatory.util import lan_address, read_text
 
 
@@ -40,32 +39,27 @@ class SystemStats:
         self.latest = None
         self._last_cpu = None
         self._throttled = None
-        self._throttle_checked = 0.0
+        self._throttle_checked = float("-inf")   # time.monotonic() of the last vcgencmd call
         self._levels = {}   # last reported level per warning, so each change is logged once
         self._seen = {}     # power/temperature: (level, samples in a row) of a change not yet held long enough
         self._text = {}     # power/temperature: the wording of the current level
-        self._told = {}     # power/temperature: (level, when) of the last message to Telegram
-        threading.Thread(target=self._run, name="pi-health", daemon=True).start()
+        self._told = {}     # power/temperature: (level, time.monotonic()) of the last message to Telegram
+        start_loop("pi-health", self._step, self.interval, log=log_system)
 
     @staticmethod
     def available():
         return os.path.exists(PROC_STAT)
 
-    def _run(self):
-        while True:
-            try:
-                self.latest = self._sample()
-                self._warn(self.latest)
-            except Exception:  # never let a stats hiccup take the server down
-                log_system.exception("system stats failed")
-            time.sleep(self.interval)
+    def _step(self):
+        self.latest = self._sample()
+        self._warn(self.latest)
 
     def _pi_level(self, key, level, text):
         """Power and temperature: as _level, but a changed level must last PI_HOLD samples before it counts,
         and Telegram is told of a change at most every PI_NOTIFY_EVERY s (at once if it gets worse), so a value
         hovering at a threshold or a flickering supply doesn't send message after message. A change it
         wasn't told of stays pending until it may be."""
-        now, current = time.time(), self._levels.get(key)
+        now, current = time.monotonic(), self._levels.get(key)
         if level == current:
             self._seen.pop(key, None)
             self._text[key] = text   # the latest wording, for a message that has to wait
@@ -175,8 +169,8 @@ class SystemStats:
 
     def _get_throttled(self):
         """Raspberry Pi firmware flags (under-voltage, throttling), checked every 10 s."""
-        if time.time() - self._throttle_checked >= 10.0:
-            self._throttle_checked = time.time()
+        if time.monotonic() - self._throttle_checked >= 10.0:
+            self._throttle_checked = time.monotonic()
             if self._vcgencmd is None:   # looked up once ("" = not on this computer)
                 self._vcgencmd = shutil.which("vcgencmd") or ""
             exe = self._vcgencmd

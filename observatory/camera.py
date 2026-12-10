@@ -217,7 +217,8 @@ class Camera:
         self.cond = threading.Condition()
         self.frame = None
         self.frame_seq = 0
-        self.frame_time = 0.0
+        self.frame_time = 0.0        # time.time() of the latest frame (timelapse.py compares it with its own time.time())
+        self.frame_mono = None       # time.monotonic() of it: what live() and the stall checks use
         self.clients = 0
         self.transcode = False       # current capture mode for a V4L2 device
         self.mode_confirmed = False  # a mode has produced frames: stop alternating
@@ -225,9 +226,9 @@ class Camera:
         self.proc = None
         self.stop_reason = ""
         self.generation = 0          # bumped when the device changes
-        self._resolved = (0.0, None)
+        self._resolved = (float("-inf"), None)   # (time.monotonic() of the lookup, device)
         self._reported = set()  # errors already printed since the last good capture
-        threading.Thread(target=self._run, daemon=True).start()
+        threading.Thread(target=self._run, name="camera-%d" % number, daemon=True).start()
 
     def device(self):
         """The device to open now, or None. Looked up at most every few seconds."""
@@ -236,9 +237,9 @@ class Camera:
         if self.choice != "auto":
             return self.choice
         t, dev = self._resolved
-        if time.time() - t > 3.0:
+        if time.monotonic() - t > 3.0:
             dev = self._auto_device()
-            self._resolved = (time.time(), dev)
+            self._resolved = (time.monotonic(), dev)
         return dev
 
     def _auto_device(self):
@@ -262,7 +263,7 @@ class Camera:
             return
         with self.cond:
             self.choice, self.size, self.fps = choice, size, fps
-            self._resolved = (0.0, None)
+            self._resolved = (float("-inf"), None)
             self.transcode = self.mode_confirmed = False
             self.failures = 0
             self.generation += 1
@@ -285,7 +286,7 @@ class Camera:
         log_camera.info("camera %d (%s) removed", self.number, self.name)
 
     def live(self):
-        return time.time() - self.frame_time < 3.0
+        return self.frame_mono is not None and time.monotonic() - self.frame_mono < 3.0
 
     def add_client(self):
         with self.cond:
@@ -321,39 +322,58 @@ class Camera:
         return cmd + ["-f", "mjpeg", "-"]
 
     def _run(self):
+        """The camera's thread: one capture after the other until the camera is removed. An unexpected error is
+        logged and the thread goes on after a pause, so the camera doesn't stay dead until a restart."""
+        failed = None
         while True:
-            with self.cond:
-                if self.clients <= 0:
-                    self.failures = 0  # nobody watched for a while: the next viewer starts afresh
-                self.cond.wait_for(lambda: self.clients > 0 or self.closed)
+            try:
+                if not self._cycle():
+                    return
+            except Exception:
+                now = time.monotonic()
+                if failed is None or now - failed >= 60:   # not on every round while it keeps failing
+                    failed = now
+                    log_camera.exception("camera %d: the camera thread failed (it goes on)", self.number)
+                with self.cond:
+                    self.cond.wait_for(lambda: self.closed, timeout=CAMERA_RETRY)
                 if self.closed:
                     return
-            device = None if self.command else self.device()
-            if not self.command and not device:
-                with self.cond:
-                    self.cond.wait(2.0)  # nothing to open; woken early when the choice changes
-                continue
-            gen = self.generation
-            if not self.command and not os.path.exists(device):
-                # A chosen camera that is unplugged: look for it every 2 s (a stat), don't start ffmpeg for it
-                self._report("%s is not there (camera unplugged?), waiting for it" % device)
-                with self.cond:
-                    self.cond.wait_for(lambda: self.closed or self.generation != gen, timeout=CAMERA_RETRY)
-                continue
-            got = self._capture(device, gen)
-            if gen != self.generation:
-                continue  # switched to another device meanwhile: start fresh
-            if got:
-                self.failures = 0
-                self.mode_confirmed = True
-            else:
-                self.failures += 1
-                if not self.command and not self.mode_confirmed:
-                    self.transcode = not self.transcode  # try the other capture mode next
-                # 2 s, then longer (4, 8, 16, 30 s) while ffmpeg keeps failing; Settings changes end the wait
-                delay = min(CAMERA_RETRY * 2 ** max(self.failures - 2, 0), CAMERA_RETRY_MAX)
-                with self.cond:
-                    self.cond.wait_for(lambda: self.closed or self.generation != gen, timeout=delay)
+
+    def _cycle(self):
+        """One round of _run: wait for a viewer, then run one capture. False when the camera was removed."""
+        with self.cond:
+            if self.clients <= 0:
+                self.failures = 0  # nobody watched for a while: the next viewer starts afresh
+            self.cond.wait_for(lambda: self.clients > 0 or self.closed)
+            if self.closed:
+                return False
+        device = None if self.command else self.device()
+        if not self.command and not device:
+            with self.cond:
+                self.cond.wait(2.0)  # nothing to open; woken early when the choice changes
+            return True
+        gen = self.generation
+        if not self.command and not os.path.exists(device):
+            # A chosen camera that is unplugged: look for it every 2 s (a stat), don't start ffmpeg for it
+            self._report("%s is not there (camera unplugged?), waiting for it" % device)
+            with self.cond:
+                self.cond.wait_for(lambda: self.closed or self.generation != gen, timeout=CAMERA_RETRY)
+            return True
+        got = self._capture(device, gen)
+        if gen != self.generation:
+            return True  # switched to another device meanwhile: start fresh
+        if got:
+            self.failures = 0
+            self.mode_confirmed = True
+        else:
+            self.failures += 1
+            if not self.command and not self.mode_confirmed:
+                self.transcode = not self.transcode  # try the other capture mode next
+            # 2 s, then longer (4, 8, 16, 30 s) while ffmpeg keeps failing; Settings changes end the wait
+            delay = min(CAMERA_RETRY * 2 ** max(self.failures - 2, 0), CAMERA_RETRY_MAX)
+            with self.cond:
+                self.cond.wait_for(lambda: self.closed or self.generation != gen, timeout=delay)
+        return True
 
     def _capture(self, device, gen):
         """Run one ffmpeg process until it dies, stalls or nobody watches. True if it produced frames."""
@@ -364,7 +384,7 @@ class Camera:
         except OSError as e:
             self._report("cannot start %s: %s" % (cmd[0], e))
             return False
-        started = time.time()
+        started = time.monotonic()
         # INFO for the first start after a good capture, DEBUG for the retries of one that keeps failing
         (log_camera.info if not self.failures else log_camera.debug)(
             "camera %d: starting capture (pid %d): %s", self.number, proc.pid, " ".join(cmd))
@@ -377,24 +397,26 @@ class Camera:
 
         errors = deque(maxlen=20)
         threading.Thread(target=lambda: errors.extend(
-            ln.decode("utf-8", "replace").strip() for ln in proc.stderr), daemon=True).start()
+            ln.decode("utf-8", "replace").strip() for ln in proc.stderr),
+            name="camera-%d-stderr" % self.number, daemon=True).start()
 
-        last_data = [time.time()]
+        last_data = [time.monotonic()]
         stop = threading.Event()
 
         def watchdog():
             idle_since = None
             while not stop.wait(1.0):
-                now = time.time()
+                now = time.monotonic()
                 with self.cond:
                     idle_since = None if self.clients else (idle_since or now)
                 if now - last_data[0] > CAMERA_STALL or (idle_since and now - idle_since > CAMERA_IDLE_STOP):
-                    self.stop_reason = ("no viewers for %d s" % CAMERA_IDLE_STOP if idle_since and
-                                        now - idle_since > CAMERA_IDLE_STOP else
-                                        "stalled: no data from the camera for %d s" % CAMERA_STALL)
+                    with self.cond:
+                        self.stop_reason = ("no viewers for %d s" % CAMERA_IDLE_STOP if idle_since and
+                                            now - idle_since > CAMERA_IDLE_STOP else
+                                            "stalled: no data from the camera for %d s" % CAMERA_STALL)
                     proc.kill()
                     return
-        threading.Thread(target=watchdog, daemon=True).start()
+        threading.Thread(target=watchdog, name="camera-%d-watchdog" % self.number, daemon=True).start()
 
         got = False
         frames = 0
@@ -405,7 +427,7 @@ class Camera:
                 chunk = proc.stdout.read1(65536)
                 if not chunk:
                     break
-                last_data[0] = time.time()
+                last_data[0] = time.monotonic()
                 buf += chunk
                 # Split the concatenated JPEGs on SOI/EOI markers (0xFFD9 can't occur
                 # inside entropy-coded data, so this is safe for webcam frames).
@@ -435,7 +457,7 @@ class Camera:
             with self.cond:
                 self.proc = None
         reason = self.stop_reason or "exited with code %s" % code
-        took = time.time() - started
+        took = time.monotonic() - started
         (log_camera.info if got else log_camera.debug)(
             "camera %d: capture stopped after %.0f s, %d frames (%.1f/s): %s", self.number, took, frames,
             frames / max(took, 0.001), reason)
@@ -452,6 +474,7 @@ class Camera:
             self.frame = jpeg
             self.frame_seq += 1
             self.frame_time = time.time()
+            self.frame_mono = time.monotonic()
             self.cond.notify_all()
 
     def _report(self, msg):
@@ -479,8 +502,8 @@ def camera_snapshot(cam=None, wait=SNAPSHOT_WAIT):
     try:
         with cam.cond:
             seq = cam.frame_seq
-            ready = time.time() + (0 if cam.live() else SNAPSHOT_WARMUP)
-            cam.cond.wait_for(lambda: cam.frame_seq != seq and cam.frame_time >= ready, timeout=wait)
+            ready = time.monotonic() + (0 if cam.live() else SNAPSHOT_WARMUP)
+            cam.cond.wait_for(lambda: cam.frame_seq != seq and (cam.frame_mono or 0) >= ready, timeout=wait)
             return cam.frame if cam.live() else None
     finally:
         cam.remove_client()

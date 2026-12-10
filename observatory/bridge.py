@@ -14,7 +14,7 @@ from collections import deque
 from observatory import app, routes
 from observatory.app import CONFIG
 from observatory.camera import camera_state
-from observatory.logs import LOGS, log_bridge, log_machine
+from observatory.logs import LOGS, log_bridge, log_machine, run_loop
 from observatory.settings import SETTINGS, SETTINGS_REV, files_rel
 from observatory.util import to_float
 from observatory.viewers import VIEWERS
@@ -44,7 +44,8 @@ _ITEMS = [
     ["tool", "p", "_current_tool"], ["tool_name", "p", "_current_toolname"],
 ] + [
     # Diameter of the loaded tool from TNG's tool table. The parameter name isn't documented
-    # anywhere we could check, so a few likely spellings are tried; unknown ones read as nothing.
+    # anywhere we could check, so a few likely spellings are tried, until one gives a diameter (BRIDGE_SPEC
+    # fallbacks); unknown ones read as nothing.
     ["tool_dia_%d" % i, "p", name] for i, name in enumerate(TNG_TOOL_DIAMETER_PARAMS)
 ] + [
     ["coordsys", "p", "_coordsys_name"], ["units", "p", "_units"],
@@ -56,9 +57,31 @@ _ITEMS = [
     ["file", "p", "_prog_file"], ["time_to_end", "p", "_progress_timetoend"],
 ] + [["lim_%s%s" % (a, d), "p", "_motorlimit_%s%s" % (a, d)] for a in "xyz" for d in "np"]
 
+# Reading less. Every read is a call inside TNG's own process, 5 times a second, so what derive_state would not use
+# or what hardly ever changes is read less. Both extras are ignored by a bridge that doesn't know them (an older
+# one reads everything every time), and the spec's id covers them.
+#  fallbacks: key -> [[primary key, how to tell it is usable], ...]. The bridge skips reading `key` (it sends null)
+#    when one of those primaries is usable, as derive_state would not look at `key` then. Modes (the same tests
+#    derive_state makes): list = a non-empty list, num = a non-zero number, text = not empty, dia = a number
+#    above 0 and below 1000. A primary must come before the key in _ITEMS.
+#  periods: key -> read it only every N rounds (5 per second), the last value is sent in between. Only for what
+#    changes when TNG's configuration is edited: the machine's travel. Units and the coordinate system change
+#    with G20/G21 and G54-G59 inside a program, so they stay at every round.
+_FALLBACKS = {
+    "x": [["work", "list"]], "y": [["work", "list"]], "z": [["work", "list"]],
+    "mx": [["machine", "list"]], "my": [["machine", "list"]], "mz": [["machine", "list"]],
+    "speed_p": [["speed", "num"]], "spindle_p": [["spindle", "num"]],
+    "tool_sel": [["tool", "num"]], "coordsys_num": [["coordsys", "text"]],
+}
+_FALLBACKS.update({"tool_dia_%d" % i: [["tool_dia_%d" % j, "dia"] for j in range(i)]
+                   for i in range(1, len(TNG_TOOL_DIAMETER_PARAMS))})
+LIMIT_PERIOD = 25   # rounds: 5 s
+
 BRIDGE_SPEC = {
     "items": _ITEMS,
     "program_key": "file",                          # value holding the loaded program's path
+    "fallbacks": _FALLBACKS,
+    "periods": {item[0]: LIMIT_PERIOD for item in _ITEMS if item[0].startswith("lim_")},
 }
 BRIDGE_SPEC["id"] = hashlib.sha1(json.dumps(BRIDGE_SPEC, sort_keys=True).encode()).hexdigest()[:12]
 
@@ -117,22 +140,23 @@ class Hub:
         self.cond = threading.Condition()
         self.state = {}
         self.state_seq = 0
-        self.last_update = 0.0
-        self.last_state_time = 0.0
+        self.last_update = 0.0       # time.time() of the last state update, for display only
+        self.last_state_mono = None  # time.monotonic() of it: every online check and gap uses this (the Pi's clock
+                                     # steps at NTP sync); None until the bridge first reported
         self.program = {"id": "", "name": "", "text": ""}
-        self.commands = []   # (queued_at, command) waiting for the bridge
+        self.commands = []   # (queued_at, command) waiting for the bridge; queued_at is time.monotonic()
         self.results = {}    # command id -> {"ok": bool, "message": str}
         self.next_cmd_id = 1
         self.console = deque(maxlen=CONSOLE_LINES)
         self.console_seq = 0
-        self.cmd_info = {}   # command id -> (queued_at, description), for the log
+        self.cmd_info = {}   # command id -> (queued_at (monotonic), description), for the log
         self.bridge_updates = 0
-        self.offline_since = None
+        self.offline_since = None    # time.monotonic() of the last update before the bridge went offline
         self.job_started = None      # time.time() when the running job started (None when no job runs)
         self.run_since = None        # time.time() when _hw_run last went on (a job, or homing, a jog, MDI...)
         self.run_low_line = None     # lowest program line seen since then
         self.run_late = False        # that run was already going when the server first heard from TNG
-        self._hook_failed = {}       # hook name -> when its failure was last logged (see _run_hook)
+        self._hook_failed = {}       # hook name -> time.monotonic() its failure was last logged (see _run_hook)
         self._tuning_q = None        # feeds-log updates for the worker thread (started by _tuning_later)
 
     # ----- machine commands: browser -> server -> bridge (in its /api/state reply) -----
@@ -141,16 +165,17 @@ class Hub:
         with self.cond:
             cmd = dict(cmd, id=self.next_cmd_id)
             self.next_cmd_id += 1
-            self.commands.insert(0 if first else len(self.commands), (time.time(), cmd))
+            now = time.monotonic()
+            self.commands.insert(0 if first else len(self.commands), (now, cmd))
             desc = cmd.get("f") or cmd.get("name") or cmd.get("op")
-            self.cmd_info[cmd["id"]] = (time.time(), desc)
+            self.cmd_info[cmd["id"]] = (now, desc)
             log_bridge.debug("command #%d queued: %s %s", cmd["id"], cmd.get("op"), desc)
             return cmd["id"]
 
     def take_commands(self):
         """Hand the fresh commands to the bridge; expire the stale ones."""
         with self.cond:
-            now = time.time()
+            now = time.monotonic()
             fresh = []
             expired = False
             for queued_at, cmd in self.commands:
@@ -183,7 +208,7 @@ class Hub:
                                              "value": r.get("value")}
                     stored = True
                     queued_at, desc = self.cmd_info.pop(r["id"], (None, "?"))
-                    took = " in %d ms" % ((time.time() - queued_at) * 1000) if queued_at else ""
+                    took = " in %d ms" % ((time.monotonic() - queued_at) * 1000) if queued_at else ""
                     (log_bridge.debug if r.get("ok") else log_bridge.warning)(
                         "command #%s (%s) %s%s%s", r["id"], desc, "ok" if r.get("ok") else "FAILED", took,
                         (": " + str(r.get("message"))) if r.get("message") else "")
@@ -192,16 +217,16 @@ class Hub:
 
     def wait_result(self, cmd_id):
         """Block until the bridge answered command `cmd_id`, it expired or COMMAND_WAIT ran out; returns the result."""
-        end = time.time() + COMMAND_WAIT
+        end = time.monotonic() + COMMAND_WAIT
         with self.cond:
             while cmd_id not in self.results:
                 for queued_at, cmd in self.commands:
-                    if cmd["id"] == cmd_id and time.time() - queued_at > COMMAND_TTL:
+                    if cmd["id"] == cmd_id and time.monotonic() - queued_at > COMMAND_TTL:
                         self.commands.remove((queued_at, cmd))
                         self.cmd_info.pop(cmd_id, None)
                         log_bridge.warning("command #%d dropped: the bridge is not responding", cmd_id)
                         return {"ok": False, "message": "TNG bridge is not responding - command dropped"}
-                remaining = end - time.time()
+                remaining = end - time.monotonic()
                 if remaining <= 0:
                     log_bridge.warning("command #%d: no answer from TNG within %.0f s", cmd_id, COMMAND_WAIT)
                     self.cmd_info.pop(cmd_id, None)
@@ -267,8 +292,9 @@ class Hub:
         try:
             hook(*args)
         except Exception:
-            name, now = getattr(hook, "__qualname__", repr(hook)), time.time()
-            if now - self._hook_failed.get(name, 0.0) >= 60:
+            name, now = getattr(hook, "__qualname__", repr(hook)), time.monotonic()
+            last = self._hook_failed.get(name)
+            if last is None or now - last >= 60:
                 self._hook_failed[name] = now
                 log_bridge.exception("state hook %s failed (logged once a minute while it keeps failing)", name)
 
@@ -338,27 +364,29 @@ class Hub:
             if state.get("running") != was_running and self.state:
                 log_machine.debug("_hw_run %s at line %s of %s", "on" if state.get("running") else "off",
                                   state.get("line"), state.get("line_count"))
-            gap = time.time() - self.last_state_time
-            was_online = time.time() - self.last_update < BRIDGE_TIMEOUT
+            now = time.monotonic()
+            gap = float("inf") if self.last_state_mono is None else now - self.last_state_mono
+            was_online = gap < BRIDGE_TIMEOUT
             if source and gap >= BRIDGE_TIMEOUT:
-                if self.offline_since:
+                if self.offline_since is not None:
                     log_bridge.info("connected from %s (protocol %s) after %.0f s offline",
-                                    source, state.get("bridge_protocol"), time.time() - self.offline_since)
+                                    source, state.get("bridge_protocol"), now - self.offline_since)
                 else:
                     log_bridge.info("connected from %s (protocol %s)", source, state.get("bridge_protocol"))
                 self.offline_since = None
                 self.log("ok", "TNG bridge connected")
-            else:
-                if source and gap > BRIDGE_GAP_WARN:
-                    log_bridge.warning("no update from the bridge for %.1f s (TNG busy, or the Pi overloaded?)", gap)
-                if self.state:
-                    self._run_hook(self._log_changes, self.state, state)
+            elif source and gap > BRIDGE_GAP_WARN:
+                log_bridge.warning("no update from the bridge for %.1f s (TNG busy, or the Pi overloaded?)", gap)
+            # Also after a reconnect: an E-stop or a job end that happened while the bridge was away is news
+            # (a program that changed meanwhile is logged only if its file differs, as always)
+            if self.state:
+                self._run_hook(self._log_changes, self.state, state)
             if app.NOTIFY:  # also after a reconnect, so a job that ended meanwhile is noticed
                 self._run_hook(app.NOTIFY.on_state, self.state, state)
             for hook in routes.STATE_HOOKS:   # history, maintenance... (observatory/routes.py)
                 self._run_hook(hook, self.state, state)
             self.bridge_updates += 1
-            self.last_state_time = time.time()
+            self.last_state_mono = now
             # The live streams only need waking when what they send changed (the bridge posts 5 times a second,
             # mostly the same); they also look every second, which catches the bridge going offline
             if state != self.state or not was_online:
@@ -367,12 +395,15 @@ class Hub:
             self.last_update = time.time()
             self.cond.notify_all()
 
+    def _online(self):
+        """Has the bridge sent a state update within BRIDGE_TIMEOUT? (the caller holds self.cond)"""
+        return self.last_state_mono is not None and time.monotonic() - self.last_state_mono < BRIDGE_TIMEOUT
+
     def set_program(self, name, text):
         """Remember the program TNG has loaded (name and G code) for the dashboard's viewer."""
         pid = hashlib.sha1((name + "\0" + text).encode("utf-8", "replace")).hexdigest()[:16]
         with self.cond:
             self.program = {"id": pid, "name": name, "text": text}
-            self.last_update = time.time()
             self.state_seq += 1   # program_id is in the dashboard's state: the live streams send it now
             self.cond.notify_all()
         return pid
@@ -382,7 +413,7 @@ class Hub:
         snapshot() also builds every feature's fields: it is for /api/state, the live streams, MQTT and the log."""
         with self.cond:
             s = dict(self.state)
-            s["bridge_online"] = (time.time() - self.last_update) < BRIDGE_TIMEOUT
+            s["bridge_online"] = self._online()
             return s
 
     def snapshot(self):
@@ -391,7 +422,7 @@ class Hub:
             s = dict(self.state)
             s["program_id"] = self.program["id"]
             s["program_name"] = self.program["name"]
-            s["bridge_online"] = (time.time() - self.last_update) < BRIDGE_TIMEOUT
+            s["bridge_online"] = self._online()
             s["server_time"] = time.time()
             s["job_started"] = self.job_started
             seq = self.state_seq
@@ -421,15 +452,17 @@ class Hub:
 
 def watch_bridge():
     """Note in the console when the bridge stops sending (connecting is logged in set_state)."""
-    online = False
-    while True:
-        time.sleep(1.0)
+    online = [False]
+
+    def check():
         with app.HUB.cond:
-            now_online = app.HUB.last_state_time > 0 and time.time() - app.HUB.last_state_time < BRIDGE_TIMEOUT
-        if online and not now_online:
-            with app.HUB.cond:
-                app.HUB.offline_since = app.HUB.last_state_time
+            now_online = app.HUB._online()
+            if online[0] and not now_online:
+                app.HUB.offline_since = app.HUB.last_state_mono
+        if online[0] and not now_online:
             app.HUB.log("warn", "TNG bridge lost - no updates for %d s" % BRIDGE_TIMEOUT)
             if app.NOTIFY and app.HUB.state.get("job"):
                 app.NOTIFY.event("bridge_lost")
-        online = now_online
+        online[0] = now_online
+
+    run_loop("watch-bridge", check, 1.0, log=log_bridge, first_wait=1.0)

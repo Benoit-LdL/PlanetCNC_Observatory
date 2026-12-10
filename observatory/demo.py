@@ -1,5 +1,6 @@
 """Demo mode (server.py --demo, and dev/run.py): a simulated machine running a generated program, or one
-loaded from the dashboard, answering the commands the bridge would."""
+loaded from the dashboard, answering the commands the bridge would. It reports what the bridge would read from
+TNG (the keys of BRIDGE_SPEC), turned into the dashboard's state by derive_state, every 0.2 s as the bridge does."""
 
 import math
 import os
@@ -7,7 +8,9 @@ import threading
 import time
 
 from observatory import app, routes
-from observatory.bridge import OPEN_PROTOCOL
+from observatory.app import CONFIG
+from observatory.bridge import OPEN_PROTOCOL, derive_state
+from observatory.logs import log_machine, run_loop
 
 
 def demo_program():
@@ -92,42 +95,42 @@ DEMO_ESTOP = threading.Event()   # the dashboard's E-stop in demo mode
 DEMO = {"path": "C:/CNC/demo_part.nc", "text": "", "hold": False, "own": True}
 DEMO_START = threading.Event()
 DEMO_ESTOP_HOLD = 8.0            # seconds before the simulated operator releases it "at the machine"
+DEMO_INTERVAL = 0.2              # seconds between updates: the bridge's INTERVAL
 
 
 def demo_commands():
     """Answer the server's requests (reads, E-stop) in demo mode."""
-    while True:
-        time.sleep(0.2)
-        results = []
-        for c in app.HUB.take_commands():
-            if c.get("op") == "estop":
-                DEMO_ESTOP.set()
-                results.append({"id": c["id"], "ok": True, "message": "E-stop engaged (demo)"})
-            elif c.get("op") == "open":
-                # As TNG: the program is loaded and the machine waits with it, until it is started
-                try:
-                    with open(c.get("path") or "", encoding="utf-8", errors="replace") as f:
-                        text = f.read()
-                except OSError as e:
-                    results.append({"id": c["id"], "ok": False, "message": "demo: cannot read it: %s" % e})
-                    continue
-                DEMO.update(path=c["path"], text=text, hold=True, own=False)
-                app.HUB.set_program(c["path"], text)
-                results.append({"id": c["id"], "ok": True, "message": "loaded (demo)"})
-            else:
-                results.append({"id": c["id"], "ok": True, "message": "demo: %s accepted" % c.get("op")})
-        app.HUB.add_results(results)
+    run_loop("demo-commands", _demo_answer, DEMO_INTERVAL, log=log_machine, first_wait=DEMO_INTERVAL)
+
+
+def _demo_answer():
+    results = []
+    for c in app.HUB.take_commands():
+        if c.get("op") == "estop":
+            DEMO_ESTOP.set()
+            results.append({"id": c["id"], "ok": True, "message": "E-stop engaged (demo)"})
+        elif c.get("op") == "open":
+            # As TNG: the program is loaded and the machine waits with it, until it is started
+            try:
+                with open(c.get("path") or "", encoding="utf-8", errors="replace") as f:
+                    text = f.read()
+            except OSError as e:
+                results.append({"id": c["id"], "ok": False, "message": "demo: cannot read it: %s" % e})
+                continue
+            DEMO.update(path=c["path"], text=text, hold=True, own=False)
+            app.HUB.set_program(c["path"], text)
+            results.append({"id": c["id"], "ok": True, "message": "loaded (demo)"})
+        else:
+            results.append({"id": c["id"], "ok": True, "message": "demo: %s accepted" % c.get("op")})
+    app.HUB.add_results(results)
 
 
 def demo_estop(pos, line_no, line_count):
     """Hold the demo machine in E-stop for a while, as if someone then released it at the machine."""
-    end = time.time() + DEMO_ESTOP_HOLD
-    while time.time() < end:
-        app.HUB.set_state({"work": pos + [0.0] * 6, "machine": demo_machine(pos),
-                       "line": line_no, "line_count": line_count, "feed": 0.0, "spindle": 0.0, "tool": 1,
-                       "units": "mm", "coordsys": "G54", "running": False, "paused": False, "estop": True,
-                       "idle": False, "limits": DEMO_LIMITS, "file": DEMO["path"], "bridge_protocol": OPEN_PROTOCOL})
-        time.sleep(0.1)
+    end = time.monotonic() + DEMO_ESTOP_HOLD
+    while time.monotonic() < end:
+        demo_report(pos, line_no, line_count, estop=True)
+        time.sleep(DEMO_INTERVAL)
     DEMO_ESTOP.clear()
 
 
@@ -148,12 +151,29 @@ def demo_own():
     app.HUB.set_program(DEMO["path"], text)
 
 
+def demo_values(pos, line, line_count, running=False, estop=False, feed=0.0, spindle=0.0):
+    """What the bridge would read from TNG for the simulated machine: raw values keyed as BRIDGE_SPEC."""
+    values = {
+        "work": pos + [0.0] * 6, "machine": demo_machine(pos),
+        "linenum": line - CONFIG.line_offset, "prog_line": line - CONFIG.line_offset, "line_count": line_count,
+        "speed": feed, "spindle": spindle, "tool": 1, "units": 21, "coordsys": "G54",
+        "run": int(running), "pause": 0, "estop": int(estop), "idle": int(not running and not estop),
+        "file": DEMO["path"],
+    }
+    for k, a in enumerate("xyz"):
+        values["lim_%sn" % a], values["lim_%sp" % a] = DEMO_LIMITS["min"][k], DEMO_LIMITS["max"][k]
+    return values
+
+
+def demo_report(pos, line, line_count, **kw):
+    """The simulated machine's state update: the values through derive_state, as /api/state does for the bridge."""
+    state = derive_state(demo_values(pos, line, line_count, **kw))
+    state["bridge_protocol"] = OPEN_PROTOCOL
+    app.HUB.set_state(state)
+
+
 def demo_idle(pos, line, line_count):
-    app.HUB.set_state({"work": pos + [0.0] * 6, "machine": demo_machine(pos),
-                   "line": line, "line_count": line_count, "feed": 0.0,
-                   "spindle": 0.0, "tool": 1, "units": "mm", "coordsys": "G54",
-                   "running": False, "paused": False, "estop": False, "idle": True,
-                   "limits": DEMO_LIMITS, "file": DEMO["path"], "bridge_protocol": OPEN_PROTOCOL})
+    demo_report(pos, line, line_count)
 
 
 def run_demo(idle=False):
@@ -164,6 +184,11 @@ def run_demo(idle=False):
     DEMO_RUNNING = True
     demo_own()
     DEMO["hold"] = idle
+    # An error in the simulation is logged and the machine starts over at its home position
+    run_loop("demo", _demo_machine, 1.0, log=log_machine)
+
+
+def _demo_machine():
     pos, line = [0.0, 0.0, 25.0], 0
     while True:
         text = DEMO["text"]
@@ -173,7 +198,7 @@ def run_demo(idle=False):
             if DEMO_ESTOP.is_set():
                 demo_estop(pos, line, len(text.splitlines()))
             demo_idle(pos, line, len(text.splitlines()))
-            time.sleep(0.1)
+            time.sleep(DEMO_INTERVAL)
         DEMO_START.clear()
         DEMO["hold"] = False
         text = DEMO["text"]
@@ -181,7 +206,6 @@ def run_demo(idle=False):
         line_count = len(text.splitlines())
         if DEMO["own"]:
             pos = [0.0, 0.0, 25.0]
-        start = time.time()
         line = 0
         for line_no, x, y, z, rapid in moves:
             if DEMO_ESTOP.is_set():
@@ -191,23 +215,15 @@ def run_demo(idle=False):
                 break
             feed = 5000.0 if rapid else 1500.0
             dist = math.dist(pos, (x, y, z))
-            steps = max(1, int(dist / (feed / 60.0) / 0.1))
+            steps = max(1, int(dist / (feed / 60.0) / DEMO_INTERVAL))
             p, target = pos, [x, y, z]
             for i in range(1, steps + 1):
                 if DEMO_ESTOP.is_set() or DEMO["hold"] or DEMO["text"] is not text:
                     target = p  # stopped mid-move: the next round sees why
                     break
                 p = [pos[k] + ((x, y, z)[k] - pos[k]) * i / steps for k in range(3)]
-                app.HUB.set_state({
-                    "work": p + [0.0] * 6,
-                    "machine": demo_machine(p),
-                    "line": line_no, "line_count": line_count,
-                    "feed": feed, "spindle": 12000.0, "tool": 1, "units": "mm",
-                    "coordsys": "G54", "running": True, "paused": False, "limits": DEMO_LIMITS,
-                    "estop": False, "idle": False, "file": DEMO["path"],
-                    "elapsed": time.time() - start, "time_to_end": None, "bridge_protocol": OPEN_PROTOCOL,
-                })
-                time.sleep(0.1)
+                demo_report(p, line_no, line_count, running=True, feed=feed, spindle=12000.0)
+                time.sleep(DEMO_INTERVAL)
             pos, line = target, line_no
         else:
             line = line_count
@@ -216,14 +232,14 @@ def run_demo(idle=False):
         if not DEMO["own"]:
             DEMO["hold"] = True      # a loaded program runs once, then waits to be started again
             continue
-        for _ in range(30):          # the demo part: idle a few seconds between runs
+        for _ in range(int(3 / DEMO_INTERVAL)):   # the demo part: idle a few seconds between runs
             if DEMO["hold"] or DEMO["text"] is not text:
                 break
             if DEMO_ESTOP.is_set():
                 demo_estop(pos, line_count, line_count)
                 break
             demo_idle(pos, line_count, line_count)
-            time.sleep(0.1)
+            time.sleep(DEMO_INTERVAL)
 
 
 def _api_dev_page(h):

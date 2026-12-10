@@ -12,7 +12,7 @@ import threading
 import time
 
 from observatory import app
-from observatory.util import fmt_duration, read_text
+from observatory.util import fmt_duration, read_text, to_float
 
 
 LOG_FORMAT = "%(asctime)s.%(msecs)03d %(levelname)-7s %(name)-14s %(message)s"
@@ -38,6 +38,33 @@ log_timelapse = LOG.getChild("timelapse")   # "pcnc.timelapse" is 14 characters:
 log_mqtt = LOG.getChild("mqtt")
 log_air = LOG.getChild("air")
 log_shop = LOG.getChild("shop")
+
+
+LOOP_LOG_EVERY = 60   # a loop that keeps failing is logged this often (s), not on every round
+
+
+def run_loop(name, step, every, log=None, first_wait=0.0):
+    """Call step() every `every` seconds on this thread, forever. An exception is logged with its traceback
+    (at most once a minute while it keeps failing) and the loop goes on: one bad round must not end it for good."""
+    if first_wait:
+        time.sleep(first_wait)
+    failed = None
+    while True:
+        try:
+            step()
+        except Exception:
+            now = time.monotonic()
+            if failed is None or now - failed >= LOOP_LOG_EVERY:
+                failed = now
+                (log or LOG).exception("background loop %s failed (logged once a minute while it keeps failing)", name)
+        time.sleep(every)
+
+
+def start_loop(name, step, every, log=None, first_wait=0.0):
+    """run_loop on a new daemon thread called `name` (so a crash log or a thread dump says which loop it is)."""
+    thread = threading.Thread(target=run_loop, args=(name, step, every, log, first_wait), name=name, daemon=True)
+    thread.start()
+    return thread
 
 
 class LogManager:
@@ -80,7 +107,7 @@ class LogManager:
             exc_info=(a.exc_type, a.exc_value, a.exc_traceback))
         sys.excepthook = lambda t, v, tb: LOG.critical("unexpected error", exc_info=(t, v, tb))
         if self.dir:
-            threading.Thread(target=self._cleanup_loop, name="log-cleanup", daemon=True).start()
+            start_loop("log-cleanup", self._cleanup_step, LOG_CLEANUP_EVERY, log=LOG)
 
     def set_debug(self, on):
         # The logger's own level too: with debug off the many log_http.debug calls then build no LogRecord at all
@@ -139,13 +166,8 @@ class LogManager:
                         LOG_MIN_FREE_DISK // 2**20)
         self.low_disk_reported = low_disk
 
-    def _cleanup_loop(self):
-        while True:
-            try:
-                self.cleanup()
-            except Exception:
-                LOG.exception("log cleanup failed")
-            time.sleep(LOG_CLEANUP_EVERY)
+    def _cleanup_step(self):
+        self.cleanup()
 
 
 LOGS = LogManager()
@@ -178,18 +200,18 @@ STREAMS = Streams()
 def heartbeat():
     """A status line every few minutes: where the job stood and how the server was doing,
     for reconstructing what happened before a problem."""
-    last = (time.time(), app.HUB.bridge_updates)
-    while True:
-        time.sleep(HEARTBEAT_EVERY)
-        now, updates = time.time(), app.HUB.bridge_updates
-        rate = (updates - last[1]) / (now - last[0])
-        last = (now, updates)
+    last = [time.monotonic(), app.HUB.bridge_updates]
+
+    def status():
+        now, updates = time.monotonic(), app.HUB.bridge_updates
+        rate = (updates - last[1]) / max(now - last[0], 0.001)
+        last[:] = [now, updates]
         seq, s = app.HUB.snapshot()
         parts = ["bridge %s (%.1f updates/s)" % ("online" if s["bridge_online"] else "OFFLINE", rate)]
         if s.get("job"):
             total = s.get("line_count") or 0
             parts.append("job line %s/%s (%.0f %%)%s" % (
-                s.get("line"), total or "?", 100.0 * s.get("line", 0) / total if total else 0,
+                s.get("line"), total or "?", 100.0 * to_float(s.get("line")) / total if total else 0,
                 ", %s left" % fmt_duration(s["time_to_end"]) if (s.get("time_to_end") or -1) >= 0 else ""))
         else:
             parts.append("no job running")
@@ -204,3 +226,5 @@ def heartbeat():
         if sysinfo.get("temp") is not None:
             parts.append("%.0f \u00b0C" % sysinfo["temp"])
         log_system.info("status: " + ", ".join(parts))
+
+    run_loop("heartbeat", status, HEARTBEAT_EVERY, log=log_system, first_wait=HEARTBEAT_EVERY)

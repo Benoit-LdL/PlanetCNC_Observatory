@@ -19,7 +19,7 @@ from collections import deque
 from observatory import app
 from observatory.app import APP_DIR, DATA_DIR, DEV_MODE
 from observatory.bridge import BRIDGE_PROTOCOL
-from observatory.logs import log_system, log_update
+from observatory.logs import log_system, log_update, start_loop
 from observatory.settings import SETTINGS, TNG_PROFILE
 from observatory.util import html_escape, lan_address, read_text
 
@@ -65,7 +65,7 @@ class OsPackages:
         self.job = None   # the running or last upgrade: {running, started, ended, exit, output, seq, who}; seq counts the output lines, so a page can tell it has not changed
         self.check_lock = threading.Lock()   # one apt-get update at a time, see check()
         self.stray = None   # an apt-get update that outlived its time limit and is left to finish
-        threading.Thread(target=self._auto_check, name="os-check", daemon=True).start()
+        start_loop("os-check", self._auto_check, OS_CHECK_EVERY, log=log_update, first_wait=30)
 
     @staticmethod
     def available():
@@ -203,14 +203,8 @@ class OsPackages:
             app.HUB.log("warn", "The Pi needs a reboot to finish the OS upgrade")
 
     def _auto_check(self):
-        time.sleep(30)
-        while True:
-            if not app.HUB.machine().get("running") and not (self.job and self.job["running"]):
-                try:
-                    self.check()
-                except Exception:
-                    log_update.exception("OS package check failed")
-            time.sleep(OS_CHECK_EVERY)
+        if not app.HUB.machine().get("running") and not (self.job and self.job["running"]):
+            self.check()
 
 
 SEEN_FILE = (os.path.join(DATA_DIR, ".pcnc_seen") if DEV_MODE      # the version and boot seen at the last start

@@ -65,6 +65,10 @@ SLOW_LOOP = 1.0       # an update round taking longer than this (s) is logged
 PROGRAM_RETRY = 5.0   # seconds to wait after a failed program upload before trying it again
 LOG_KEEP = 300        # log lines kept while the server can't be reached
 
+# Intervals in this file (the update rhythm, retries, "s without connection") use time.monotonic(): the Pi
+# has no clock of its own and its time steps when the network time arrives. time.time() is only for the
+# time stamps of log lines.
+
 LOG_LINES = deque(maxlen=LOG_KEEP)   # sent to the server with the next update
 log_dropped = [0]
 
@@ -230,9 +234,50 @@ def read_item(kind, name):
     return None
 
 
+def satisfied(value, mode):
+    """Is `value` one the server's derive_state would use (so a fallback for it needn't be read)?
+    The tests are those of derive_state (observatory/bridge.py)."""
+    if mode == "list":
+        return isinstance(value, list) and bool(value)
+    if mode == "text":
+        return bool(value)
+    try:
+        number = float(value)
+    except (TypeError, ValueError, OverflowError):
+        return False
+    if number - number != 0:   # NaN or infinity: derive_state counts those as 0
+        return False
+    return 0 < number < 1000 if mode == "dia" else number != 0
+
+
+READ_STATE = {"spec": None, "round": 0, "last": {}}   # the rounds of this spec, and the values read last
+
+
 def read_values(spec):
-    """Read every item of the server's spec: {key: value}."""
-    return {key: read_item(kind, name) for key, kind, name in spec.get("items", [])}
+    """Read the items of the server's spec: {key: value}. What the spec calls a fallback is not read while the
+    value it stands in for is usable (sent as null), and what it gives a period is read only every that many
+    rounds (the last value is sent in between); a spec without these reads everything every time."""
+    fallbacks = spec.get("fallbacks") or {}
+    periods = spec.get("periods") or {}
+    state = READ_STATE
+    if state["spec"] != spec.get("id"):
+        state["spec"], state["round"], state["last"] = spec.get("id"), 0, {}
+    rnd, last = state["round"], state["last"]
+    state["round"] = rnd + 1
+    values = {}
+    for key, kind, name in spec.get("items", []):
+        try:
+            period = periods.get(key)
+            if period and last.get(key) is not None and rnd % period:
+                values[key] = last[key]
+                continue
+            if any(satisfied(values.get(primary), mode) for primary, mode in fallbacks.get(key, ())):
+                values[key] = None
+                continue
+        except Exception:
+            pass   # a spec this bridge doesn't understand: read the item as always
+        values[key] = last[key] = read_item(kind, name)
+    return values
 
 
 # ---------------- requests from the server ----------------
@@ -392,36 +437,36 @@ def main():
     backoff = INTERVAL
     last_error = None  # only print when the situation changes, not on every retry
     results = []       # answers to commands, sent with the next update
-    last_ok = time.time()
+    last_ok = time.monotonic()
     offline_since = None
     while True:
-        started = time.time()
+        started = time.monotonic()
         timing = {}
         lines = []
         try:
             values = read_values(spec)
-            timing["read TNG"] = time.time() - started
+            timing["read TNG"] = time.monotonic() - started
             path = str(values.get(spec.get("program_key")) or "")
             sync_program = bool(spec)   # the first round has no spec yet, so nothing was read
 
-            t0 = time.time()
+            t0 = time.monotonic()
             lines = take_log()
             reply = post("/api/state", {"protocol": PROTOCOL, "spec_id": spec.get("id"),
                                         "values": values, "results": results, "log": lines})
             lines = []
-            timing["send update"] = time.time() - t0
+            timing["send update"] = time.monotonic() - t0
             results = []
             if reply.get("spec"):
                 spec = reply["spec"]
                 log("info", "received reading spec %s (%d items)" % (spec.get("id"), len(spec.get("items", []))))
             for cmd in reply.get("commands") or []:
-                t0 = time.time()
+                t0 = time.monotonic()
                 try:
                     ok, msg, value = run_command(cmd)
                 except Exception as e:
                     ok, msg, value = False, "%s: %s" % (type(e).__name__, e), None
                     log("error", "command #%s %s crashed:\n%s" % (cmd.get("id"), cmd.get("op"), traceback.format_exc()))
-                took = time.time() - t0
+                took = time.monotonic() - t0
                 timing["command #%s" % cmd.get("id")] = took
                 if cmd.get("op") != "call" or not ok:
                     log("info" if ok else "warn", "command #%s %s %s %s in %.2f s - %s" % (
@@ -434,39 +479,39 @@ def main():
                 sent_sig = None  # server restarted / lost the program: resend it
             if last_error != "":
                 log("info", "connected to %s%s" % (SERVER_URL, " after %.0f s without connection" % (
-                    time.time() - offline_since) if offline_since else ""), show=True)
+                    time.monotonic() - offline_since) if offline_since else ""), show=True)
                 last_error = ""
                 offline_since = None
-            gap = time.time() - last_ok
+            gap = time.monotonic() - last_ok
             if gap > 2.0:
                 log("warn", "%.1f s since the previous update reached the server" % gap)
-            last_ok = time.time()
+            last_ok = time.monotonic()
             backoff = 0.02 if results else INTERVAL  # report command results right away
             wake = started + backoff  # a steady rate: the next round starts INTERVAL after this one did
 
             # Keep the server's copy of the loaded program up to date. This comes after the update and the
             # commands, so a slow upload never holds those back, and an upload that fails is retried a little
             # later without stopping the updates. (A server that restarted is noticed through its program_id.)
-            if sync_program and time.time() >= program_retry:
+            if sync_program and time.monotonic() >= program_retry:
                 sig = file_signature(path)
                 if sig != sent_sig or not server_pid:
-                    t0 = time.time()
+                    t0 = time.monotonic()
                     try:
                         if path and not os.path.isfile(path):
                             log("warn", "loaded program %s not found on disk" % path)
                         text = read_program_file(path)
                         server_pid = post("/api/program", {"name": path, "text": text}, timeout=30.0).get("program_id")
                     except Exception as e:
-                        program_retry = time.time() + PROGRAM_RETRY
+                        program_retry = time.monotonic() + PROGRAM_RETRY
                         problem = "could not send the loaded program to the server: " + describe_error(e)
                         if problem != program_problem:   # once, not on every retry
                             log("warn", problem + " (retrying)")
                             program_problem = problem
                     else:
                         sent_sig, program_problem = sig, None
-                        timing["send program"] = time.time() - t0
+                        timing["send program"] = time.monotonic() - t0
                         log("info", "sent program %s (%.0f KB) in %.1f s" % (path or "(none)", len(text) / 1024,
-                                                                              time.time() - t0))
+                                                                              time.monotonic() - t0))
         except Exception as e:
             put_back_log(lines)  # not delivered: try again with the next update
             # Keep trying, slowly. Report the reason once so problems are visible in TNG.
@@ -476,12 +521,12 @@ def main():
                 log("error" if unexpected else "warn", msg + " (retrying)" + (
                     "\n" + traceback.format_exc() if unexpected else ""))
                 last_error = msg
-                offline_since = offline_since or time.time()
+                offline_since = offline_since or time.monotonic()
             # sent_sig stays: a failed round doesn't mean the server lost the program (a restart shows in its program_id)
             backoff = min(backoff * 2, 5.0)
-            wake = time.time() + backoff  # after a failure wait the full time
+            wake = time.monotonic() + backoff  # after a failure wait the full time
 
-        took = time.time() - started
+        took = time.monotonic() - started
         if took > SLOW_LOOP and not last_error:
             log("warn", "slow update round: %.1f s (%s)" % (took, ", ".join(
                 "%s %.2f s" % (k, v) for k, v in timing.items())))
@@ -499,8 +544,8 @@ def main():
             if load_settings(settings_file):
                 log("info", "settings changed: server %s%s" % (SERVER_URL, ", with a token" if TOKEN else ""), show=True)
                 spec, sent_sig, server_pid, program_retry = {}, None, None, 0.0  # perhaps another server: start over
-                last_error, wake = None, time.time()
-        time.sleep(max(0.0, wake - time.time()))
+                last_error, wake = None, time.monotonic()
+        time.sleep(max(0.0, wake - time.monotonic()))
 
 
 _outcome = main()

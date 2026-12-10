@@ -8,7 +8,7 @@ import threading
 import time
 
 from observatory.app import APP_DIR
-from observatory.logs import log_update
+from observatory.logs import log_update, start_loop
 
 
 UPDATE_SCRIPT = os.path.join(APP_DIR, "update.sh")
@@ -26,7 +26,7 @@ class Updater:
         self.info = {"git": True, "checked": None, "error": ""}
         self.busy = False
         self.check_lock = threading.Lock()   # one GitHub check at a time, see check()
-        threading.Thread(target=self._auto_check, name="update-check", daemon=True).start()
+        start_loop("update-check", self.check, UPDATE_CHECK_EVERY, log=log_update, first_wait=20)
 
     @staticmethod
     def available():
@@ -143,15 +143,6 @@ class Updater:
             "%s (exit code %d): %s", action, r.returncode, output.replace("\n", " | "))
         return {"ok": r.returncode == 0, "message": output.splitlines()[-1] if output else "",
                 "output": output, "restarting": restarting}
-
-    def _auto_check(self):
-        time.sleep(20)
-        while True:
-            try:
-                self.check()
-            except Exception:
-                log_update.exception("update check failed")
-            time.sleep(UPDATE_CHECK_EVERY)
 
 
 def github_web_url(remote):
