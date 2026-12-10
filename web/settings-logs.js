@@ -25,8 +25,8 @@ async function logsShow() {
   view.hidden = false;
   view.textContent = 'Loading…';
   try {
-    const r = await fetch('/api/logs/tail?lines=400&level=' + $('logFilter').value, { cache: 'no-store' });
-    view.textContent = (await r.text()) || '(nothing yet)';
+    const r = await fetch('/api/logs/tail?lines=400&level=' + encodeURIComponent($('logFilter').value), { cache: 'no-store' });
+    view.textContent = r.ok ? (await r.text()) || '(nothing yet)' : `Could not read the log (HTTP ${r.status})`;
   } catch {
     view.textContent = UNREACHABLE;
   }

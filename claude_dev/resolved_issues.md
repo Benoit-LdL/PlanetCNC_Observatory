@@ -2163,3 +2163,27 @@ Everything else is escaped.
   - Impact: A wall tablet showing /camera all day downloads about 140 MB/day of unused state; every poll also builds a full snapshot on the Pi. In dev mode the Viewers list shows a phantom extra browser.
   - Fix: Add GET /api/state?only=cameras,machine_name (filter the snapshot keys, build only the routes.STATE fields asked for) and use it in camera.html. Make dev/machine.html send ?v=dev-machine&p=, and make VIEWERS ignore page 'dev'. Or add ?quiet=1 so a poll doesn't count as a viewer.
   - ID: `cross-js-api/10-pages-poll-whole-snapshot`
+- [x] **The 746-byte top-bar markup is copied identically into 6 HTML pages, and its E-stop button has no type** `cleanup` · low · effort S
+  - Resolution (2026-12-10): the top bar is no longer copied into 6 pages: each has an empty <header class="topbar" id="topbar"> that topbar-boot.js fills before first paint, and the E-stop now has type="button" everywhere. Headless Chrome: element positions on all six pages identical to before (only the E-stop type changed). From the merged settings-system-ui/24 item also done: trailing spaces in settings.html, osWasBusy declared with the other state, setBadge tests tagName, logsShow encodes the level and checks r.ok; viewerRows was already exported and the close-X/icons were left as is. NOT done: wrapping the 14 long lines in settings*.js and 21 in settings.html, and the shared icon map.
+  - Where: [web/index.html:20-27](../web/index.html#L20-L27), [web/settings.html:17-24](../web/settings.html#L17-L24), [web/history.html:16-23](../web/history.html#L16-L23), [web/system.html:16-23](../web/system.html#L16-L23), [web/surfacing.html:22-29](../web/surfacing.html#L22-L29), [web/materials.html:15-22](../web/materials.html#L15-L22)
+  - Evidence: <header class="topbar"> with the logo button, brand, topbar-gap, #status and the E-stop button has the same md5 in index, settings, history, system, surfacing and materials. `<button class="estop-btn" data-estop disabled>` has no type="button". topbar-boot.js already generates the menu (<nav>) at the same point in the page load.
+  - Impact: Changing the bar (e.g. a new button) means editing six files identically. A missing type would make the E-stop a submit button if it were ever placed inside a form.
+  - Fix: Have the sync boot generate the header the same way it fills #pagenav (an empty <header class="topbar" id="topbar"> placeholder in each page, filled before first paint). At minimum add type="button" to the E-stop in all six pages.
+  - Merged: 2 reviewers reported this issue. The other reports follow, each in full; read them before fixing, because some add parts this one lacks.
+  - Also reported as `settings-system-ui/24-markup-duplication-and-style` (in "Settings and System pages"): **Copied SVG icons and top-bar markup, a global helper, long lines and small style nits** `cleanup` · low · effort M · verified with corrections
+      - Where: [web/settings.html:17-27](../web/settings.html#L17-L27), [web/system.html:16-26](../web/system.html#L16-L26), [web/settings.js:140](../web/settings.js#L140), [web/settings.js:595](../web/settings.js#L595), [web/settings.js:675](../web/settings.js#L675), [web/system.js:14](../web/system.js#L14), [web/system-ui.js:143](../web/system-ui.js#L143), [web/system-ui.js:413](../web/system-ui.js#L413), [web/settings.js:890](../web/settings.js#L890)
+      - Evidence: Copies and globals:
+    - The close-X path 'M6 6l12 12M18 6 6 18' appears 3× in settings.js and again in settings.html:328; the chevron 5× and the folder icon 4× in settings.html.
+    - The header, nav and boot scripts are pasted into every page.
+    - system.js depends on window.viewerRows, a global from the classic topbar-boot.js.
+    Long lines: 14 lines >160 chars in settings.js (max 216 at :355), 20 in settings.html (max 337 at :225).
+    Nits:
+    - Trailing spaces at settings.html:193, 213, 238, 258.
+    - osWasBusy is declared at :413, after renderOs uses it.
+    - setBadge tells a button from a span with `'disabled' in b`.
+    - logsShow builds the query without encodeURIComponent and ignores r.ok.
+      - Impact: Harder upkeep and inconsistent formatting; small traps for future edits.
+      - Fix: Put shared icons in one JS map (like ICON in system-ui.js) or an inline <svg><symbol> sprite. Have topbar-boot.js inject the shared header, or at least document the copy. Export viewerRows from nav.js. Wrap lines at about 120 to 160. Move osWasBusy to the top state block and test b.tagName === 'BUTTON'.
+      - Verifier (correction): Most claims check out: the close-X path appears 3x in settings.js (140, 595, 675) plus settings.html:328, the header is copied, system.js:14 uses window.viewerRows from topbar-boot.js:895, osWasBusy is declared at system-ui.js:413 after its use at 295, `'disabled' in b` is at 143/155, logsShow (890) has no encodeURIComponent or r.ok check, there are trailing spaces at settings.html 193/213/238/258, and settings.js has 14 lines over 160 chars (max 216 at :355). Some counts are wrong. settings.html has the chevron 4x, not 5x. The folder icon appears 3x in settings.html, plus once in settings.js:245. settings.html has 19 lines over 160 chars, not 20, and the longest at :225 is 333 characters, not 337. The header copy and the viewerRows global are already covered by page-chrome-js/21 and page-chrome-js/11.
+      - ID: `settings-system-ui/24-markup-duplication-and-style`
+  - ID: `page-chrome-js/21-topbar-markup-copied`

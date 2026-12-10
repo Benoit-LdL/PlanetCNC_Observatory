@@ -20,6 +20,7 @@ let sys = null;             // last /api/system answer
 let pollTimer = null;
 let restarting = false;
 let waiting = false;   // waitForServer is running (an update restart or a reboot)
+let osWasBusy = false;   // the OS upgrade was running at the last poll
 
 // The Pi's clock, not this device's: the times the server sends (when it started, when an update was last checked...)
 // are compared with the server's own time. A phone or a PC can be minutes off. The offset (server minus this device,
@@ -162,7 +163,7 @@ let appBusy = '';           // 'Updating' / 'Rolling back' while this page runs 
  *  button (app, OS): on hover it turns into "Check update", which checks that row only. */
 function setBadge(id, kind, label, { title = '', disabled = false } = {}) {
   const b = $(id);
-  const recheck = kind === 'ok' && 'disabled' in b;
+  const recheck = kind === 'ok' && b.tagName === 'BUTTON';
   if (b.dataset.kind !== kind || b.dataset.label !== label) {   // not on every poll: the spinner would restart
     const [ic, turns] = BADGE[kind];
     b.dataset.kind = kind;
@@ -174,7 +175,7 @@ function setBadge(id, kind, label, { title = '', disabled = false } = {}) {
   }
   b.classList.toggle('recheck', recheck);
   b.title = recheck && !title ? 'Check for an update of this one now' : title;
-  if ('disabled' in b) b.disabled = !(kind === 'update' || recheck) || disabled;
+  if (b.tagName === 'BUTTON') b.disabled = !(kind === 'update' || recheck) || disabled;
 }
 
 /** The small line under a row's version: what went wrong, or what is happening. */
@@ -441,8 +442,6 @@ function showMore(id) {
   $(id).hidden = false;
   document.querySelector(`[data-more="${id}"]`)?.setAttribute('aria-expanded', 'true');
 }
-let osWasBusy = false;
-
 async function osUpgrade() {
   const n = sys?.os?.packages?.length || 0;
   if (!await ask({ title: `Upgrade ${plural(n, 'package')}?`,

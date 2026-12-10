@@ -45,6 +45,19 @@
     ['settings', '/settings', 'Settings', 'Machine name, camera, Files folder, tool in the 3D view, Telegram and timelapse, MQTT, air quality, logs'],
     ['system', '/system', 'System', 'Versions, updates, the Raspberry Pi'],
   ];
+  // The bar itself, the same on every page (each page has an empty <header class="topbar" id="topbar">): the logo
+  // that switches day / night, the name, the status and the E-stop (system-ui.js and nav.js fill them in).
+  let topbar = document.getElementById('topbar');
+  if (topbar) {
+    topbar.innerHTML = '<button class="logo-btn" id="themeBtn" type="button"><img class="logo-night" src="logo-moon.png" alt="" width="40" height="40">'
+      + '<img class="logo-day" src="logo-space.png" alt="" width="40" height="40"></button>'
+      + '<a class="brand" href="/" title="Observatory: the dashboard"><span class="brand-text"><b>Observatory</b>'
+      + '<span id="machineName">PlanetCNC</span></span></a><span class="topbar-gap"></span>'
+      + '<div class="status" id="status" data-state="offline">Offline</div>'
+      + '<button class="estop-btn" type="button" data-estop disabled><svg viewBox="0 0 24 24" aria-hidden="true">'
+      + '<path d="M8.2 2h7.6L22 8.2v7.6L15.8 22H8.2L2 15.8V8.2z"/><path d="M12 7.5v5.5M12 16.5v.01"/></svg>'
+      + '<span class="estop-label">E-STOP</span></button>';
+  }
   let nav = document.getElementById('pagenav');
   if (nav) {
     let cur = nav.getAttribute('data-page');

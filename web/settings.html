@@ -14,13 +14,7 @@
      quality, the shop devices, MQTT). See settings.js. -->
 </head>
 <body>
-<header class="topbar">
-  <button class="logo-btn" id="themeBtn" type="button"><img class="logo-night" src="logo-moon.png" alt="" width="40" height="40"><img class="logo-day" src="logo-space.png" alt="" width="40" height="40"></button>
-  <a class="brand" href="/" title="Observatory: the dashboard"><span class="brand-text"><b>Observatory</b><span id="machineName">PlanetCNC</span></span></a>
-  <span class="topbar-gap"></span>
-  <div class="status" id="status" data-state="offline">Offline</div>
-  <button class="estop-btn" type="button" data-estop disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8.2 2h7.6L22 8.2v7.6L15.8 22H8.2L2 15.8V8.2z"/><path d="M12 7.5v5.5M12 16.5v.01"/></svg><span class="estop-label">E-STOP</span></button>
-</header>
+<header class="topbar" id="topbar"></header>
 <div class="shell">
 <nav class="rail" id="pagenav" data-page="settings" aria-label="Pages"></nav>
 <script src="topbar-boot.js"></script>
@@ -191,7 +185,7 @@
         <p class="set-help">Each part is optional. With Home Assistant's <b>address and token</b> the app reads the
           <b>air quality</b> sensor and switches the <b>shop devices</b>; <b>MQTT</b> sends the machine and the Pi to
           Home Assistant.</p>
-  
+
         <h4 aria-level="3" class="set-sub" id="haHead">Address and token</h4>
         <p class="set-help" data-help-for="haHead"><b>Address</b> is how this Pi reaches Home Assistant, e.g.
           <code>http://homeassistant.local:8123</code>. For the <b>token</b>, in Home Assistant click your name
@@ -211,7 +205,7 @@
             <button class="vbtn" id="haClearBtn" type="button" title="Forget the token: the air quality and the shop devices disappear" hidden>Remove token</button>
           </div>
         </form>
-  
+
         <h4 aria-level="3" class="set-sub" id="airHead">Air quality</h4>
         <p class="set-help" data-help-for="airHead">Shows a SEN55 air-quality sensor that Home Assistant already knows
           (for example on an ESP32 with ESPHome) in the menu, above the Raspberry Pi: fine dust (PM2.5, PM10; PM1 and
@@ -236,7 +230,7 @@
         <div class="set-btns">
           <button class="vbtn" id="airCheckBtn" type="button" title="Read the sensors now">Check</button>
         </div>
-  
+
         <h4 aria-level="3" class="set-sub" id="shopHead"><button class="fold-btn" type="button" aria-expanded="false" aria-controls="shopFold"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>Shop devices</button></h4>
         <div class="set-fold" id="shopFold" hidden>
         <p class="set-help" data-help-for="shopHead">Switches, lights and fans that Home Assistant knows (a smart plug
@@ -256,7 +250,7 @@
         <ul class="shop-set shop-new" id="shopNew" hidden></ul>
         <p class="set-hint" id="shopStatus"></p>
         </div>
-  
+
         <h4 aria-level="3" class="set-sub" id="mqttHead"><button class="fold-btn" type="button" aria-expanded="false" aria-controls="mqttFold"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>MQTT</button></h4>
         <div class="set-fold" id="mqttFold" hidden>
         <p class="set-help" data-help-for="mqttHead">Sends the machine and the Raspberry Pi to Home Assistant through
