@@ -2031,3 +2031,30 @@ Findings from `audit-2026-12-07.md` that have been fixed. Each entry was moved h
   - Fix: Update these lists in one pass. In the options table, add an 'Environment only' row for PCNC_DATA_DIR and PCNC_PROFILE. List all loaders in dev/README and machine.html. Add outline.py and viewers.py to server.py's map.
   - Verifier (correction): Most claims hold. Runtime files at README.md:90-92 leave out sent/ (surfacing.py:19) and outline/ plus outline_last.json (outline.py:26-27). The options table says --files-dir defaults to ~/Desktop, but the code uses 'auto' (server.py:99,128-130). PCNC_DATA_DIR and PCNC_PROFILE are missing from the table, and the Stock & Bit page (materials.html) is not in the feature list. dev/README:28 and machine.html:24 name only Surfacing, Surface more and Files as loaders. run.py's docstring omits --no-camera. Two sub-claims are wrong: History is in the feature list (README.md:30-33), so only the screenshots miss it; and air.py and shop.py are named in the ha_api.py line of server.py's map (server.py:22), so only outline.py and viewers.py are really missing. PCNC_TELEGRAM_API is a testing hook that dev/README.md:98 already documents, so it doesn't need to go in the user options table.
   - ID: `repo-dev-tooling/12-readme-docs-drift`
+- [x] **Allowed values and limits are copied by hand from the server into the HTML and JS, while some lists already come from the server** `standards` · low · effort M · verified with corrections
+  - Resolution (2026-12-10): /api/settings sends choices and limits and the state carries estop_ok; the pages use them (the HTML values stay as fallback). MDI_NAME in settings-icons.js stays a copy of the server pattern: one regex, kept in step by hand.
+  - Progress (2026-12-10): web/settings-telegram.js, settings-machine.js build the progress, minutes and timelapse selects and the maxlength values from d.choices/d.limits when the server sends them (HTML as fallback); system-ui.js uses state.estop_ok when present. NOT done (Python): _settings_view in handler.py must send choices {notify_progress, notify_minutes, timelapse_interval} and limits {name, camera_name}, and the state must carry estop_ok; MDI_NAME stays a copy of SHOP_MDI.
+  - Where: [web/settings.html:140-147](../web/settings.html#L140-L147), [web/settings.html:151-158](../web/settings.html#L151-L158), [web/settings.html:170-178](../web/settings.html#L170-L178), [web/settings.html:36](../web/settings.html#L36), [web/settings.js:146](../web/settings.js#L146), [web/settings.js:532](../web/settings.js#L532), [web/settings.js:529](../web/settings.js#L529), [web/system-ui.js:15](../web/system-ui.js#L15)
+  - Evidence: Hand-written copies of server constants:
+- tgProgress, tgMinutes and tlInterval options = NOTIFY_PROGRESS_STEPS, NOTIFY_MINUTES and TIMELAPSE_INTERVALS (observatory/settings.py:37-39).
+- maxlength 40 = MAX_NAME_LENGTH; camera name maxlength 24 = MAX_CAMERA_NAME (camera.py:40).
+- MDI_NAME = SHOP_MDI (shop.py:32); JOB_OFF_MINUTES stops at 120 while JOB_OFF_MAX is 240.
+- ESTOP_PROTOCOL = 3 = bridge.py:25.
+The MQTT intervals (every_choices) and camera sizes/fps already come from the server.
+  - Impact: Changing a server list makes the page show options the server rejects with 400, or a blank select when the saved value isn't listed.
+  - Fix: Send the choice lists and limits in _settings_view (as every_choices and camera_sizes already are) and build the selects and maxlength from them. Put an 'estop_ok' flag in state instead of comparing bridge_protocol with a copied constant.
+  - Verifier (correction): These copies are real and match the server values: the tgProgress, tgMinutes and tlInterval options equal NOTIFY_PROGRESS_STEPS, NOTIFY_MINUTES and TIMELAPSE_INTERVALS (settings.py:37-39); maxlength 40 equals MAX_NAME_LENGTH and 24 equals MAX_CAMERA_NAME; MDI_NAME (settings.js:532) equals SHOP_MDI; ESTOP_PROTOCOL 3 (system-ui.js:15) equals observatory/bridge.py:25. Drop the JOB_OFF sub-claim. JOB_OFF_MINUTES (529) is a deliberate subset of the allowed range, and jobHtml (567-568) adds any saved value that is not in the list, so no server rejection or blank select can follow. Also, system_view already sends 'expected': ESTOP_PROTOCOL, which the E-stop code could use.
+  - ID: `settings-system-ui/17-constants-duplicated-with-server`
+- [x] **A few server values go into innerHTML without esc()** `standards` · low · effort S
+  - Resolution (2026-12-10): the front-end escapes were fixed earlier; the server now validates bridge_protocol (handler.bridge_protocol, a whole number 0..MAX_BRIDGE_PROTOCOL).
+  - Progress (2026-12-10): system-ui.js and the settings modules: the bridge version, optgroup label, AIR_NAMES and every_choices values are escaped. NOT done (Python): validate bridge_protocol in handler.py:~296.
+  - Where: [web/system-ui.js:240](../web/system-ui.js#L240), [web/system-ui.js:243](../web/system-ui.js#L243), [web/settings.js:616](../web/settings.js#L616), [web/settings.js:463](../web/settings.js#L463), [web/settings.js:390](../web/settings.js#L390), [observatory/handler.py:296](../observatory/handler.py#L296)
+  - Evidence: Unescaped values:
+- setVersion('bridgeVer', `version ${p}` / `version ${p} › ${b.expected}`): p is state.bridge_protocol, stored unvalidated from the bridge's POST (handler.py:296: state['bridge_protocol'] = data.get('protocol')).
+- <optgroup label="${SHOP_DOMAIN_NAMES[dom] || dom}">, where dom comes from an HA entity id.
+- AIR_NAMES[k] (prints 'undefined' for an unknown key).
+- `<option value="${s}">` from every_choices.
+Everything else is escaped.
+  - Impact: Low risk today (the bridge is authenticated and entity ids are checked by regex), but it breaks the 'escape before innerHTML' rule and is a latent HTML-injection path if those sources change.
+  - Fix: Wrap them in esc() (and AIR_NAMES[k] || k). Server-side, coerce protocol to int in handler.py:296.
+  - ID: `settings-system-ui/23-escaping-gaps`
