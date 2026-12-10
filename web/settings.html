@@ -19,17 +19,18 @@
   <a class="brand" href="/" title="Observatory: the dashboard"><span class="brand-text"><b>Observatory</b><span id="machineName">PlanetCNC</span></span></a>
   <span class="topbar-gap"></span>
   <div class="status" id="status" data-state="offline">Offline</div>
-  <button class="estop-btn" data-estop disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8.2 2h7.6L22 8.2v7.6L15.8 22H8.2L2 15.8V8.2z"/><path d="M12 7.5v5.5M12 16.5v.01"/></svg><span class="estop-label">E-STOP</span></button>
+  <button class="estop-btn" type="button" data-estop disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8.2 2h7.6L22 8.2v7.6L15.8 22H8.2L2 15.8V8.2z"/><path d="M12 7.5v5.5M12 16.5v.01"/></svg><span class="estop-label">E-STOP</span></button>
 </header>
 <div class="shell">
 <nav class="rail" id="pagenav" data-page="settings" aria-label="Pages"></nav>
 <script src="topbar-boot.js"></script>
 <script src="tooltip.js"></script>
 <main class="page set-main">
+  <h1 style="position:absolute;width:1px;height:1px;margin:-1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap">Settings</h1>
   <div class="set-page" id="settings">
     <div class="set-col">
     <section class="set-group card set-card">
-        <h3><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20V9l8-5 8 5v11"/><path d="M9 20v-6h6v6"/></svg>Machine</h3>
+        <h3 aria-level="2"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20V9l8-5 8 5v11"/><path d="M9 20v-6h6v6"/></svg>Machine</h3>
         <form class="set-form" id="nameForm" autocomplete="off">
           <div class="set-row">
             <label for="nameInput">Name</label>
@@ -42,7 +43,7 @@
         <p class="set-help">The name is shown in the top bar and the browser tab, for everyone who opens the dashboard.</p>
       </section>
       <section class="set-group card set-card">
-        <h3><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h3l2-3h6l2 3h3a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1z"/><circle cx="12" cy="13.5" r="3.5"/></svg>Camera</h3>
+        <h3 aria-level="2"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h3l2-3h6l2 3h3a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1z"/><circle cx="12" cy="13.5" r="3.5"/></svg>Camera</h3>
         <p class="set-help">Each camera has its own name, device, size and frame rate, and is shown on the dashboard
           or not (for everyone who opens it). With several, the camera panel has a button for each. A camera not
           shown on the dashboard still works for Telegram photos, the timelapse and the camera page. To turn a
@@ -63,7 +64,7 @@
         <p class="set-help" id="camUrls" hidden></p>
       </section>
       <section class="set-group card set-card">
-        <h3><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>Files</h3>
+        <h3 aria-level="2"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>Files</h3>
         <form class="set-form" id="filesDirForm" autocomplete="off">
           <div class="set-row">
             <label for="filesDirInput">Folder</label>
@@ -79,16 +80,16 @@
         <p class="set-hint" id="filesDirHint"></p>
       </section>
       <section class="set-group card set-card">
-        <h3><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 3h4v6l-2 3-2-3z"/><path d="M12 12v9"/><path d="M9 21h6"/></svg>Tool in the 3D view</h3>
-        <label class="set-check"><input type="checkbox" id="toolShape"> Show the real tool size and shape</label>
+        <h3 aria-level="2"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 3h4v6l-2 3-2-3z"/><path d="M12 12v9"/><path d="M9 21h6"/></svg>Tool in the 3D view</h3>
+        <label class="set-check"><input type="checkbox" id="toolShape" data-setting="tool_shape"> Show the real tool size and shape</label>
         <div class="set-row">
           <label for="toolCamSelect">CAM program</label>
-          <select id="toolCamSelect"></select>
+          <select id="toolCamSelect" data-setting="tool_cam"></select>
         </div>
         <p class="set-help">The tool size and shape are read from the tool comments this CAM program writes at the top of the G-code file. When a file has no tool comments, the diameter TNG reports for the loaded tool is used if it has one. Turned off, the standard tool marker is shown.</p>
       </section>
       <section class="set-group card set-card">
-        <h3><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h9l4 4v14H6z"/><path d="M9 11h7M9 15h7M9 7h3"/></svg>Logs</h3>
+        <h3 aria-level="2"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h9l4 4v14H6z"/><path d="M9 11h7M9 15h7M9 7h3"/></svg>Logs</h3>
         <label class="set-check"><input type="checkbox" id="logDebug"> Detailed logging</label>
         <p class="set-help">Detailed logging writes much more (every request), for chasing a problem. Turn it off afterwards. The log files are listed below; <b>Show recent</b> shows the last lines here.</p>
         <p class="set-hint" id="logInfo"></p>
@@ -106,7 +107,7 @@
     </div>
     <div class="set-col">
     <section class="set-group card set-card">
-        <h3><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m21 4-18 7 6 2 2 6 3-4 5 4z"/><path d="m9 13 8-6"/></svg>Telegram</h3>
+        <h3 aria-level="2"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m21 4-18 7 6 2 2 6 3-4 5 4z"/><path d="m9 13 8-6"/></svg>Telegram</h3>
         <p class="set-help">Messages about jobs on your phone, with camera photos and the timelapse, from your own
           Telegram bot. It can't control the machine; <code>/devices</code> switches the shop devices (Home Assistant).</p>
         <p class="set-help">Set up: in Telegram, talk to <b>@BotFather</b>, send <code>/newbot</code> and paste the
@@ -131,13 +132,13 @@
           <button class="vbtn" id="tgRefreshBtn" type="button" title="Look again for chats that wrote to the bot">Refresh</button>
           <button class="vbtn" id="tgClearBtn" type="button" title="Forget the bot token and the chat: no more messages" hidden>Remove bot</button>
         </div>
-        <h4 class="set-sub" id="tgMsgHead"><button class="fold-btn" type="button" aria-expanded="false" aria-controls="tgMsgFold"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>Messages</button></h4>
+        <h4 aria-level="3" class="set-sub" id="tgMsgHead"><button class="fold-btn" type="button" aria-expanded="false" aria-controls="tgMsgFold"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>Messages</button></h4>
         <div class="set-fold" id="tgMsgFold" hidden>
         <p class="set-help" data-help-for="tgMsgHead">Which messages the bot sends, how often it reports progress, and
           which arrive without sound. A silent message arrives without sound or vibration; Telegram still shows it as unread.</p>
         <div class="set-row">
           <label for="tgProgress">Progress</label>
-          <select id="tgProgress">
+          <select id="tgProgress" data-setting="notify_progress" data-type="number">
             <option value="0">Not by percentage</option>
             <option value="5">Every 5 %</option>
             <option value="10">Every 10 %</option>
@@ -148,7 +149,7 @@
         </div>
         <div class="set-row">
           <label for="tgMinutes">Or by time</label>
-          <select id="tgMinutes">
+          <select id="tgMinutes" data-setting="notify_minutes" data-type="number">
             <option value="0">Not by time</option>
             <option value="5">Every 5 minutes</option>
             <option value="10">Every 10 minutes</option>
@@ -158,16 +159,16 @@
           </select>
         </div>
         <p class="set-help" data-help-for="tgProgress">A progress message goes out at whichever comes first (by percentage or by time); each message restarts the clock. Both off: no progress messages.</p>
-        <label class="set-check"><input type="checkbox" id="tgReplace"> Replace the last progress message</label>
-        <label class="set-check"><input type="checkbox" id="tgPhotos"> A camera photo with each message</label>
+        <label class="set-check"><input type="checkbox" id="tgReplace" data-setting="notify_replace"> Replace the last progress message</label>
+        <label class="set-check"><input type="checkbox" id="tgPhotos" data-setting="notify_photos"> A camera photo with each message</label>
         <div class="tg-events" id="tgEvents" role="table" aria-label="Which messages are sent, and which without sound"></div>
         </div>
         <div class="set-form" id="tlGroup">
-          <h4 class="set-sub">Timelapse</h4>
-          <label class="set-check" for="tlOn"><input type="checkbox" id="tlOn"> <span class="help-at">A timelapse video of each job</span></label>
+          <h4 aria-level="3" class="set-sub">Timelapse</h4>
+          <label class="set-check" for="tlOn"><input type="checkbox" id="tlOn" data-setting="timelapse"> <span class="help-at">A timelapse video of each job</span></label>
           <div class="set-row">
             <label for="tlInterval">Photo</label>
-            <select id="tlInterval">
+            <select id="tlInterval" data-setting="timelapse_interval" data-type="number">
               <option value="1">Every second</option>
               <option value="2">Every 2 s</option>
               <option value="5">Every 5 s</option>
@@ -186,12 +187,12 @@
     </div>
     <div class="set-col">
     <section class="set-group card set-card" id="haGroup">
-        <h3><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11.5 12 4l9 7.5"/><path d="M5.5 9.5V20h13V9.5"/><circle cx="12" cy="14" r="2"/><path d="M12 16v4M10.6 12.6 8.5 10.5M13.4 12.6l2.1-2.1"/></svg>Home Assistant</h3>
+        <h3 aria-level="2"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11.5 12 4l9 7.5"/><path d="M5.5 9.5V20h13V9.5"/><circle cx="12" cy="14" r="2"/><path d="M12 16v4M10.6 12.6 8.5 10.5M13.4 12.6l2.1-2.1"/></svg>Home Assistant</h3>
         <p class="set-help">Each part is optional. With Home Assistant's <b>address and token</b> the app reads the
           <b>air quality</b> sensor and switches the <b>shop devices</b>; <b>MQTT</b> sends the machine and the Pi to
           Home Assistant.</p>
   
-        <h4 class="set-sub" id="haHead">Address and token</h4>
+        <h4 aria-level="3" class="set-sub" id="haHead">Address and token</h4>
         <p class="set-help" data-help-for="haHead"><b>Address</b> is how this Pi reaches Home Assistant, e.g.
           <code>http://homeassistant.local:8123</code>. For the <b>token</b>, in Home Assistant click your name
           (bottom left), open the <b>Security</b> tab and under <b>Long-lived access tokens</b> press
@@ -211,7 +212,7 @@
           </div>
         </form>
   
-        <h4 class="set-sub" id="airHead">Air quality</h4>
+        <h4 aria-level="3" class="set-sub" id="airHead">Air quality</h4>
         <p class="set-help" data-help-for="airHead">Shows a SEN55 air-quality sensor that Home Assistant already knows
           (for example on an ESP32 with ESPHome) in the menu, above the Raspberry Pi: fine dust (PM2.5, PM10; PM1 and
           PM4 when you point at them), the VOC and NOx indexes, temperature and humidity. Read every 10 seconds; it
@@ -236,7 +237,7 @@
           <button class="vbtn" id="airCheckBtn" type="button" title="Read the sensors now">Check</button>
         </div>
   
-        <h4 class="set-sub" id="shopHead"><button class="fold-btn" type="button" aria-expanded="false" aria-controls="shopFold"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>Shop devices</button></h4>
+        <h4 aria-level="3" class="set-sub" id="shopHead"><button class="fold-btn" type="button" aria-expanded="false" aria-controls="shopFold"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>Shop devices</button></h4>
         <div class="set-fold" id="shopFold" hidden>
         <p class="set-help" data-help-for="shopHead">Switches, lights and fans that Home Assistant knows (a smart plug
           for the dust extraction, the shop lights, an air filter), switched on and off from the top bar, on every page (on a phone: the plug button). Only the
@@ -256,7 +257,7 @@
         <p class="set-hint" id="shopStatus"></p>
         </div>
   
-        <h4 class="set-sub" id="mqttHead"><button class="fold-btn" type="button" aria-expanded="false" aria-controls="mqttFold"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>MQTT</button></h4>
+        <h4 aria-level="3" class="set-sub" id="mqttHead"><button class="fold-btn" type="button" aria-expanded="false" aria-controls="mqttFold"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>MQTT</button></h4>
         <div class="set-fold" id="mqttFold" hidden>
         <p class="set-help" data-help-for="mqttHead">Sends the machine and the Raspberry Pi to Home Assistant through
           an MQTT broker (the Mosquitto add-on, for example). The machine appears in Home Assistant by itself, as a
@@ -302,21 +303,22 @@
         <div class="set-btns">
           <button class="vbtn" id="mqttCheckBtn" type="button" title="Show whether it is connected now">Check</button>
         </div>
-        <h5 class="set-sub minor" id="mqttEveryHead">How often</h5>
+        <h5 aria-level="4" class="set-sub minor" id="mqttEveryHead">How often</h5>
         <p class="set-help" data-help-for="mqttEveryHead">How often values that change all the time are sent: progress, time left, spindle and feed (machine values), and the Pi's health and network. Status, program, operation and tool are sent as soon as they change.</p>
         <div class="set-row">
           <label for="mqttMachineEvery">Machine values</label>
-          <select id="mqttMachineEvery"></select>
+          <select id="mqttMachineEvery" data-setting="mqtt_machine_every" data-type="number"></select>
         </div>
         <div class="set-row">
           <label for="mqttSystemEvery">Pi and network</label>
-          <select id="mqttSystemEvery"></select>
+          <select id="mqttSystemEvery" data-setting="mqtt_system_every" data-type="number"></select>
         </div>
         </div>
       </section>
     </div>
   </div>
-  <div class="set-msg" id="setMsg" aria-live="polite"></div>
+  <div class="set-msg" id="setMsg"></div>
+  <div id="setLive" role="status" aria-live="polite" style="position:absolute;width:1px;height:1px;margin:-1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap"></div>
 </main>
 <script type="module" src="settings.js"></script>
 </div>
@@ -331,7 +333,7 @@
     <code class="folder-path" id="folderPath"></code>
     <div class="folder-places" id="folderPlaces"></div>
   </div>
-  <div class="folder-list" id="folderList" role="listbox" aria-label="Folders"></div>
+  <div class="folder-list" id="folderList" role="group" aria-label="Folders"></div>
   <p class="folder-msg" id="folderMsg"></p>
   <footer class="m3-dlg-foot">
     <button class="vbtn text" type="button" id="folderCancel">Cancel</button>

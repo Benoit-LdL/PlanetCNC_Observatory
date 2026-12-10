@@ -321,6 +321,7 @@ def system_view():
     installed = os.path.join(TNG_PROFILE, "Scripts", "planetcnc_bridge.py")
     ours, theirs = _file_digest(os.path.join(APP_DIR, "bridge", "planetcnc_bridge.py")), _file_digest(installed)
     return {
+        "now": time.time(),   # the pages compare the Pi's timestamps with this, not with their own clock
         "host": {
             "hostname": socket.gethostname(),
             "address": lan_address(),

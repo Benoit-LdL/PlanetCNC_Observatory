@@ -18,13 +18,14 @@
   <a class="brand" href="/" title="Observatory: the dashboard"><span class="brand-text"><b>Observatory</b><span id="machineName">PlanetCNC</span></span></a>
   <span class="topbar-gap"></span>
   <div class="status" id="status" data-state="offline">Offline</div>
-  <button class="estop-btn" data-estop disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8.2 2h7.6L22 8.2v7.6L15.8 22H8.2L2 15.8V8.2z"/><path d="M12 7.5v5.5M12 16.5v.01"/></svg><span class="estop-label">E-STOP</span></button>
+  <button class="estop-btn" type="button" data-estop disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8.2 2h7.6L22 8.2v7.6L15.8 22H8.2L2 15.8V8.2z"/><path d="M12 7.5v5.5M12 16.5v.01"/></svg><span class="estop-label">E-STOP</span></button>
 </header>
 <div class="shell">
 <nav class="rail" id="pagenav" data-page="system" aria-label="Pages"></nav>
 <script src="topbar-boot.js"></script>
 <script src="tooltip.js"></script>
 <main class="page">
+  <h1 style="position:absolute;width:1px;height:1px;margin:-1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap">System</h1>
   <div class="sys-page" id="sysBody">
 
     <section class="card" aria-label="Updates">
@@ -32,7 +33,7 @@
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m7 10 5 5 5-5"/><path d="M12 15V3"/></svg>
         <h2 id="updTitle">Updates</h2>
         <span class="card-sub" id="updChecked"></span>
-        <button class="icon-btn primary-ic" id="updCheckBtn" title="Check for updates now" aria-label="Check for updates now"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/></svg></button>
+        <button type="button" class="icon-btn primary-ic" id="updCheckBtn" title="Check for updates now" aria-label="Check for updates now"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/></svg></button>
       </header>
       <div class="urows">
         <div class="urow">
@@ -43,13 +44,13 @@
             <span class="urow-msg" id="updStatus"></span>
           </div>
           <div class="urow-act">
-            <button class="info-btn" data-more="appMore" aria-expanded="false" title="Details" aria-label="Details"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button>
-            <button class="ubtn" id="appAct" disabled></button>
+            <button type="button" class="info-btn" data-more="appMore" aria-expanded="false" aria-controls="appMore" title="Details" aria-label="Details: Observatory"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button>
+            <button type="button" class="ubtn" id="appAct" disabled></button>
           </div>
           <div class="urow-more" id="appMore" hidden>
             <div id="appRows"></div>
             <ul class="upd-commits" id="updCommits" hidden></ul>
-            <div class="upd-btns"><span class="sep"></span><button class="vbtn text" id="updRollbackBtn" hidden>Roll back to the previous version</button></div>
+            <div class="upd-btns"><span class="sep"></span><button type="button" class="vbtn text" id="updRollbackBtn" hidden>Roll back to the previous version</button></div>
             <pre class="upd-out" id="updOut" hidden></pre>
           </div>
         </div>
@@ -62,7 +63,7 @@
             <span class="urow-msg" id="bridgeMsg"></span>
           </div>
           <div class="urow-act">
-            <button class="info-btn" data-more="bridgeMore" aria-expanded="false" title="Details" aria-label="Details"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button>
+            <button type="button" class="info-btn" data-more="bridgeMore" aria-expanded="false" aria-controls="bridgeMore" title="Details" aria-label="Details: Bridge in TNG"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button>
             <span class="ubtn" id="bridgeAct"></span>
           </div>
           <div class="urow-more" id="bridgeMore" hidden>
@@ -80,8 +81,8 @@
             <span class="urow-msg warn" id="osReboot" hidden>The Pi needs a reboot to finish an upgrade.</span>
           </div>
           <div class="urow-act">
-            <button class="info-btn" data-more="osMore" aria-expanded="false" title="Details" aria-label="Details" id="osInfoBtn"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button>
-            <button class="ubtn" id="osAct" disabled></button>
+            <button type="button" class="info-btn" data-more="osMore" aria-expanded="false" aria-controls="osMore" title="Details" aria-label="Details: Raspberry Pi OS packages" id="osInfoBtn"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button>
+            <button type="button" class="ubtn" id="osAct" disabled></button>
           </div>
           <div class="urow-more" id="osMore" hidden>
             <div id="osRows"></div>
@@ -113,8 +114,8 @@
         <p class="set-help" data-help-for="powerTitle">TNG closes with the Pi, so the machine can do nothing until TNG runs again.</p>
         <p class="sys-note" id="powerSudo" hidden>Needs <code>~/PlanetCNC_Observatory/tools/setup-sudo.sh</code> on the Pi once (see README).</p>
         <div class="upd-btns">
-          <button class="vbtn" id="rebootBtn" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 9 0 1 0 2.64-6.36L3 8"/><path d="M3 3v5h5"/></svg>Reboot</button>
-          <button class="vbtn danger" id="poweroffBtn" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v9"/><path d="M18.4 6.6a9 9 0 1 1-12.8 0"/></svg>Shut down</button>
+          <button type="button" class="vbtn" id="rebootBtn" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 9 0 1 0 2.64-6.36L3 8"/><path d="M3 3v5h5"/></svg>Reboot</button>
+          <button type="button" class="vbtn danger" id="poweroffBtn" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v9"/><path d="M18.4 6.6a9 9 0 1 1-12.8 0"/></svg>Shut down</button>
         </div>
         <p class="urow-msg" id="powerMsg"></p>
       </div>

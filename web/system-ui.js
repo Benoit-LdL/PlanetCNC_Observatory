@@ -12,7 +12,7 @@ const $ = (id) => document.getElementById(id);
 const esc = (t) => String(t ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 const writeHeaders = { 'X-CNC-Control': '1', 'Content-Type': 'application/json' };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const ESTOP_PROTOCOL = 3;   // bridge version that accepts the E-stop (observatory/bridge.py ESTOP_PROTOCOL)
+const ESTOP_PROTOCOL = 3;   // bridge version that accepts the E-stop (observatory/bridge.py ESTOP_PROTOCOL): used until the server says so itself (state.estop_ok)
 
 let state = {};
 let osOutKey = null;       // which upgrade output is shown (see renderOs)
@@ -21,14 +21,26 @@ let pollTimer = null;
 let restarting = false;
 let waiting = false;   // waitForServer is running (an update restart or a reboot)
 
+// The Pi's clock, not this device's: the times the server sends (when it started, when an update was last checked...)
+// are compared with the server's own time. A phone or a PC can be minutes off. The offset (server minus this device,
+// in s) comes with each /api/system answer: its `now` when the server sends one, else the Date header of the answer
+// (to the second, enough for ages in minutes); until the first answer it is 0, the device's clock.
+let clockOffset = 0;
+const serverNow = () => Date.now() / 1000 + clockOffset;
+function syncClock(now, dateHeader) {
+  const t = typeof now === 'number' ? now : Date.parse(dateHeader) / 1000;
+  if (Number.isFinite(t)) clockOffset = t - Date.now() / 1000;
+}
+
 const fmtAgo = (t) => {
   if (!t) return 'not yet';
-  const s = Math.round(Date.now() / 1000 - t);
+  const s = Math.round(serverNow() - t);
   return s < 90 ? 'just now' : s < 5400 ? `${Math.round(s / 60)} min ago`
     : s < 172800 ? `${Math.round(s / 3600)} h ago` : `${Math.round(s / 86400)} days ago`;
 };
 const fmtDay = (iso) => new Date(iso).toLocaleDateString([], { dateStyle: 'medium' });
 const fmtUp = (sec) => {
+  sec = Math.max(0, sec);
   const d = Math.floor(sec / 86400), h = Math.floor((sec % 86400) / 3600), m = Math.floor((sec % 3600) / 60);
   return d ? `${d} d ${h} h` : h ? `${h} h ${m} min` : `${m} min`;
 };
@@ -91,7 +103,7 @@ function renderEstop() {
   if (estopBusy) label = 'STOPPING…';
   else if (online && state.estop) [label, title, disabled] = ['ENGAGED', 'E-stop is active – release it at the machine', true];
   else if (!online) [title, disabled] = ['TNG is not connected – use the E-stop at the machine', true];
-  else if (proto < ESTOP_PROTOCOL) [title, disabled] = ['The bridge in TNG is too old for this – see the System page', true];
+  else if (state.estop_ok === undefined ? proto < ESTOP_PROTOCOL : !state.estop_ok) [title, disabled] = ['The bridge in TNG is too old for this – see the System page', true];
   const on = online && !!state.estop;
   const shown = [label, title, disabled, on].join('\n');
   if (shown !== estopShown) {   // every state message gets here: the buttons are only touched when what they show changes
@@ -190,7 +202,7 @@ function renderHost(h) {
     kv('Python', h.python || '–'),
     kv('Address', `${h.hostname} · ${h.address}`),
     kv('Up', h.uptime != null ? fmtUp(h.uptime) : '–'),
-    kv('Dashboard server', 'running ' + fmtUp(Date.now() / 1000 - h.server_started)),
+    kv('Dashboard server', 'running ' + fmtUp(serverNow() - h.server_started)),
   ].join('');
 }
 
@@ -248,10 +260,10 @@ function renderBridge(b) {
     setVersion('bridgeVer', '–');
     setBadge('bridgeAct', 'na', 'Unknown');
   } else if (p >= b.expected) {
-    setVersion('bridgeVer', `version ${p}`);
+    setVersion('bridgeVer', `version ${esc(p)}`);
     setBadge('bridgeAct', 'ok', 'Up-to-date');
   } else {
-    setVersion('bridgeVer', `version ${p} › ${b.expected}`, true);
+    setVersion('bridgeVer', `version ${esc(p)} › ${esc(b.expected)}`, true);
     setBadge('bridgeAct', 'warn', 'Old');
     msg = 'It reloads itself after the app update.';
   }
@@ -336,7 +348,9 @@ function render() {
 
 async function load() {
   try {
-    sys = await (await fetch('/api/system', { cache: 'no-store' })).json();
+    const r = await fetch('/api/system', { cache: 'no-store' });
+    sys = await r.json();
+    syncClock(sys?.now, r.headers.get('Date'));
     render();
   } catch {
     if (!restarting && !waiting) setStatus('updStatus', UNREACHABLE, 'err');   // not while the restart is awaited
@@ -378,7 +392,7 @@ const OS_AUTO_CHECK_AFTER = 15 * 60;   // s
 function autoCheck() {
   if (!sys) return;
   const o = sys.os;
-  const osStale = o && !o.busy && !sys.running && (!o.checked || Date.now() / 1000 - o.checked > OS_AUTO_CHECK_AFTER);
+  const osStale = o && !o.busy && !sys.running && (!o.checked || serverNow() - o.checked > OS_AUTO_CHECK_AFTER);
   checkAll({ app: !!sys.app?.git && !sys.app.busy, os: !!osStale, all: true });
 }
 
