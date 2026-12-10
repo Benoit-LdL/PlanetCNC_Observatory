@@ -45,7 +45,7 @@ const esc = (t) => String(t ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<
 const f3 = (v) => (v == null ? '–' : (Math.round(v * 1000) / 1000).toString());
 async function load() {
   try {
-    const s = await (await fetch('/api/state', { cache: 'no-store' })).json();
+    const s = await (await fetch('/api/state?quiet=1&only=file,running,idle,estop,line,line_count,work,machine', { cache: 'no-store' })).json();
     const w = s.work || [], m = s.machine || [];
     const state = s.estop ? 'E-STOP' : s.running ? 'running' : s.idle ? 'idle, waiting' : '–';
     $('now').innerHTML = [['Program', s.file], ['State', state], ['Line', `${s.line ?? '–'} / ${s.line_count ?? '–'}`],

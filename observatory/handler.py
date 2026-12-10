@@ -434,8 +434,13 @@ class Handler(BaseHTTPRequestHandler):
     # ---------- the dashboard's state, and the pages ----------
 
     def _api_state(self):
-        self._viewer()
-        self.send_json(200, app.HUB.snapshot()[1])
+        """GET /api/state: the whole state, or only the keys of ?only=a,b (for a page that reads a few). ?quiet=1
+        does not count the caller as a viewer (a script or dev page, not a browser someone is looking at)."""
+        if self.query("quiet") != "1":
+            self._viewer()
+        state = app.HUB.snapshot()[1]
+        only = [k for k in self.query("only").split(",") if k]
+        self.send_json(200, {k: state[k] for k in only if k in state} if only else state)
 
     def _api_console(self):
         try:
