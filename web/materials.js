@@ -3,6 +3,8 @@
 // - Surfacing bits: their diameter (/api/surfacing/bits, surfacing_bits.json).
 // Change, add, delete, import and export; renaming is saving under the new name, replacing the
 // old one. Both tables are the same code (libraryTable), told which values they hold.
+// Naming: a "stock" is what the menu, the page and the code call it; only the URL and file names (/materials,
+// materials.*) and the server's presets class keep the older word "material".
 
 import { ask } from './dialog.js';
 import { followState } from './nav.js';

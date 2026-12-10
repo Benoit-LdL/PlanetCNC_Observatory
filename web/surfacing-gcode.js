@@ -1,4 +1,4 @@
-// Surfacing (surfacing) program for rough stock, for the /surfacing page: back-and-forth passes
+// Surfacing program for rough stock, for the /surfacing page: back-and-forth passes
 // over the whole top of the stock, one Z level after the other. Millimetres only.
 //
 // Layout of one Z level, cutting along X (along Y is the same with X and Y swapped):
@@ -44,27 +44,43 @@
 // The Z zero picks the job:
 //   'top' - surface the rough face: Z0 on the stock's highest point, remove `depth` from there.
 //           `thickness` is only for drawing the stock (a rough guess will do).
-//   'bed' - bring stock that's already flat to a thickness: Z0 on the spoilboard, the top at
+//   'spoilboard' - bring stock that's already flat to a thickness: Z0 on the spoilboard, the top at
 //           Z = `current`, the last pass at Z = `target`.
 
 const RAPID_ESTIMATE = 5000;          // mm/min, only for the run-time estimate
 const ARC_CHORDS = 16;                // a half-circle turn, in the simulation
 // Upper limits, checked before anything is built: a typo (an extra zero in the size, a tiny step-down)
 // must give an error, not millions of moves that freeze the page on every keystroke.
-const MAX_SIZE = 5000;                // mm, length and width of the stock
+const MAX_SIZE = 5000;                // mm, sizeX and sizeY of the stock
 const MAX_PASSES = 500;
 const MAX_LINES = 5000;               // per pass
 const MAX_CUTS = 50000;               // passes x lines
 const PARK_MARGIN = 1;                // mm inside the machine's travel limits when parking
 
+// Names. The stock's X size is `sizeX` (the page's "Width (X)") and its Y size `sizeY` ("Length (Y)"); the Z zero
+// is 'top' or 'spoilboard'; `stock` is the name of the stock (material) picked for the cutting values. The machine's
+// travel is `travel`. Before they were called length, width, zMode 'bed' and material: what an old browser kept
+// (localStorage) or the Pi kept (surfacing_last.json) still has those, so migrateParams() reads both.
+
+/** The form's values with the old names (length, width, zMode 'bed', material) turned into the current ones; the
+ *  current names win when both are there. Never changes `input`. */
+export function migrateParams(input) {
+  const p = { ...input };
+  for (const [old, now] of [['length', 'sizeX'], ['width', 'sizeY'], ['material', 'stock']]) {
+    if (old in p) { if (!(now in p)) p[now] = p[old]; delete p[old]; }
+  }
+  if (p.zMode === 'bed') p.zMode = 'spoilboard';
+  return p;
+}
+
 // No default for the spoilboard mode's thicknesses: they set where the bit cuts, so a made-up
 // value could cut the stock too thin.
 export const DEFAULTS = {
-  length: 600, width: 200, thickness: 15, zMode: 'top', startAbove: 0, current: null, target: null,
+  sizeX: 600, sizeY: 200, thickness: 15, zMode: 'top', startAbove: 0, current: null, target: null,
   toolD: 50, depth: 3, stepdown: 1, stepover: 40, direction: 'x', cutWay: 'both',
   rpm: 18000, feed: 3000, plunge: 900,
   safe: 5, clearance: 5, clearTurn: false, cleanEdges: false, parkGap: 10, dwell: 3,
-  material: '',
+  stock: '',
 };
 
 /** A user's text (a stock name) for inside a G-code comment: no ( ) ; or line breaks, which would end the comment early. */
@@ -94,16 +110,16 @@ function linePositions(span, c, step) {
  *   moves: [{x, y, z, rapid, feed, dwell, t0, t1, pass}] from the start point, with times in seconds.
  */
 export function planSurfacing(input, { date = new Date(), travel = null, more = null } = {}) {
-  const p = { ...DEFAULTS, ...input };
+  const p = { ...DEFAULTS, ...migrateParams(input) };
   const errors = [];
   const warnings = [];
   const need = (key, label, ok, msg) => { if (!(Number.isFinite(p[key]) && ok(p[key]))) errors.push(`${label}: ${msg}`); };
   const pos = (v) => v > 0;
   const size = (v) => v > 0 && v <= MAX_SIZE;
-  need('length', 'Length', size, `enter a size above 0, up to ${MAX_SIZE} mm`);
-  need('width', 'Width', size, `enter a size above 0, up to ${MAX_SIZE} mm`);
-  const bed = p.zMode === 'bed';
-  if (bed) {
+  need('sizeX', 'Width (X)', size, `enter a size above 0, up to ${MAX_SIZE} mm`);
+  need('sizeY', 'Length (Y)', size, `enter a size above 0, up to ${MAX_SIZE} mm`);
+  const spoil = p.zMode === 'spoilboard';   // Z zero on the spoilboard
+  if (spoil) {
     need('current', 'Current thickness', pos, 'measure the stock and enter its thickness');
     need('target', 'Target thickness', pos, 'enter the thickness you want, above 0');
   } else {
@@ -121,16 +137,16 @@ export function planSurfacing(input, { date = new Date(), travel = null, more = 
   need('clearance', 'Run past the edges', (v) => v >= 0, 'enter 0 or more');
   need('dwell', 'Spin-up time', (v) => v >= 0, 'enter 0 or more seconds');
   need('startAbove', 'Start above Z0', (v) => v >= 0, 'enter 0 or more');
-  if (!['top', 'bed'].includes(p.zMode)) errors.push('Z zero: choose the top of the stock or the spoilboard');
+  if (!['top', 'spoilboard'].includes(p.zMode)) errors.push('Z zero: choose the top of the stock or the spoilboard');
   if (!['x', 'y'].includes(p.direction)) errors.push('Direction: choose along X or along Y');
   if (!['both', 'plus', 'minus'].includes(p.cutWay)) errors.push('Cut: choose both ways, only towards + or only towards -');
-  if (!errors.length && bed && p.target >= p.current) errors.push('Target thickness: must be less than the current thickness');
-  if (!errors.length && !bed && p.depth >= p.thickness) errors.push('Depth to remove: must be less than the stock thickness');
+  if (!errors.length && spoil && p.target >= p.current) errors.push('Target thickness: must be less than the current thickness');
+  if (!errors.length && !spoil && p.depth >= p.thickness) errors.push('Depth to remove: must be less than the stock thickness');
   if (!errors.length && p.clearance >= p.toolD / 2) errors.push(`Run past the edges: must be less than the bit radius (${fmt(p.toolD / 2)} mm), or the edges are not cut`);
   if (more && !(Number.isFinite(more.extra) && more.extra > 0)) errors.push('Remove another: enter a depth above 0');
   if (more && !Number.isFinite(more.from)) errors.push('Surface more: where the last program ended is not known');
   if (errors.length) return { errors, warnings };
-  if (bed) {
+  if (spoil) {
     // The rest works from the thickness and the depth, as for the top of the stock
     p.thickness = p.current;
     p.depth = p.current - p.target;
@@ -138,9 +154,9 @@ export function planSurfacing(input, { date = new Date(), travel = null, more = 
 
   const r = p.toolD / 2;
   // Where the program ends: past the stock's back-right corner, with the bit's edge parkGap clear
-  // of the stock in X and in Y (Y: the stock's length, `width` here), kept inside the machine's
+  // of the stock in X and in Y (Y: `sizeY`), kept inside the machine's
   // travel when it's known
-  const park = [p.length + r + p.parkGap, p.width + r + p.parkGap];
+  const park = [p.sizeX + r + p.parkGap, p.sizeY + r + p.parkGap];
   let parkNote = `past the back-right corner of the stock, the bit ${fmt(p.parkGap)} mm clear of it in X and Y`;
   if (travel) {
     const inside = (v, k) => Math.min(Math.max(v, travel.min[k] + PARK_MARGIN), travel.max[k] - PARK_MARGIN);
@@ -150,7 +166,7 @@ export function planSurfacing(input, { date = new Date(), travel = null, more = 
     if (park[0] < want[0] || park[1] < want[1]) {
       parkNote = 'past the back-right corner of the stock, as far as the machine\'s travel allows';
       // Clear of the stock as long as it's past one of its edges
-      if (park[0] < p.length + r && park[1] < p.width + r) {
+      if (park[0] < p.sizeX + r && park[1] < p.sizeY + r) {
         warnings.push(`Not enough travel past the back-right corner of the stock to park the bit clear of it: ` +
                       `the program ends at X${fmt(park[0])} Y${fmt(park[1])}, with the bit over the stock (at the safe height).`);
       }
@@ -162,7 +178,7 @@ export function planSurfacing(input, { date = new Date(), travel = null, more = 
   const finalTop = more ? more.from - more.extra : top - p.depth;
   if (more && finalTop <= bottom + 1e-9) {
     const left = more.from - bottom;
-    return { errors: [bed ? `Remove another: less than ${fmt(left)} mm, the stock is ${fmt(left)} mm thick there`
+    return { errors: [spoil ? `Remove another: less than ${fmt(left)} mm, the stock is ${fmt(left)} mm thick there`
                           : `Remove another: that goes through the stock (${fmt(p.thickness)} mm thick): less than ${fmt(left)} mm`], warnings };
   }
   // Start above Z0: when Z may not have been touched off on the highest point, the passes start
@@ -174,8 +190,8 @@ export function planSurfacing(input, { date = new Date(), travel = null, more = 
   const passes = Math.ceil(cutDepth / p.stepdown - 1e-9);
   const passDepth = cutDepth / passes;
   const alongX = p.direction === 'x';
-  const cutLen = alongX ? p.length : p.width;     // along the cut
-  const span = alongX ? p.width : p.length;       // across it
+  const cutLen = alongX ? p.sizeX : p.sizeY;     // along the cut
+  const span = alongX ? p.sizeY : p.sizeX;       // across it
   // Refuse a job that is far too big before building any of it
   const lineN = lineCount(span, p.clearance, step);
   if (passes > MAX_PASSES) errors.push(`Step-down: ${passes} passes is too many (at most ${MAX_PASSES}): check the depth and the step-down`);
@@ -247,11 +263,11 @@ export function planSurfacing(input, { date = new Date(), travel = null, more = 
     return 1 - at;
   };
 
-  const L = fmt(p.length), W = fmt(p.width), T = fmt(p.thickness);
-  const material = cleanComment(p.material);
-  G(`(Surfacing${material ? ': ' + material : ''} - stock ${L} x ${W}${bed ? ` x ${T}` : ''} mm)`);
+  const SX = fmt(p.sizeX), SY = fmt(p.sizeY), T = fmt(p.thickness);
+  const stockName = cleanComment(p.stock);
+  G(`(Surfacing${stockName ? ': ' + stockName : ''} - stock ${SX} x ${SY}${spoil ? ` x ${T}` : ''} mm)`);
   G(`(Made with PlanetCNC Observatory, ${date.toISOString().slice(0, 16).replace('T', ' ')} UTC)`);
-  G(bed
+  G(spoil
     ? `(Z zero: spoilboard - stock top at Z${fmt(top)}, cut to ${fmt(p.target)} mm thick)`
     : '(Z zero: highest point of the stock top)');
   G('(X0 Y0: front-left corner of the stock)');

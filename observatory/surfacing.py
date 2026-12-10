@@ -11,6 +11,7 @@ import time
 from observatory import app, routes
 from observatory.app import DATA_DIR
 from observatory.logs import log_files
+from observatory.settings import files_path
 from observatory.util import load_json, write_json
 
 
@@ -258,6 +259,12 @@ def _api_last(h):
                               "online": state["bridge_online"]}})
 
 
+def _api_defaults(h):
+    """The /surfacing page's "More settings", and the Files folder's absolute path (files_dir; "" when none is set), so the page
+    can show where programs are saved without listing the folder."""
+    h.send_json(200, {"ok": True, "values": app.SURF_DEFAULTS.get(), "files_dir": files_path("") or ""})
+
+
 def _api_defaults_change(h):
     """Save the /surfacing page's "More settings": {"values": {key: value, ...}}, any of them."""
     data = h.json_body()
@@ -326,7 +333,7 @@ def setup():
     routes.get("/api/surfacing/presets", lambda h: h.send_json(200, {"ok": True, "presets": app.PRESETS.list()}))
     routes.get("/api/surfacing/bits", lambda h: h.send_json(200, {"ok": True, "presets": app.BITS.list()}))
     routes.get("/api/surfacing/last", _api_last)
-    routes.get("/api/surfacing/defaults", lambda h: h.send_json(200, {"ok": True, "values": app.SURF_DEFAULTS.get()}))
+    routes.get("/api/surfacing/defaults", _api_defaults)
     routes.post("/api/surfacing/presets", lambda h: _api_presets_change(h, app.PRESETS))
     routes.post("/api/surfacing/bits", lambda h: _api_presets_change(h, app.BITS))
     routes.post("/api/surfacing/defaults", _api_defaults_change)

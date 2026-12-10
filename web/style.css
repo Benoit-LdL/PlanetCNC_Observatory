@@ -9,6 +9,7 @@
 :root {
   --font: "Roboto", "Segoe UI", system-ui, sans-serif;
   --mono: "Roboto Mono", "Cascadia Mono", Consolas, monospace;
+  --stock-rough: #8a6a48; --stock-side: #5e4630; --stock-surfaced-1: #e0c393; --stock-surfaced-2: #c9a771;   /* the Surfacing preview: rough top, side walls, surfaced top (two tones, a pass each); read by surfacing.js */
   --alert-orange: #fb8c00;   /* the air alert's frame, the same in both themes */
   --hazard-red: #e53935; --hazard-light: #eee7d1;   /* hazard tape: the air alert and the air button */
   --on-video: #eee7d1; --video-bg: #060b19;   /* over the camera picture: the night palette in both themes */
@@ -1281,8 +1282,8 @@ input.bad { border-color: var(--md-error) !important; box-shadow: inset 0 0 0 1p
 .pl-sim select { height: 36px; padding: 0 8px; border: 1px solid var(--md-outline); border-radius: var(--r-xs); background: transparent; }
 .pl-time { font: var(--fs-body-s) var(--mono); color: var(--md-on-surface-variant); white-space: nowrap; min-width: 9em; text-align: right; }
 .pl-play { min-width: 104px; }
-.legend .stock-swatch { height: 12px; width: 14px; background: #8a6a48; }
-.legend .surfaced-swatch { height: 12px; width: 14px; background: linear-gradient(90deg, #e0c393 50%, #c9a771 50%); }
+.legend .stock-swatch { height: 12px; width: 14px; background: var(--stock-rough); }
+.legend .surfaced-swatch { height: 12px; width: 14px; background: linear-gradient(90deg, var(--stock-surfaced-1) 50%, var(--stock-surfaced-2) 50%); }
 .pl-form { flex: 1; min-height: 0; overflow-y: auto; padding: 12px; display: flex; flex-direction: column; gap: 12px; scrollbar-width: thin; }
 .pl-form form { display: flex; flex-direction: column; gap: 12px; }
 /* One card per group (Stock, Bit and cut, Material, More settings, Program), as on the Settings page */

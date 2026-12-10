@@ -49,7 +49,7 @@
         <span><i class="stock-swatch"></i>Rough</span>
         <span><i class="surfaced-swatch"></i>Surfaced</span>
         <span><i class="depth-swatch"></i>Toolpath</span>
-        <span id="bedNote"></span>
+        <span id="travelNote"></span>
       </div>
     </div>
     <div class="pl-sim">
@@ -73,12 +73,12 @@
       <form id="form" autocomplete="off" novalidate>
         <section class="pl-group" aria-label="Stock">
         <h3><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9l9-4 9 4-9 4z"/><path d="M3 9v6l9 4 9-4V9"/><path d="M12 13v6"/></svg><span>Stock</span></h3>
-        <div class="pl-row"><label for="length">Width (X)<span class="unit">mm</span></label><input id="length" type="number" step="any" min="0" inputmode="decimal"></div>
-        <div class="pl-row"><label for="width">Length (Y)<span class="unit">mm</span></label><input id="width" type="number" step="any" min="0" inputmode="decimal"></div>
+        <div class="pl-row"><label for="sizeX">Width (X)<span class="unit">mm</span></label><input id="sizeX" type="number" step="any" min="0" inputmode="decimal"></div>
+        <div class="pl-row"><label for="sizeY">Length (Y)<span class="unit">mm</span></label><input id="sizeY" type="number" step="any" min="0" inputmode="decimal"></div>
         <div class="pl-row"><label for="zMode">Z zero</label>
           <select id="zMode">
             <option value="top">Top of the stock</option>
-            <option value="bed">Spoilboard</option>
+            <option value="spoilboard">Spoilboard</option>
           </select></div>
         <p class="set-help" data-help-for="zMode" id="zHint"></p>
         <!-- Top of the stock: surface the rough face, so many mm off the top -->
@@ -87,13 +87,13 @@
         <div class="pl-row" data-mode="top"><label for="depth">Depth to remove<span class="unit">mm</span></label><input id="depth" type="number" step="any" min="0" inputmode="decimal"></div>
         <p class="set-help" data-help-for="depth">In total, from the highest point of the stock (Z0) down.</p>
         <!-- Spoilboard: bring stock that's already flat down to a thickness -->
-        <div class="pl-row" data-mode="bed"><label for="current">Current thickness<span class="unit">mm</span></label><input id="current" type="number" step="any" min="0" inputmode="decimal"></div>
+        <div class="pl-row" data-mode="spoilboard"><label for="current">Current thickness<span class="unit">mm</span></label><input id="current" type="number" step="any" min="0" inputmode="decimal"></div>
         <p class="set-help" data-help-for="current">Measured at the highest point. This is where the stock top is (Z = current thickness), so the first pass starts there.</p>
-        <div class="pl-row" data-mode="bed"><label for="target">Target thickness<span class="unit">mm</span></label><input id="target" type="number" step="any" min="0" inputmode="decimal"></div>
+        <div class="pl-row" data-mode="spoilboard"><label for="target">Target thickness<span class="unit">mm</span></label><input id="target" type="number" step="any" min="0" inputmode="decimal"></div>
         <p class="set-help" data-help-for="target">The thickness you want: the last pass is at Z = target thickness, and the program removes current − target.</p>
         <div class="pl-row"><label for="startAbove">Start above Z0<span class="unit">mm</span></label><input id="startAbove" type="number" step="any" min="0" inputmode="decimal"></div>
         <p class="set-help" data-help-for="startAbove">Not sure Z was set on the highest point? The passes start this much higher (same final depth, more passes), so the first ones don't bite too deep into a high spot. 0 = start at the top.</p>
-        <p class="set-help" data-help-for="length">X0 Y0 is the front-left corner of the stock.</p>
+        <p class="set-help" data-help-for="sizeX">X0 Y0 is the front-left corner of the stock.</p>
         </section>
 
         <section class="pl-group" aria-label="Bit and cut">
@@ -121,13 +121,13 @@
         </section>
 
         <section class="pl-group" aria-label="Stock and cutting values">
-        <h3><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4l9 5-9 5-9-5z"/><path d="M3 14l9 5 9-5"/></svg><span>Cutting values</span> <span class="pl-changed" id="matChanged" hidden>Changed</span></h3>
+        <h3><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4l9 5-9 5-9-5z"/><path d="M3 14l9 5 9-5"/></svg><span>Cutting values</span> <span class="pl-changed" id="stockChanged" hidden>Changed</span></h3>
         <div class="pl-mat">
-          <select id="material" aria-label="Stock"></select>
-          <button class="vbtn text" type="button" id="matSave" title="Save these cutting values for a stock (e.g. Oak)">Save as…</button>
-          <button class="vbtn text danger" type="button" id="matDelete" disabled>Delete</button>
+          <select id="stock" aria-label="Stock"></select>
+          <button class="vbtn text" type="button" id="stockSave" title="Save these cutting values for a stock (e.g. Oak)">Save as…</button>
+          <button class="vbtn text danger" type="button" id="stockDelete" disabled>Delete</button>
         </div>
-        <p class="pl-msg" id="matMsg" aria-live="polite"></p>
+        <p class="pl-msg" id="stockMsg" aria-live="polite"></p>
         <div class="pl-row"><label for="rpm">Spindle speed<span class="unit">rpm</span></label><input id="rpm" type="number" step="any" min="0" inputmode="decimal"></div>
         <div class="pl-row"><label for="feed">Feed<span class="unit">mm/min</span></label><input id="feed" type="number" step="any" min="0" inputmode="decimal"></div>
         <div class="pl-row"><label for="plunge">Plunge feed<span class="unit">mm/min</span></label><input id="plunge" type="number" step="any" min="0" inputmode="decimal"></div>
