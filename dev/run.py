@@ -9,7 +9,7 @@
     python dev/run.py --two-cameras   a second test-picture camera, to try switching between cameras
 
 What runs:
-  - server.py --demo: a simulated machine running a job in a loop (the E-stop works too), on port 8090,
+  - server.py --demo: a simulated machine running a job in a loop (the E-stop works too), on port 8090 (--port),
     with a page for what you'd do at the machine (http://localhost:8090/dev): start a program loaded from
     the dashboard, stop the job, set the Z zero again;
   - a fake Home Assistant (dev/fake_ha.py, port 8091) with a SEN55 air-quality sensor and a few shop devices,

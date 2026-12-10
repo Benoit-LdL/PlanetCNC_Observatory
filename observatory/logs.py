@@ -34,13 +34,15 @@ log_files = LOG.getChild("files")
 log_client = LOG.getChild("browser")
 log_system = LOG.getChild("system")
 log_notify = LOG.getChild("telegram")
+log_timelapse = LOG.getChild("timelapse")   # "pcnc.timelapse" is 14 characters: the width of %(name)-14s
 log_mqtt = LOG.getChild("mqtt")
 log_air = LOG.getChild("air")
 log_shop = LOG.getChild("shop")
 
 
 class LogManager:
-    """Sets up the log handlers and keeps the log folder within its size and age limits."""
+    """Sets up the log handlers (setup), switches detailed logging on and off, lists and cleans up the log
+    folder so it stays within its size and age limits."""
 
     def __init__(self):
         self.dir = ""

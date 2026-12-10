@@ -17,7 +17,7 @@ from observatory import app
 from observatory.app import DATA_DIR
 from observatory.camera import SNAPSHOT_WARMUP, photo_camera
 from observatory.gcode_text import WORD_STR_RE
-from observatory.logs import log_notify
+from observatory.logs import log_timelapse
 from observatory.settings import SETTINGS
 
 
@@ -89,7 +89,7 @@ class Timelapse:
                 if e.is_dir() and e.name.startswith(".frames-"):
                     shutil.rmtree(e.path, ignore_errors=True)
         except OSError as e:
-            log_notify.warning("timelapse folder %s: %s", TIMELAPSE_DIR, e)
+            log_timelapse.warning("timelapse folder %s: %s", TIMELAPSE_DIR, e)
 
     def start(self, job_file):
         cam = photo_camera()   # the camera chosen for photos in Settings
@@ -102,7 +102,7 @@ class Timelapse:
             try:
                 os.makedirs(folder)
             except OSError as e:
-                log_notify.error("timelapse: cannot create %s: %s", folder, e)
+                log_timelapse.error("timelapse: cannot create %s: %s", folder, e)
                 return
             self.rec = {"dir": folder, "file": job_file, "started": time.time(), "stop": threading.Event(),
                         "frames": [], "interval": float(SETTINGS["timelapse_interval"]), "lifted": 0,
@@ -110,7 +110,7 @@ class Timelapse:
             rec = self.rec
         rec["thread"] = threading.Thread(target=self._record, args=(rec,), name="timelapse", daemon=True)
         rec["thread"].start()
-        log_notify.info("timelapse started: a photo every %d s from camera %d (%s)", rec["interval"], cam.number,
+        log_timelapse.info("timelapse started: a photo every %d s from camera %d (%s)", rec["interval"], cam.number,
                         cam.name)
 
     def _tool_up(self, rec):
@@ -145,11 +145,11 @@ class Timelapse:
             try:
                 rec["clear_z"] = retract_height(text)
             except Exception:
-                log_notify.exception("timelapse: reading the program's retract height failed")
+                log_timelapse.exception("timelapse: reading the program's retract height failed")
             if rec["clear_z"] is None:
-                log_notify.info("timelapse: no retract height found in the program, photos on time only")
+                log_timelapse.info("timelapse: no retract height found in the program, photos on time only")
             else:
-                log_notify.info("timelapse: photos preferably with the tool above Z %.3f", rec["clear_z"])
+                log_timelapse.info("timelapse: photos preferably with the tool above Z %.3f", rec["clear_z"])
             next_shot = time.time() + SNAPSHOT_WARMUP
             while True:
                 stopped = rec["stop"].wait(max(0.0, next_shot - time.time()))
@@ -166,7 +166,7 @@ class Timelapse:
                             f.write(jpeg)
                         rec["frames"].append(path)
                     except OSError as e:
-                        log_notify.error("timelapse: cannot save a photo: %s", e)
+                        log_timelapse.error("timelapse: cannot save a photo: %s", e)
                         break
                 if stopped:
                     break  # the photo just taken shows the finished job
@@ -178,7 +178,7 @@ class Timelapse:
                             pass
                     rec["frames"] = rec["frames"][::2]
                     rec["interval"] *= 2
-                    log_notify.info("timelapse: long job, now a photo every %d s", rec["interval"])
+                    log_timelapse.info("timelapse: long job, now a photo every %d s", rec["interval"])
                 # Not two photos of the same moment when the last one waited for the tool
                 next_shot = max(next_shot + rec["interval"], time.time() + rec["interval"] / 2)
         finally:
@@ -210,7 +210,7 @@ class Timelapse:
     def _encode(self, rec):
         frames = rec["frames"]
         if len(frames) < 3:
-            log_notify.info("timelapse: only %d photo(s), no video", len(frames))
+            log_timelapse.info("timelapse: only %d photo(s), no video", len(frames))
             return None
         for i, path in enumerate(frames):  # ffmpeg wants numbers without gaps
             os.replace(path, os.path.join(rec["dir"], "f%06d.jpg" % i))
@@ -241,14 +241,14 @@ class Timelapse:
                 r = subprocess.run(nice + source + opts + [out], stdin=subprocess.DEVNULL, capture_output=True,
                                    text=True, timeout=900)
             except (OSError, subprocess.SubprocessError) as e:
-                log_notify.error("timelapse: ffmpeg failed: %s", e)
+                log_timelapse.error("timelapse: ffmpeg failed: %s", e)
                 return None
             if r.returncode == 0 and os.path.isfile(out):
-                log_notify.info("timelapse: %s (%d photos, %d with the tool lifted, %d fps, %.0f KB) made in %.0f s",
+                log_timelapse.info("timelapse: %s (%d photos, %d with the tool lifted, %d fps, %.0f KB) made in %.0f s",
                                 os.path.basename(out), len(frames), rec["lifted"], fps,
                                 os.path.getsize(out) / 1024, time.time() - t0)
                 return out
-            log_notify.warning("timelapse: ffmpeg could not make %s: %s", os.path.basename(out),
+            log_timelapse.warning("timelapse: ffmpeg could not make %s: %s", os.path.basename(out),
                                (r.stderr or "").strip().replace("\n", " | ")[-300:])
             try:
                 os.remove(out)

@@ -91,7 +91,7 @@ class Handler(FakeHandler):
             return {}
 
     def do_GET(self):
-        if self.path in ("/", "/index.html"):
+        if self.path in ("/", "/index.html", "/dev.js"):
             self._page()
         elif self.path == "/dev/state":
             with LOCK:

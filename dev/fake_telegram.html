@@ -25,10 +25,10 @@
 <header><b>Fake Telegram · chat with @observatory_dev_bot</b><small>dev/fake_telegram.py</small><button id="clear" type="button">Clear</button></header>
 <div id="log"></div>
 <form id="say"><span id="cmds"></span><button id="limit" type="button">Next send: 429 (retry in 3 s)</button><input id="text" placeholder="Message or command, e.g. /status" autocomplete="off"><button>Send</button></form>
+<script src="/dev.js"></script>
 <script>
 let seq = -1;
 const log = document.getElementById('log');
-const esc = (t) => String(t).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 // The bot's text is Telegram HTML: keep only its tags (b, i, u, s, code, pre, a)
 const html = (t) => esc(t).replace(/&lt;(\/?)(b|i|u|s|code|pre|a)( href=&quot;[^&]*&quot;)?&gt;/g, (m, slash, tag, href) =>
   '<' + slash + tag + (href ? href.replace(/&quot;/g, '"') : '') + '>');

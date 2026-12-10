@@ -79,7 +79,7 @@ class Handler(FakeHandler):
         self._send(200, {"ok": True, "result": result})
 
     def do_GET(self):
-        if self.path in ("/", "/index.html"):
+        if self.path in ("/", "/index.html", "/dev.js"):
             self._page()
         elif self.path.startswith("/dev/chat"):
             with LOCK:

@@ -33,11 +33,11 @@ devices as it would with the real one. Changes here show in the dashboard within
   <div class="row"><label><input type="checkbox" id="offline"> Offline: every call fails (HTTP 503)</label></div>
   <h2 style="margin-top:12px">Services called</h2><ul id="calls"></ul></section>
 </div>
+<script src="/dev.js"></script>
 <script>
 const SEN = 'sensor.smart_sen55_';
 const NAMES = { pm_1_0um_weight_concentration: 'PM1', pm_2_5um_weight_concentration: 'PM2.5', pm_4_0um_weight_concentration: 'PM4',
   pm_10_0um_weight_concentration: 'PM10', temperature: 'Temperature', humidity: 'Humidity', voc: 'VOC index', nox: 'NOx index' };
-const esc = (t) => String(t).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const set = (d) => fetch('/dev/set', { method: 'POST', body: JSON.stringify(d) }).then(load);
 let editing = null;
 async function load() {

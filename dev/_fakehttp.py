@@ -23,8 +23,9 @@ class FakeHandler(BaseHTTPRequestHandler):
         self.wfile.write(data)
 
     def _page(self):
-        with open(os.path.join(HERE, self.page), "rb") as f:
-            self._send(200, f.read(), "text/html; charset=utf-8")
+        js = self.path == "/dev.js"   # the helpers both pages share
+        with open(os.path.join(HERE, "dev.js" if js else self.page), "rb") as f:
+            self._send(200, f.read(), "text/javascript; charset=utf-8" if js else "text/html; charset=utf-8")
 
 
 def serve(port, handler, name):

@@ -212,7 +212,7 @@ class Hub:
     # ----- console: what happened, for the dashboard's Console tab -----
 
     def log(self, kind, text):
-        """A line for the dashboard's Console tab (also written to the log). kind: info | ok | warn | err | cmd | tng"""
+        """A line for the dashboard's Console tab (also written to the log). kind: info | ok | warn | err | cmd"""
         level = logging.ERROR if kind == "err" else logging.WARNING if kind == "warn" else logging.INFO
         log_machine.log(level, "%s%s", "command: " if kind == "cmd" else "", text)
         with self.cond:
