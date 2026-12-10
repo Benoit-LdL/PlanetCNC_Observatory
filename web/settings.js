@@ -7,7 +7,7 @@
 // (the shop devices need to know whether Home Assistant is set up, so they come after it).
 import { initHelp } from './help.js';
 import { followState } from './nav.js';
-import { initSystem, systemOnState } from './system-ui.js';
+import { initEstop, estopOnState } from './estop.js';
 import { bindSettings, initFolds, settingsLoad, settingsOnRev } from './settings-core.js';
 import { $ } from './util.js';
 import './settings-machine.js';
@@ -21,14 +21,14 @@ import { logsLoad } from './settings-logs.js';
 
 /** Another browser saved something (the state's settings_rev moved on): show it here. */
 function settingsOnState(s) {
-  systemOnState(s);
+  estopOnState(s);
   settingsOnRev(s);
 }
 
 bindSettings();   // the simple controls (data-setting in settings.html)
 initHelp($('settings'));
 initFolds();
-initSystem();
+initEstop();
 followState(settingsOnState, 'Settings');   // status, E-stop and the menu, as on the other pages
 settingsLoad();
 logsLoad();

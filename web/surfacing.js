@@ -17,7 +17,7 @@ import { log } from './log.js';
 import { withGcodeExt } from './gcode-name.js';
 import { initHelp } from './help.js';
 import { followState } from './nav.js';
-import { initSystem, systemOnState } from './system-ui.js';
+import { initEstop, estopOnState } from './estop.js';
 import { sentence, fetchJson, UNREACHABLE, WRITE_HEADERS as writeHeaders } from './msg.js';
 import { loadBlockReason } from './load-reason.js';
 import { ask } from './dialog.js';
@@ -194,11 +194,11 @@ function onState(s) {
   if (!Object.keys(s).length) {
     state.tngLoad = UNREACHABLE;
     syncButtons();
-    systemOnState({});   // OFFLINE, and no E-stop from here
+    estopOnState({});   // OFFLINE, and no E-stop from here
     return;
   }
   {
-    systemOnState(s);   // status and E-stop in the top bar
+    estopOnState(s);   // status and E-stop in the top bar
     const w = s.work || [], m = s.machine || [];
     if (w.length >= 3 && m.length >= 3 && (s.idle || !state.travelOffset)) state.travelOffset = [0, 1, 2].map((k) => round3(w[k] - m[k]));
     // Where TNG's Z zero is now, and the tool: Surface more checks them against the last program's
@@ -388,7 +388,7 @@ const more = initMore({ state, travelNotes, withButtons, syncButtons, message })
     saved.current = saved.thickness;
     saved.target = saved.thickness - saved.depth;
   }
-  initSystem();   // the E-stop button
+  initEstop();   // the E-stop button
   initHelp($('form'));
   // The Pi's "More settings" win over this browser's copy: the last ones set, on any device
   const shared = await loadShared();

@@ -4,7 +4,7 @@ import { loadBlockReason } from './load-reason.js';
 import { buildToolpath, parseTools } from './gcode.js';
 import { log } from './log.js';
 import { GCODE_RE } from './gcode-name.js';
-import { initSystem, systemOnState } from './system-ui.js';
+import { initEstop, estopOnState } from './estop.js';
 import { navOnState, viewerQuery } from './nav.js';
 import { sentence, postJson, UNREACHABLE } from './msg.js';
 import { $, esc, fmtSize, fmtDate } from './util.js';
@@ -83,7 +83,7 @@ let shownBarWidth = '';   // what the job bar's width was last set to
 
 function renderInfo() {
   const s = state;
-  // The status pill in the top bar is drawn by system-ui.js, as on every page
+  // The status pill in the top bar is drawn by estop.js, as on every page
   const file = s.program_name || s.file || '';
   setText($('fileName'), file || 'No program loaded');   // wraps in full: no title needed
 
@@ -650,7 +650,7 @@ function onState(s) {
   tuneSync(s);
   outlineSync(s);
   consoleUpdate(s.console_seq);
-  systemOnState(s);
+  estopOnState(s);
   navOnState(s);
   camUpdate(s);
   rotateSync(s);
@@ -1644,7 +1644,7 @@ try {
   if (tab === 'console') setTab(tab);   // (a 'settings' tab from before: Settings is its own page now)
   else if (tab === 'files' || tab === 'feeds') savedTab = tab;
 } catch { /* ignore */ }
-initSystem();
+initEstop();
 renderDro();
 renderCode(true);
 connect();

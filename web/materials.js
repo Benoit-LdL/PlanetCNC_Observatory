@@ -8,7 +8,7 @@
 
 import { ask } from './dialog.js';
 import { followState } from './nav.js';
-import { initSystem, systemOnState } from './system-ui.js';
+import { initEstop, estopOnState } from './estop.js';
 import { initHelp } from './help.js';
 import { esc } from './util.js';
 import { sentence, UNREACHABLE } from './msg.js';
@@ -234,9 +234,9 @@ const bits = libraryTable(document.getElementById('bitsCard'), {
   keys: [['d', 'Bit diameter', 'mm']],
 });
 
-initSystem();   // the E-stop button
+initEstop();   // the E-stop button
 initHelp();
-followState(systemOnState, 'Stock & Bit');   // as in the menu
+followState(estopOnState, 'Stock & Bit');   // as in the menu
 
 materials.load();
 bits.load();

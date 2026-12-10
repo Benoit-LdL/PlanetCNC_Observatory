@@ -1135,7 +1135,7 @@ input.bad { border-color: var(--md-error) !important; box-shadow: inset 0 0 0 1p
 .ask-body p { margin: 0; }
 .ask-field { margin-top: 12px; }
 .ask-field label { background: var(--md-surface-container-high); }
-/* The E-stop popup (system-ui.js): a red and white hazard-stripe bezel around the usual dialog */
+/* The E-stop popup (estop.js): a red and white hazard-stripe bezel around the usual dialog */
 .estop-dlg { width: min(480px, calc(100vw - 32px)); padding: 14px; border-radius: 32px;
              background: repeating-linear-gradient(-45deg, var(--estop) 0 16px, var(--hazard-light) 16px 32px);
              box-shadow: 0 8px 32px rgba(0, 0, 0, .45); }

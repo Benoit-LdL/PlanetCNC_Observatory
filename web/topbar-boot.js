@@ -46,7 +46,7 @@
     ['system', '/system', 'System', 'Versions, updates, the Raspberry Pi'],
   ];
   // The bar itself, the same on every page (each page has an empty <header class="topbar" id="topbar">): the logo
-  // that switches day / night, the name, the status and the E-stop (system-ui.js and nav.js fill them in).
+  // that switches day / night, the name, the status and the E-stop (estop.js and nav.js fill them in).
   let topbar = document.getElementById('topbar');
   if (topbar) {
     topbar.innerHTML = '<button class="logo-btn" id="themeBtn" type="button"><img class="logo-night" src="logo-moon.png" alt="" width="40" height="40">'
