@@ -30,6 +30,12 @@
 // comes down there in the air and starts the next line - slower, but each line cuts the same
 // way, which shows whether a tramming or tool-mark problem depends on the direction of travel.
 //
+// The first move: the bit's height when the program starts is not known (the spoilboard mode's Z0 is
+// the spoilboard, so a bit touched off beside the stock sits below the stock top), so the program starts
+// the spindle, goes up to the safe height (above the stock's original top, in every mode) and only then
+// rapids to the start point in X and Y and down. If the last program parked the bit at the safe height,
+// the lift is no move at all. A bit above the safe height comes down to it: clamps must be lower than that.
+//
 // Surface more (option `more`: {from, extra}): the same program again, for when the first one didn't reach
 // the lowest part of the top. Z zero stays where it was: the passes start at Z `from`, where the last program
 // ended, and go `extra` deeper. The safe height stays above the stock's original top, where the parts the first
@@ -249,7 +255,7 @@ export function planSurfacing(input, { date = new Date(), travel = null, more = 
     ? `(Z zero: spoilboard - stock top at Z${fmt(top)}, cut to ${fmt(p.target)} mm thick)`
     : '(Z zero: highest point of the stock top)');
   G('(X0 Y0: front-left corner of the stock)');
-  G('(First move: X and Y at the height the bit is at, then down - start with the bit clear of the stock and clamps)');
+  G(`(First move: up to the safe height Z${fmt(safeZ)} wherever the bit is, then X and Y, then down - a bit above that height comes down to it, so keep clamps lower than that)`);
   if (more) {
     G(`(Surface more: from Z${fmt(more.from)}, where the last program ended, ${fmt(more.extra)} mm deeper - same Z zero)`);
     G(`(Removes ${fmt(more.extra)} mm more in ${passes} pass${passes > 1 ? 'es' : ''} of ${fmt(passDepth)} mm, to Z${fmt(finalTop)}, cutting along ${axis})`);
@@ -271,7 +277,14 @@ export function planSurfacing(input, { date = new Date(), travel = null, more = 
     G(`G4 P${fmt(p.dwell)}`);
     moves.push({ x: cur[0], y: cur[1], z: cur[2], rapid: false, feed: 0, dwell: p.dwell, pass: 0 });
   }
-  // XY first, at whatever height the bit is at, then down: no trip up to the safe height first
+  // Up to the safe height, then XY, then down. The bit's height at the start is not known: in the
+  // spoilboard mode Z0 is the spoilboard, so a bit touched off beside the stock sits below the stock
+  // top, and with Z0 on the stock top it sits right at the top. Either way a sideways rapid at that
+  // height can drive the spinning bit into the stock or a clamp. The safe height is above the stock's
+  // original top in every mode (also for Surface more), so this never goes down into the stock. When
+  // the last program parked the bit at the safe height, this move is nothing: no needless trip.
+  G(`G0 Z${fmt(safeZ)}`);
+  go(null, safeZ, true, 0, 0);
   G(`G0 ${xy(cur)}`);
   G(`G0 Z${fmt(startZ + 1)}`);
   go(null, startZ + 1, true, 0, 0);
