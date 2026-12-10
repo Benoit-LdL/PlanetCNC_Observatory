@@ -18,6 +18,7 @@ let state = {};
 let sys = null;             // last /api/system answer
 let pollTimer = null;
 let restarting = false;
+let waiting = false;   // waitForServer is running (an update restart or a reboot)
 
 const fmtAgo = (t) => {
   if (!t) return 'not yet';
@@ -332,7 +333,7 @@ async function load() {
     sys = await (await fetch('/api/system', { cache: 'no-store' })).json();
     render();
   } catch {
-    setStatus('updStatus', UNREACHABLE, 'err');
+    if (!restarting && !waiting) setStatus('updStatus', UNREACHABLE, 'err');   // not while the restart is awaited
   }
   clearTimeout(pollTimer);
   if (!document.hidden) pollTimer = setTimeout(load, sys?.os?.busy ? 1500 : 5000);
@@ -377,6 +378,7 @@ function autoCheck() {
 
 /** After an update or a reboot the server restarts; wait until it answers again, then reload. */
 async function waitForServer(statusId, message, first, tries) {
+  waiting = true;
   setStatus(statusId, message);
   await sleep(first);
   for (let i = 0; i < tries; i++) {
@@ -386,6 +388,7 @@ async function waitForServer(statusId, message, first, tries) {
     await sleep(1000);
   }
   restarting = false;
+  waiting = false;
   setStatus(statusId, 'The server did not come back – check it over SSH: journalctl -u planetcnc-web -n 30', 'err');
   render();
 }

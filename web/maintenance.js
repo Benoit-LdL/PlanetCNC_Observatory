@@ -23,6 +23,7 @@ let sub = null;
 let data = null;                 // the last GET /api/maintenance
 let lastSummary = '';            // due/soon from the state, to refresh when it changes
 let timer = null;
+let lastText = '';               // the last response, to redraw only when it changed
 const openLogs = new Set();      // tasks whose done-log is unfolded (kept across refreshes)
 
 // ---------------------------------------------------------------- formatting
@@ -44,17 +45,22 @@ const kindLabel = (task) => {
 // ---------------------------------------------------------------- server
 
 async function load() {
+  if (document.hidden) { clearTimeout(timer); timer = setTimeout(load, REFRESH); return; }
   try {
     const r = await fetch('/api/maintenance', { cache: 'no-store' });
     if (!r.ok) throw new Error(r.status);
-    data = await r.json();
-    render();
+    const text = await r.text();
+    data = JSON.parse(text);
+    if (text !== lastText) { lastText = text; render(); }   // an identical answer keeps the card (and its focus) as is
   } catch {
     if (!data) body.innerHTML = '<p class="set-hint">Maintenance is not available right now.</p>';
   }
   clearTimeout(timer);
   timer = setTimeout(load, REFRESH);
 }
+
+// A hidden tab does not poll; it reloads when shown again
+document.addEventListener('visibilitychange', () => { if (!document.hidden && card) load(); });
 
 /** POST a change; on success reload, else say why. Returns true when it worked. */
 async function send(path, obj) {

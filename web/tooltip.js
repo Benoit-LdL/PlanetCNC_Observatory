@@ -7,7 +7,7 @@
 (function () {
   var SHOW_AFTER = 450;     // ms resting on it, about the browser's own delay
   var AGAIN_WITHIN = 300;   // ms: moving on to the next button shows its tip at once
-  var tip = null, el = null, timer = 0, lastHide = 0;
+  var tip = null, el = null, timer = 0, lastHide = 0, poll = 0;
   var popover = typeof HTMLElement !== 'undefined' && 'showPopover' in HTMLElement.prototype;
 
   function box() {
@@ -76,6 +76,7 @@
     }
     giveBack(el);
     el = null;
+    clearInterval(poll); poll = 0;   // nothing followed: no polling
   }
 
   var since = 0;   // when the pointer came onto it (kept when the page redraws it: see below)
@@ -86,6 +87,7 @@
     hide();
     if (!t || !take(t) && !t.hasAttribute('data-tip')) return;
     el = t;
+    if (!poll) poll = setInterval(follow, 300);   // only while a tip is followed (mouse only)
     if (watch) watch.observe(t, { attributes: true, attributeFilter: ['title'] });
     if (wait == null) { since = Date.now(); wait = since - lastHide < AGAIN_WITHIN ? 0 : SHOW_AFTER; }
     timer = setTimeout(show, wait);
@@ -94,7 +96,7 @@
   // The page redraws what is under the pointer (values updated every second): the tip follows the new one
   var px = -1, py = -1;
   document.addEventListener('pointermove', function (e) { if (e.pointerType === 'mouse') { px = e.clientX; py = e.clientY; } }, true);
-  setInterval(function () {
+  function follow() {
     if (!el || el.isConnected) return;
     var shown = tip && !tip.hidden;
     el = null;   // gone: nothing to give back
@@ -104,7 +106,7 @@
     var keep = since;
     if (px >= 0) hover(document.elementFromPoint(px, py), shown ? 0 : Math.max(0, SHOW_AFTER - (Date.now() - since)));
     since = keep;
-  }, 300);
+  }
   document.addEventListener('pointerout', function (e) {
     if (!el || e.pointerType !== 'mouse') return;
     var to = e.relatedTarget;

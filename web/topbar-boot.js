@@ -4,6 +4,10 @@
 // sessionStorage by nav.js). With the page transition in style.css the bar and the menu stay
 // still when moving between pages; the page's own scripts take over from its first update.
 // It also runs the day / night switch, the logo at the top left (the theme itself is set by theme-boot.js).
+// Sections, in order (window functions exposed): the menu and the Pi rings (piGauges); the air alert and
+// the air button and panel (airGauges); shop devices (shopDevices, shopIcon); what an air value and the
+// Pi's power mean, in the gauge popups (climateHtml); the day / night switch; the viewers button
+// (showViewers, viewerRows); the logo's parallax.
 (function () {
   var FILLED = { system: true };   // filled icons; the others are drawn as outlines
   var ICON = {
@@ -474,48 +478,48 @@
     clearTimeout(shopToastTimer);
     shopToastTimer = setTimeout(function () { shopToast.hidden = true; }, 6000);
   }
+  function shopDevice(entity) {
+    return shopLast ? shopLast.devices.find(function (x) { return x.entity === entity; }) : undefined;
+  }
+  /** POST to /api/shop/<path>; on a failure (also no answer within 8 s) fail(why), else clear the message. */
+  function shopPost(path, body, fail) {
+    var ctl = new AbortController(), t = setTimeout(function () { ctl.abort(); }, 8000);
+    fetch('/api/shop/' + path, {
+      method: 'POST', headers: { 'X-CNC-Control': '1', 'Content-Type': 'application/json' },
+      body: JSON.stringify(body), signal: ctl.signal,
+    }).then(function (r) {
+      return r.json().catch(function () { return { ok: false, message: 'HTTP ' + r.status }; });
+    }).then(function (res) {
+      clearTimeout(t);
+      if (!res.ok) fail(res.message || 'failed');
+      else shopPanel.querySelector('.shop-msg').textContent = '';
+    }, function () { clearTimeout(t); fail('the Raspberry Pi is not reachable'); });
+  }
+  function shopFail(t, el) {
+    shopSay(t.charAt(0).toUpperCase() + t.slice(1) + (/[.!?]$/.test(t) ? '' : '.'), el);
+  }
   function shopSwitch(entity, on, el) {
     shopPending[entity] = { on: on, until: Date.now() + SHOP_PENDING_FOR };
     if (shopLast) window.shopDevices(shopLast);
-    var d = shopLast && shopLast.devices.filter(function (x) { return x.entity === entity; })[0];
-    var fail = function (why) {
+    var d = shopDevice(entity);
+    shopPost('switch', { entity: entity, on: on }, function (why) {
       delete shopPending[entity];
       if (shopLast) window.shopDevices(shopLast);
-      var t = 'Could not switch ' + (d ? d.name : entity) + ': ' + why;
-      shopSay(t.charAt(0).toUpperCase() + t.slice(1) + (/[.!?]$/.test(t) ? '' : '.'), el);
-    };
-    fetch('/api/shop/switch', {
-      method: 'POST', headers: { 'X-CNC-Control': '1', 'Content-Type': 'application/json' },
-      body: JSON.stringify({ entity: entity, on: on }),
-    }).then(function (r) {
-      return r.json().catch(function () { return { ok: false, message: 'HTTP ' + r.status }; });
-    }).then(function (res) {
-      if (!res.ok) fail(res.message || 'failed');
-      else shopPanel.querySelector('.shop-msg').textContent = '';
-    }, function () { fail('the Raspberry Pi is not reachable'); });
+      shopFail('Could not switch ' + (d ? d.name : entity) + ': ' + why, el);
+    });
   }
   /** Set a fan's preset; an off fan is turned on with it (the server does both in one call). */
   function shopPreset(entity, preset, el) {
-    var d = shopLast && shopLast.devices.filter(function (x) { return x.entity === entity; })[0];
+    var d = shopDevice(entity);
     shopPresetPending[entity] = { preset: preset, until: Date.now() + SHOP_PENDING_FOR };
     if (d && d.state === 'off') shopPending[entity] = { on: true, until: Date.now() + SHOP_PENDING_FOR };
     if (shopLast) window.shopDevices(shopLast);
-    var fail = function (why) {
+    shopPost('preset', { entity: entity, preset: preset }, function (why) {
       delete shopPresetPending[entity];
       delete shopPending[entity];
       if (shopLast) window.shopDevices(shopLast);
-      var t = 'Could not set ' + (d ? d.name : entity) + ' to ' + preset + ': ' + why;
-      shopSay(t.charAt(0).toUpperCase() + t.slice(1) + (/[.!?]$/.test(t) ? '' : '.'), el);
-    };
-    fetch('/api/shop/preset', {
-      method: 'POST', headers: { 'X-CNC-Control': '1', 'Content-Type': 'application/json' },
-      body: JSON.stringify({ entity: entity, preset: preset }),
-    }).then(function (r) {
-      return r.json().catch(function () { return { ok: false, message: 'HTTP ' + r.status }; });
-    }).then(function (res) {
-      if (!res.ok) fail(res.message || 'failed');
-      else shopPanel.querySelector('.shop-msg').textContent = '';
-    }, function () { fail('the Raspberry Pi is not reachable'); });
+      shopFail('Could not set ' + (d ? d.name : entity) + ' to ' + preset + ': ' + why, el);
+    });
   }
   window.shopDevices = function (shop) {
     var bar = document.querySelector('.topbar');
@@ -533,11 +537,11 @@
     });
     var now = Date.now();
     for (var eid in shopPending) {
-      var p0 = shopPending[eid], d0 = shop.devices.filter(function (x) { return x.entity === eid; })[0];
+      var p0 = shopPending[eid], d0 = shop.devices.find(function (x) { return x.entity === eid; });
       if (!d0 || now > p0.until || d0.state === (p0.on ? 'on' : 'off')) delete shopPending[eid];
     }
     for (var pid in shopPresetPending) {
-      var q0 = shopPresetPending[pid], e0 = shop.devices.filter(function (x) { return x.entity === pid; })[0];
+      var q0 = shopPresetPending[pid], e0 = shop.devices.find(function (x) { return x.entity === pid; });
       if (!e0 || now > q0.until || e0.preset === q0.preset) delete shopPresetPending[pid];
     }
     // The same as the last time (the messages come 5-10 times a second, this changes every few seconds): only the fit
@@ -909,6 +913,11 @@
     viewBtn.addEventListener('mouseleave', viewLeave);
     viewPanel.addEventListener('mouseenter', viewEnter);
     viewPanel.addEventListener('mouseleave', viewLeave);
+    // Keyboard and touch: the button opens it on focus or click, and Escape or leaving it closes it
+    viewBtn.addEventListener('focus', viewEnter);
+    viewBtn.addEventListener('click', viewEnter);
+    viewBtn.addEventListener('blur', viewLeave);
+    document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && !viewPanel.hidden) openViewers(false); });
   }
   function ago(sec) {
     sec = Math.max(0, sec);

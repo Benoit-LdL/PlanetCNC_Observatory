@@ -1,6 +1,8 @@
 // The top bar's and the menu's live parts, the same on every page. The menu itself is drawn by
-// topbar-boot.js while the page loads; this keeps the update dot, the machine name and the
-// Raspberry Pi's health rings current, and remembers what they show (sessionStorage) so the next
+// topbar-boot.js while the page loads; this keeps the update dot, the machine name, the Raspberry
+// Pi's health rings, the air quality, the viewers, the shop devices and the maintenance dot current
+// (navOnState hands each its part of the state), keeps this browser's viewer id (viewerId), runs the
+// state loop for the pages (followState), and remembers what is shown (sessionStorage) so the next
 // page starts with the same picture.
 
 const nav = document.getElementById('pagenav');

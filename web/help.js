@@ -43,6 +43,7 @@ const hideSoon = () => {
 };
 
 let n = 0;
+let globalsOn = false;   // the document/window listeners are installed once, however often initHelp runs
 
 export function initHelp(root = document) {
   for (const group of root.querySelectorAll('.set-group')) {
@@ -56,11 +57,13 @@ export function initHelp(root = document) {
     byField.set(id, [...(byField.get(id) || []), el]);
   }
   for (const [id, items] of byField) {
-    const label = root.querySelector(`label[for="${id}"]`) || root.querySelector(`#${CSS.escape(id)}`);
+    const label = root.querySelector(`label[for="${CSS.escape(id)}"]`) || root.querySelector(`#${CSS.escape(id)}`);
     // In the label, or in its .help-at part (a checkbox label: next to the text, not the box)
     const host = label?.querySelector('.help-at') || label;
     if (host) attach(host, items, host.querySelector(':scope > .unit'));
   }
+  if (globalsOn) return;
+  globalsOn = true;
   document.addEventListener('click', (e) => { if (open && !open.pop.contains(e.target)) hide(); });
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && open) { open.btn.focus(); hide(); } });
   // The page (or what holds the "?") scrolls: a popup left behind would point at nothing. Other things
