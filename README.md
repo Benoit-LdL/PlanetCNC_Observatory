@@ -107,6 +107,7 @@ Assistant and Telegram), see [dev/README.md](dev/README.md).
 - No `title=` tooltips for hover information: use the styled `.help-pop` popup
   (`web/tooltip.js` turns `title` attributes into it).
 - Test with `python dev/run.py --data <a new scratch folder>`, and never with the real data or `dev/data`.
+- Pages carry a Content-Security-Policy (`observatory/handler.py`): no inline scripts except the import map (allowed by its hash), no other script hosts. three.js is pinned (0.160.0) with `integrity` hashes in the import maps of `web/index.html` and `web/surfacing.html`: after changing the version, regenerate the four hashes (sha384 of each file from jsDelivr).
 
 ## Installation
 
