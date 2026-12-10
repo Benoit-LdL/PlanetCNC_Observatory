@@ -24,6 +24,8 @@ let state = {};
 let coordMode = 'work';
 let programId = null;
 let programLoading = null;
+let programRetry = null;      // { id, until }: a failed load of this program id is not retried before then
+let programBackoff = 5000;    // ms; doubles with each failure (up to 60 s)
 let jobStart = null;
 let wasRunning = false;
 let bedOffset = null;   // work - machine, measured while idle (see the bed in onState)
@@ -392,7 +394,10 @@ function showProgram(text) {
 async function loadProgram(id) {
   programId = id;
   const started = performance.now();
-  const req = (programLoading = fetch('/api/program', { cache: 'no-cache' }).then((r) => r.json()));
+  const req = (programLoading = fetch('/api/program', { cache: 'no-cache' }).then((r) => {
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    return r.json();
+  }));
   codeLines = [];
   renderCode(true);
   try {
@@ -401,11 +406,14 @@ async function loadProgram(id) {
     log.info(`program loaded: ${prog.name || '(none)'}, ${Math.round((prog.text || '').length / 1024)} KB ` +
       `in ${Math.round(performance.now() - started)} ms`);
     showProgram(prog.text);
+    programBackoff = 5000;
     setActiveLine(state.line || 0);
     if (programId !== prog.id) programId = null;  // server changed in between: refetch next update
   } catch (e) {
     log.error('program load failed:', e);
     programId = null;
+    programRetry = { id, until: performance.now() + programBackoff };   // onState waits before trying again
+    programBackoff = Math.min(programBackoff * 2, 60000);
   } finally {
     if (programLoading === req) programLoading = null;
     renderCode(true);
@@ -631,7 +639,8 @@ function onState(s) {
 
   // While a file is previewed, the live program waits; it's reloaded when the preview closes.
   if (!preview) {
-    if (s.program_id && s.program_id !== programId && !programLoading) loadProgram(s.program_id);
+    if (s.program_id && s.program_id !== programId && !programLoading
+        && !(programRetry?.id === s.program_id && performance.now() < programRetry.until)) loadProgram(s.program_id);
     if (!s.program_id && programId) {
       programId = null;
       showProgram('');
@@ -742,7 +751,7 @@ const ICONS = {
   info: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8v.01"/></svg>',
 };
 let filesPath = '';
-let filesAbs = '';         // the open folder's full path on the Pi
+let filesKey = '';         // what the folder list on screen was built from (the 15 s refresh skips an unchanged one)
 let filesRoot = 'Files';
 let filesEnabled = false;
 let filesBusy = false;     // an upload is running
@@ -843,7 +852,9 @@ async function filesLoad(path) {
   filesPath = d.path;
   filesRoot = d.root;
   $('filesZipBtn').href = '/api/files/zip?path=' + encodeURIComponent(d.path);
-  filesAbs = d.abs || '';
+  const key = JSON.stringify([d.path, d.root, d.entries.map((e) => [e.name, e.dir, e.size, e.mtime])]);
+  if (key === filesKey && $('filesList').childElementCount) return;   // unchanged: keep the rows (and focus)
+  filesKey = key;
 
   const parts = d.path ? d.path.split('/') : [];
   let crumbs = `<button data-path="" data-folder="" title="${esc(d.root)}">${esc(d.root)}</button>`;
@@ -864,9 +875,9 @@ async function filesLoad(path) {
     const prog = GCODE_RE.test(e.name);
     const acts = [
       prog ? `<button class="ficon" data-info="${p}" title="Details: size, time, tools, does it fit the machine">${ICONS.info}</button>` : '',
-      GCODE_RE.test(e.name) ? `<button class="ficon" data-preview="${p}" title="Preview in 3D view">${ICONS.view}</button>` : '',
-      GCODE_RE.test(e.name) ? `<button class="ficon" data-load="${p}" title="Send to machine (TNG; it does not start it)">${ICONS.load}</button>` : '',
-      GCODE_RE.test(e.name) ? `<button class="ficon" data-tune="${p}" title="Feeds &amp; steps: change feeds and step height (saved as a new file)">${ICONS.tune}</button>` : '',
+      prog ? `<button class="ficon" data-preview="${p}" title="Preview in 3D view">${ICONS.view}</button>` : '',
+      prog ? `<button class="ficon" data-load="${p}" title="Send to machine (TNG; it does not start it)">${ICONS.load}</button>` : '',
+      prog ? `<button class="ficon" data-tune="${p}" title="Feeds &amp; steps: change feeds and step height (saved as a new file)">${ICONS.tune}</button>` : '',
       `<a class="ficon" href="/api/files/download?path=${encodeURIComponent(rel)}" download title="Download">${ICONS.down}</a>`,
       `<button class="ficon del" data-delete="${p}" title="Delete">${ICONS.del}</button>`,
     ].join('');

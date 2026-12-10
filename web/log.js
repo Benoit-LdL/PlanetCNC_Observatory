@@ -1,7 +1,8 @@
 // Sends what happens in this page (errors, connection trouble, slow loads) to the server's log,
 // so a problem seen on a tablet or phone can be looked at later on the Pi (Settings → Logs).
 
-const FLUSH_MS = 3000;     // collect lines this long before sending (errors go at once)
+const FLUSH_MS = 3000;     // collect lines this long before sending (errors a little sooner)
+const ERROR_MS = 500;      // errors go after this short batch delay
 const RETRY_MS = 10000;    // after a failed send
 const MAX_QUEUE = 200;     // lines kept while the server can't be reached
 
@@ -21,9 +22,15 @@ function add(level, args) {
   const msg = args.map(text).join(' ');
   (console[level] || console.log)(msg);
   if (level === 'debug' && !debugOn) return;
-  if (queue.length >= MAX_QUEUE) { queue.shift(); dropped++; }
-  queue.push({ t: Date.now() / 1000, level, msg });
-  schedule(level === 'error' ? 0 : FLUSH_MS);
+  const last = queue[queue.length - 1];
+  if (last && last.level === level && last.base === msg) {   // same line again: merge ("... x37")
+    last.n++;
+    last.msg = `${msg} \u00d7${last.n}`;
+  } else {
+    if (queue.length >= MAX_QUEUE) { queue.shift(); dropped++; }
+    queue.push({ t: Date.now() / 1000, level, msg, base: msg, n: 1 });
+  }
+  schedule(level === 'error' ? ERROR_MS : FLUSH_MS);
 }
 
 function schedule(ms) {
@@ -37,14 +44,19 @@ async function flush(leaving = false) {
   if (sending) { schedule(FLUSH_MS); return; }
   if (!queue.length) return;
   sending = true;
-  const entries = queue.splice(0);
+  let entries = queue.splice(0);
+  if (leaving) {   // a keepalive body is limited to 64 KB: send the newest lines that fit
+    let size = 0, keep = entries.length;
+    while (keep > 0 && (size += entries[keep - 1].msg.length * 2 + 80) < 60000) keep--;
+    if (keep > 0) { dropped += keep; entries = entries.slice(keep); }
+  }
   const lost = dropped;
   dropped = 0;
   try {
     const r = await fetch('/api/log', {
       method: 'POST', keepalive: leaving,
       headers: { 'Content-Type': 'application/json', 'X-CNC-Control': '1' },
-      body: JSON.stringify({ entries, dropped: lost }),
+      body: JSON.stringify({ entries: entries.map(({ t, level, msg }) => ({ t, level, msg })), dropped: lost }),
     });
     if (!r.ok) throw new Error(`HTTP ${r.status}`);
   } catch {

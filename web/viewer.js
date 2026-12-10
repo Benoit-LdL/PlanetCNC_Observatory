@@ -9,7 +9,7 @@ const themeColors = () => ({
   top: css('--path-top'), deep: css('--path-deep'), rapid: css('--rapid'), trace: css('--trace'),
 });
 // The tool: a gold (TiN-coated) cutter on a steel shank, in a darker steel holder
-export const TOOL = { cutter: 0xe0b040, shank: 0xb4bcc2, holder: 0x8c959c };
+const TOOL = { cutter: 0xe0b040, shank: 0xb4bcc2, holder: 0x8c959c };
 const MAX_TRACE_POINTS = 200000;
 
 export class Viewer {
@@ -466,7 +466,9 @@ export class Viewer {
     this.scene.background = this.colors.bg.clone();
     this.trace.material.color.copy(this.colors.trace);
     if (this.path && this.pathData) {
-      this.path.geometry.setAttribute('color', new THREE.BufferAttribute(this._pathColors(this.pathData), 3));
+      const attr = this.path.geometry.getAttribute('color');
+      attr.array.set(this._pathColors(this.pathData));   // same size: update in place, no new GPU buffer
+      attr.needsUpdate = true;
     }
     this._buildWorld();
     this.onTheme?.();   // a page's own additions (the surfacing stock)
