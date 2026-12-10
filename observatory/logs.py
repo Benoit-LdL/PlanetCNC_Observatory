@@ -1,5 +1,6 @@
 """Logging: everything worth knowing afterwards goes to logs/server.log (rotated, cleaned up
-automatically) and the important part also to stdout (journalctl). Also the count of open live
+automatically) and warnings and errors also to stdout (journalctl); without a log file (--log-dir none)
+stdout gets everything at INFO. Detailed (DEBUG) logging goes to the file only, and only while switched on. Also the count of open live
 connections and the status line written every few minutes."""
 
 import logging
@@ -49,7 +50,6 @@ class LogManager:
         self.low_disk_reported = False
 
     def setup(self, log_dir, max_mb, keep_days, debug):
-        LOG.setLevel(logging.DEBUG)
         LOG.propagate = False
         console = logging.StreamHandler(sys.stdout)
         console.setLevel(logging.INFO)
@@ -67,6 +67,7 @@ class LogManager:
                 handler.setFormatter(logging.Formatter(LOG_FORMAT, LOG_DATE_FORMAT))
                 LOG.addHandler(handler)
                 self.dir, self.file_handler = os.path.abspath(log_dir), handler
+                console.setLevel(logging.WARNING)   # the file has the INFO lines: not written a second time via journald
             except OSError as e:
                 LOG.error("cannot write logs to %s: %s - logging to the console only", log_dir, e)
         self.set_debug(debug)
@@ -80,6 +81,8 @@ class LogManager:
             threading.Thread(target=self._cleanup_loop, name="log-cleanup", daemon=True).start()
 
     def set_debug(self, on):
+        # The logger's own level too: with debug off the many log_http.debug calls then build no LogRecord at all
+        LOG.setLevel(logging.DEBUG if on and self.file_handler else logging.INFO)
         if self.file_handler:
             self.file_handler.setLevel(logging.DEBUG if on else logging.INFO)
 

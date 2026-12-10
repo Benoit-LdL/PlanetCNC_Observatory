@@ -1,6 +1,7 @@
 """The web server's requests: the bridge's updates (/api/state), the pages and the dashboard's API
-(/api/...), the live streams (state, camera), files, settings, updates and logs. Every route is in
-Handler.do_GET / do_POST; what they do is in the methods below them, grouped by subject."""
+(/api/...), the live streams (state, camera), files, settings, updates and logs. The routes are in
+Handler.do_GET / do_POST, except what the features add: those register in routes.GET / routes.POST (gcode_meta,
+history, maintenance, outline...). What they do is in the methods below them, grouped by subject."""
 
 import functools
 import gzip
@@ -60,6 +61,10 @@ SSE_FEED_LOCK = threading.Lock()
 SEND_CHUNK = 1 << 20           # _send writes this much at a time: IDLE_TIMEOUT applies to each write
 GZIP_MIN_BYTES = 600           # smaller files are sent as they are
 GZIP_TYPES = ("text/", "application/json", "application/javascript", "image/svg+xml")  # worth compressing
+STATIC_TYPES = {".html": "text/html; charset=utf-8", ".css": "text/css; charset=utf-8",
+                ".js": "text/javascript; charset=utf-8", ".mjs": "text/javascript; charset=utf-8",
+                ".json": "application/json; charset=utf-8", ".svg": "image/svg+xml", ".png": "image/png",
+                ".webp": "image/webp", ".woff2": "font/woff2", ".glb": "model/gltf-binary"}
 STATIC_GZIP = {}               # file path -> (mtime_ns, size, gzip of it): the pages are compressed once
 PROGRAM_GZIP = {"id": None, "body": None}   # the loaded program's JSON, gzipped once per program id (_program)
 PROGRAM_GZIP_LOCK = threading.Lock()
@@ -72,7 +77,9 @@ ALLOWED_HOSTS = {"localhost", socket.gethostname().lower(), socket.gethostname()
 REFUSED_HOSTS = set()          # Host names already reported
 BRIDGE_PATHS = ("/api/state", "/api/program")   # the bridge's posts: it may use any name for this server
 CLIENT_LOG_LIMIT = 120         # lines per minute a browser may send to the log
-REJECTED_BRIDGES = set()  # addresses already reported for a wrong token
+REJECTED_BRIDGES = {}     # address -> when it was last reported for a wrong token (again after REJECTED_REPORT_EVERY)
+REJECTED_REPORT_EVERY = 600   # s; so a token broken again later is logged again without a restart
+REJECTED_LOCK = threading.Lock()
 CLIENT_LOG_RATE = {}      # browser address -> (minute started, lines received), for CLIENT_LOG_LIMIT
 CLIENT_LOG_LOCK = threading.Lock()
 
@@ -279,6 +286,15 @@ class Handler(BaseHTTPRequestHandler):
     # ---------- routes ----------
 
     def do_HEAD(self):
+        # HEAD is answered by the GET handler, which would stream a live body, build a whole zip or queue a TNG
+        # call just to throw the body away: only the cheap routes (pages, files, JSON) answer it.
+        path = urlparse(self.path).path
+        if path in ("/api/events", "/api/camera.mjpg", "/api/files/zip") or path.startswith("/api/tng/"):
+            self.send_response(405)
+            self.send_header("Allow", "GET, POST")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
         self.do_GET()
 
     @answers_errors
@@ -437,8 +453,14 @@ class Handler(BaseHTTPRequestHandler):
             return
         if not self._bridge_authorized():
             client = self.client_address[0]
-            if client not in REJECTED_BRIDGES:
-                REJECTED_BRIDGES.add(client)
+            with REJECTED_LOCK:
+                now = time.time()
+                report = now - REJECTED_BRIDGES.get(client, -REJECTED_REPORT_EVERY) >= REJECTED_REPORT_EVERY
+                if report:
+                    REJECTED_BRIDGES[client] = now
+                    for ip in [a for a, t in REJECTED_BRIDGES.items() if now - t > 6 * REJECTED_REPORT_EVERY]:
+                        del REJECTED_BRIDGES[ip]   # an address that stopped trying is forgotten
+            if report:
                 log_bridge.warning("rejected a bridge from %s: %s", client, (
                     "wrong token (TOKEN in the bridge must match --token)" if CONFIG.token else
                     "without --token only a bridge on this machine is accepted"))
@@ -517,6 +539,8 @@ class Handler(BaseHTTPRequestHandler):
             window_start, count = CLIENT_LOG_RATE.get(ip, (now, 0))
             if now - window_start > 60:
                 window_start, count = now, 0
+                for old in [a for a, (t, _) in CLIENT_LOG_RATE.items() if now - t > 60]:
+                    del CLIENT_LOG_RATE[old]   # one entry per address seen would only grow
             entries = data.get("entries") if isinstance(data.get("entries"), list) else []
             allowed = max(0, CLIENT_LOG_LIMIT - count)
             CLIENT_LOG_RATE[ip] = (window_start, count + len(entries))
@@ -1282,10 +1306,12 @@ class Handler(BaseHTTPRequestHandler):
             self._send(404, "Not found", "text/plain")
             return
         name = (os.path.basename(full) or "files") + ".zip"
+        root = os.path.realpath(CONFIG.files_dir)
         count = 0
         with tempfile.TemporaryFile() as tmp:
             try:
-                with zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED) as z:
+                # Level 1: G-code still shrinks a lot, and this runs on the request thread while TNG may be cutting
+                with zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED, compresslevel=1) as z:
                     for folder, dirs, files in os.walk(full):
                         dirs[:] = sorted(d for d in dirs if not d.startswith("."))
                         rel_dir = os.path.relpath(folder, full)
@@ -1294,8 +1320,11 @@ class Handler(BaseHTTPRequestHandler):
                         for f in sorted(files):
                             if f.startswith("."):
                                 continue
+                            src = os.path.join(folder, f)
+                            if os.path.islink(src) and not self._files_path(os.path.relpath(src, root)):
+                                continue   # a link out of the Files folder: the download refuses it too
                             try:
-                                z.write(os.path.join(folder, f), os.path.normpath(os.path.join(rel_dir, f)))
+                                z.write(src, os.path.normpath(os.path.join(rel_dir, f)))
                                 count += 1
                             except OSError as e:
                                 log_files.warning("zip of %s: skipped %s: %s", full, f, e)
@@ -1321,15 +1350,15 @@ class Handler(BaseHTTPRequestHandler):
         if not folder or not os.path.isdir(folder):
             self._json(404, {"ok": False, "message": "folder not found"})
             return
-        if not name or name.startswith(".") or any(c in name for c in '<>:"|?*\0'):
+        if not name or len(name) > 100 or name.startswith(".") or any(c in name for c in '<>:"|?*\0'):
             self._json(400, {"ok": False, "message": "invalid file name"})
             return
         try:
             length = int(self.headers.get("Content-Length") or 0)
         except ValueError:
             length = -1
-        if length < 0:
-            self._json(400, {"ok": False, "message": "invalid Content-Length"})
+        if length <= 0:   # a missing or empty body must not replace a program with an empty file
+            self._json(400, {"ok": False, "message": "invalid or missing Content-Length"})
             return
         if length > MAX_UPLOAD_BYTES:
             self._json(413, {"ok": False, "message": "file larger than %d MB" % (MAX_UPLOAD_BYTES // 2**20)})
@@ -1339,9 +1368,15 @@ class Handler(BaseHTTPRequestHandler):
             self._json(409, {"ok": False, "exists": True, "message": "%s already exists" % name})
             return
         # Write to a temporary file first so a broken upload never leaves half a file behind.
-        tmp = os.path.join(folder, ".upload-%d-%s" % (os.getpid(), name))
+        # (mkstemp: two uploads of one name at once must not write into the same temporary file)
         try:
-            with open(tmp, "wb") as f:
+            fd, tmp = tempfile.mkstemp(dir=folder, prefix=".upload-")
+        except OSError as e:
+            log_files.error("upload of %s from %s failed: %s", target, self.client_address[0], e)
+            self._json(500, {"ok": False, "message": "could not save: %s" % e})
+            return
+        try:
+            with os.fdopen(fd, "wb") as f:
                 left = length
                 while left > 0:
                     chunk = self.rfile.read(min(left, 1 << 20))
@@ -1610,22 +1645,26 @@ class Handler(BaseHTTPRequestHandler):
             path = "/history.html"  # jobs, statistics, maintenance
         elif path == "/settings":
             path = "/settings.html"  # name, camera, Files folder, Telegram, timelapse, logs
-        full = os.path.normpath(os.path.join(WEB_DIR, path.lstrip("/")))
-        if not full.startswith(WEB_DIR) or not os.path.isfile(full):
+        # realpath + commonpath: a plain startswith(WEB_DIR) also lets a sibling like web-old/ through
+        web = os.path.realpath(WEB_DIR)
+        full = os.path.realpath(os.path.join(web, path.lstrip("/")))
+        try:
+            inside = os.path.commonpath([web, full]) == web
+        except ValueError:   # another drive on Windows
+            inside = False
+        if not inside or not os.path.isfile(full):
             self._send(404, "Not found", "text/plain")
             return
-        ctype = mimetypes.guess_type(full)[0] or "application/octet-stream"
-        if full.endswith(".js"):
-            ctype = "text/javascript"
-        if full.endswith(".glb"):
-            ctype = "model/gltf-binary"
+        # A fixed table for what web/ holds: guess_type reads the host's mime.types (or the Windows registry)
+        ext = os.path.splitext(full)[1].lower()
+        ctype = STATIC_TYPES.get(ext) or mimetypes.guess_type(full)[0] or "application/octet-stream"
         # Browsers keep every file but ask each time whether it changed (an update changes the files' dates), and
         # get "304 Not Modified" if not. Text files go out gzipped to those that accept it, compressed once.
         st = os.stat(full)
         packed = ctype.startswith(GZIP_TYPES)
         use_gzip = packed and st.st_size >= GZIP_MIN_BYTES and self._accepts_gzip()
         etag = '"%x-%x%s"' % (st.st_mtime_ns, st.st_size, "-gz" if use_gzip else "")
-        headers = {"Cache-Control": "no-cache", "ETag": etag}
+        headers = {"Cache-Control": "no-cache", "ETag": etag, "X-Content-Type-Options": "nosniff"}
         if packed:
             headers["Vary"] = "Accept-Encoding"
         if use_gzip:

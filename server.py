@@ -28,6 +28,10 @@ This file only starts the server: main() reads the options and creates the parts
     maintenance.py maintenance reminders: spindle hours, bits, lubrication, filters
     gcode_meta.py  G-code files' size, tools, extents and thumbnail, for the Files tab
     gcode_text.py  the G-code patterns gcode_meta, tuning and timelapse share
+    air.py         the air quality sensor, read from Home Assistant
+    shop.py        the shop devices (plugs, lights, fans) switched through Home Assistant
+    outline.py     the trace outline: loads a short program that follows the job's edge in TNG
+    viewers.py     who has the app open (one entry per browser)
     demo.py        the simulated machine of --demo and dev mode
     util.py        small shared helpers
 
