@@ -96,16 +96,17 @@ def _opt_list(v):
     return None if v is None else _list(v)
 
 
-# camera / files_dir None: what --camera / --files-dir say.
-# cameras: [{"name", "device", "size", "fps", "view"}], camera 1 first (None: only "camera" and "camera_view",
-# from before several cameras: camera 1; see camera.py; the entries are cleaned there). "camera" and "camera_view" are
-# still written: camera 1's device, and whether any camera is on the dashboard. camera_photos: the camera (1, 2...) for
-# Telegram and timelapse. shop_devices entries are cleaned in shop.py. notify_events: per message kind
+# files_dir None: what --files-dir says.
+# cameras: [{"name", "device", "size", "fps", "view"}], camera 1 first (None: the defaults, camera 1 following
+# --camera; the entries are cleaned in camera.py). A settings.json from before several cameras has "camera" and
+# "camera_view" instead: load_settings makes them camera 1. camera_photos: the camera (1, 2...) for Telegram
+# and timelapse.
+# shop_devices entries are cleaned in shop.py. notify_events: per message kind
 # {"send": bool, "silent": bool}, where it differs from NOTIFY_EVENTS. mqtt_base "" = planetcnc_observatory/<host name>;
 # the mqtt_*_every choices are MQTT_EVERY in mqtt.py (checked by mqtt.clean_settings).
 SCHEMA = {
     "name": (DEFAULT_NAME, _str(MAX_NAME_LENGTH)),
-    "camera": (None, _opt_str), "camera_view": (True, _bool), "cameras": (None, _opt_list),
+    "cameras": (None, _opt_list),
     "camera_photos": (1, _int_in(1, 99)),
     "log_debug": (False, _bool), "files_dir": (None, _opt_str),
     "tool_shape": (True, _bool), "tool_cam": ("fusion", _one_of(TOOL_CAMS)),
@@ -180,6 +181,8 @@ def load_settings():
                     SETTINGS[k] = clean_setting(k, v)
                 except (ValueError, TypeError, OverflowError) as e:
                     LOG.warning("settings.json: ignoring %s=%r (%s), using the default", k, v, e)
+        if SETTINGS["cameras"] is None and ("camera" in saved or "camera_view" in saved):   # before several cameras
+            SETTINGS["cameras"] = [{"device": saved.get("camera"), "view": saved.get("camera_view", True)}]
         if "notify_events" not in saved:  # from before the per-message settings: keep what was chosen
             SETTINGS["notify_events"] = {kind: {"send": False}
                                          for kind, old in (("pi", "notify_pi"), ("system", "notify_system"))

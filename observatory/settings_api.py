@@ -49,9 +49,7 @@ def _camera_list():
 
 def _view():
     return {"ok": True, "name": SETTINGS["name"], "settings_rev": SETTINGS_REV[0],
-            "camera": app.CAMERA.choice if app.CAMERA else "none",
             "camera_cmd": bool(app.CAMERA and app.CAMERA.command),
-            "camera_view": bool(SETTINGS["camera_view"]),
             "camera_note": CONFIG.camera_note, "cameras": list_cameras() if app.CAMERA else [],
             "camera_list": _camera_list(), "camera_photos": photo_camera().number if app.CAMERA else 1,
             "camera_sizes": CAMERA_SIZES, "camera_fps": CAMERA_FPS, "camera_max": MAX_CAMERAS,
@@ -124,7 +122,7 @@ def _camera_changes(data):
         photos = 0
     if "camera_photos" in data and not 1 <= photos <= len(entries):
         raise ValueError("the camera for photos is 1 to %d" % len(entries))
-    return {"cameras": entries, "camera": entries[0]["device"], "camera_view": any(e["view"] for e in entries),
+    return {"cameras": entries,
             "camera_photos": min(max(photos, 1), len(entries))}
 
 

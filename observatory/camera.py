@@ -2,8 +2,7 @@
 Telegram, the timelapse and /api/camera.jpg).
 
 There can be several cameras: app.CAMERAS, camera 1 first; app.CAMERA is camera 1. Settings keeps them as
-"cameras": [{"name", "device", "size", "fps", "view"}]; a settings.json from before that has only "camera"
-(the device) and "camera_view", which are camera 1. Each camera runs its own ffmpeg, only while someone
+"cameras": [{"name", "device", "size", "fps", "view"}]. Each camera runs its own ffmpeg, only while someone
 watches it."""
 
 import base64
@@ -92,11 +91,10 @@ def clean_entry(c, i):
 
 def camera_entries():
     """The cameras as Settings keeps them, camera 1 first: [{"name", "device", "size", "fps", "view"}].
-    An old settings.json has only "camera" and "camera_view": they are camera 1. A camera with a custom
-    command on the server always has an entry."""
+    A camera with a custom command on the server always has an entry."""
     saved = SETTINGS.get("cameras")
     if not isinstance(saved, list) or not saved:
-        saved = [{"device": SETTINGS.get("camera"), "view": SETTINGS.get("camera_view", True)}]
+        saved = [{}]
     entries = [clean_entry(c, i) for i, c in enumerate(c for c in saved if isinstance(c, dict))][:MAX_CAMERAS]
     while len(entries) < max(1, len(COMMANDS)):
         entries.append(clean_entry({}, len(entries)))
@@ -179,14 +177,6 @@ def camera_problem(cam):
     if cam.choice == "auto" and cam.number > 1:
         return "No other camera found on the Pi. Check its USB cable, then press Rescan in Settings → Camera."
     return "No camera found on the Pi. Check its USB cable, then press Rescan in Settings → Camera."
-
-
-def camera_state():
-    """(camera, problem) of camera 1 for the dashboard: {"live"} when there is a camera to stream, else
-    None and why not, so the camera panel can say why it shows no picture."""
-    if app.CAMERA and app.CAMERA.enabled():
-        return {"live": app.CAMERA.live()}, ""
-    return None, camera_problem(app.CAMERA)
 
 
 def cameras_state():

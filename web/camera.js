@@ -28,11 +28,9 @@ import './log.js';   // errors on this page reach the server log
   }
   async function poll() {
     try {
-      const s = await (await fetch('/api/state?only=cameras,camera,machine_name,update&' + viewerQuery('camera'), { cache: 'no-store' })).json();
+      const s = await (await fetch('/api/state?only=cameras,machine_name,update&' + viewerQuery('camera'), { cache: 'no-store' })).json();
       watchVersion(s);
-      // Every camera (state.cameras), or camera 1 alone from an older server
-      const list = Array.isArray(s.cameras) ? s.cameras
-        : [{ n: 1, name: 'Camera', on: !!s.camera, live: !!s.camera?.live }];
+      const list = Array.isArray(s.cameras) ? s.cameras : [];   // every camera (state.cameras)
       const now = list.find((c) => c.n === camN);
       const name = (s.machine_name || 'Camera') + (list.length > 1 && now ? ' · ' + now.name : '');
       document.title = name + ' – camera';

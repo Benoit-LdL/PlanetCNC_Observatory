@@ -504,12 +504,8 @@ function camMessage(state, title, detail = '') {
   if ($('camMsgDetail').textContent !== detail) $('camMsgDetail').textContent = detail;
 }
 
-/** The cameras from a state update: state.cameras, or camera 1 alone from an older server. */
-function camList(s) {
-  if (Array.isArray(s.cameras)) return s.cameras;
-  return [{ n: 1, name: 'Camera', view: s.camera_view !== false, on: !!s.camera, live: !!s.camera?.live,
-    problem: s.camera_problem }];
-}
+/** The cameras from a state update (state.cameras). */
+const camList = (s) => Array.isArray(s.cameras) ? s.cameras : [];
 
 /** The panel's title and, with two or more cameras on the dashboard, a button for each on the picture. */
 function camHeader(all, shown) {
