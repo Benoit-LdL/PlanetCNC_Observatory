@@ -270,6 +270,9 @@ class HomeAssistant:
         self.bridge_sent = None
         self.ops = ("", [], [], 0)   # (program id, program_operations(), their first lines, line count)
         self.network = ({}, 0.0)      # (network_info(), when)
+
+    def start(self):
+        """Start the publisher thread (the constructor starts none: server.py calls this once it is set up)."""
         threading.Thread(target=self._run, name="mqtt", daemon=True).start()
 
     # ----- settings -----

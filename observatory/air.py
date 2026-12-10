@@ -69,6 +69,9 @@ class AirQuality:
         self.alerted = {}      # "pm25" -> time of its last warning
         self.lock = threading.Lock()   # one poll at a time
         self.wake = threading.Event()
+
+    def start(self):
+        """Start the polling thread (the constructor starts none: server.py calls this once it is set up)."""
         threading.Thread(target=self._run, name="air", daemon=True).start()
 
     @staticmethod

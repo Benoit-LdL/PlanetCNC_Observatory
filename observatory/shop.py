@@ -208,6 +208,10 @@ class ShopDevices:
         # The job automations: job starts and ends from the state hook, done by their own thread
         self.events = queue.Queue()
         self.off_at = {}   # entity -> {"t": time.time() to turn it off, "tries": failed tries so far}
+
+    def start(self):
+        """Start the polling and automation threads (the constructor starts none: server.py calls this once it
+        is set up)."""
         threading.Thread(target=self._run, name="shop", daemon=True).start()
         threading.Thread(target=self._auto, name="shop-auto", daemon=True).start()
 

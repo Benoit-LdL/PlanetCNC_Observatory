@@ -141,6 +141,9 @@ class Notifier:
         self.pause_line = None    # program line the job paused at, until it really goes on (see _pause)
         self.poll_wake = threading.Event()
         self.q_connect = queue.Queue()   # Events: connect() was asked for (see connect_soon)
+
+    def start(self):
+        """Start the worker threads (the constructor starts none: server.py calls this once it is set up)."""
         threading.Thread(target=self._connect_worker, name="telegram-connect", daemon=True).start()
         threading.Thread(target=self._work, name="notify", daemon=True).start()
         threading.Thread(target=self._work_videos, name="notify-timelapse", daemon=True).start()
