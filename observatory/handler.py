@@ -370,6 +370,8 @@ class Handler(BaseHTTPRequestHandler):
         route = routes.GET.get(path)   # routes.py: the features' and this file's
         if route:
             route(self)
+        elif path.startswith("/api/"):   # a typo in a page's API path: JSON like every other answer, not the static 404
+            self.send_json(404, {"ok": False, "message": "unknown endpoint"})
         else:
             self._static(path)
 
@@ -384,7 +386,7 @@ class Handler(BaseHTTPRequestHandler):
             return
         if path not in BRIDGE_PATHS:   # not a route: a page's typo is a 404, not a bridge with a wrong token
             self.close_connection = True  # the request body was not read
-            self.send_json(404, {"error": "not found"})
+            self.send_json(404, {"ok": False, "message": "unknown endpoint"})
             return
         self._bridge_post(path)
 
@@ -404,7 +406,7 @@ class Handler(BaseHTTPRequestHandler):
                     "wrong token (TOKEN in the bridge must match --token)" if CONFIG.token else
                     "without --token only a bridge on this machine is accepted"))
             self.close_connection = True  # the request body was not read
-            self.send_json(403, {"error": "bad token"})
+            self.send_json(403, {"ok": False, "message": "bad token"})
             return
         data = self.json_body(MAX_BRIDGE_PROGRAM_BYTES if path == "/api/program" else MAX_BRIDGE_STATE_BYTES)
         if data is None:

@@ -68,7 +68,7 @@ async function send(path, obj) {
   try {
     const r = await fetch(path, { method: 'POST', headers: writeHeaders, body: JSON.stringify(obj) });
     reply = await r.json().catch(() => ({}));
-    if (!r.ok || reply.ok === false) throw new Error(reply.error || reply.message || `error ${r.status}`);
+    if (!r.ok || reply.ok === false) throw new Error(reply.message || `error ${r.status}`);
   } catch (e) {
     await tell({ title: 'Not saved', text: String(e.message || e), danger: true });
     return false;

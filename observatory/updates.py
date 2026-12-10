@@ -52,8 +52,8 @@ class Updater:
             return False
 
     def commit(self, ref):
-        sha, subject, date = self._git("log", "-1", "--format=%h%x1f%s%x1f%cI", ref).split("\x1f")
-        return {"sha": sha, "subject": subject, "date": date}
+        sha, subject, date = self._git("log", "-1", "--format=%h%x1f%s%x1f%ct", ref).split("\x1f")
+        return {"sha": sha, "subject": subject, "date": int(date)}   # date: epoch seconds, like every time here
 
     def refresh(self, fetch):
         """Compare the local checkout with GitHub (`fetch` it first) and store the result in self.info."""
@@ -66,9 +66,11 @@ class Updater:
             info["current"] = self.commit("HEAD")
             try:
                 info["latest"] = self.commit("@{u}")
-                log = self._git("log", "--format=%h%x1f%s%x1f%cI%x1f%an", "HEAD..@{u}")
+                log = self._git("log", "--format=%h%x1f%s%x1f%ct%x1f%an", "HEAD..@{u}")
                 info["commits"] = [dict(zip(("sha", "subject", "date", "author"), line.split("\x1f")))
                                    for line in log.splitlines() if line]
+                for c in info["commits"]:
+                    c["date"] = int(c["date"])
                 info["behind"] = len(info["commits"])
                 info["ahead"] = int(self._git("rev-list", "--count", "@{u}..HEAD"))
             except RuntimeError:

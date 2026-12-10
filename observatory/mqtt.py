@@ -17,6 +17,7 @@ import select
 import socket
 import threading
 import time
+from datetime import datetime
 
 from observatory import app
 from observatory.app import CONFIG
@@ -234,6 +235,11 @@ HA_ENTITIES = [
 ]
 HA_COMMITS_MAX = 50        # the Commits behind sensor lists at most this many new commits as an attribute
 HA_SUMMARY_MAX = 255       # Home Assistant's limit for an update entity's release summary
+
+
+def iso_date(epoch):
+    """A commit's date for Home Assistant: ISO 8601 with the local offset (as git's %cI), None when unknown."""
+    return datetime.fromtimestamp(epoch).astimezone().isoformat(timespec="seconds") if epoch else None
 
 
 def release_summary(commits):
@@ -552,7 +558,7 @@ class HomeAssistant:
                                   else "%s/commit/%s" % (web, cur["sha"])) if web and known else None}
         return {
             "software": (update, None),
-            "installed_version": (cur.get("sha"), {"subject": cur.get("subject"), "date": cur.get("date"),
+            "installed_version": (cur.get("sha"), {"subject": cur.get("subject"), "date": iso_date(cur.get("date")),
                                                    "branch": u.get("branch")} if cur else {}),
             "commits_behind": (len(commits) if known else None,
                                {"commits": ["%s %s" % (c["sha"], c["subject"]) for c in commits[:HA_COMMITS_MAX]],

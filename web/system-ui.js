@@ -37,7 +37,7 @@ const fmtAgo = (t) => {
   return s < 90 ? 'just now' : s < 5400 ? `${Math.round(s / 60)} min ago`
     : s < 172800 ? `${Math.round(s / 3600)} h ago` : `${Math.round(s / 86400)} days ago`;
 };
-const fmtDay = (iso) => new Date(iso).toLocaleDateString([], { dateStyle: 'medium' });
+const fmtDay = (t) => new Date(t * 1000).toLocaleDateString([], { dateStyle: 'medium' });   // t: epoch seconds
 const fmtUp = (sec) => {
   sec = Math.max(0, sec);
   const d = Math.floor(sec / 86400), h = Math.floor((sec % 86400) / 3600), m = Math.floor((sec % 3600) / 60);

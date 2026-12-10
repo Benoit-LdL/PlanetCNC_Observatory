@@ -17,6 +17,10 @@ outline.py the rest.
     STATE_HOOKS: fn(old, new)   called with every state update from the bridge, with the hub's lock held:
                                 only look and queue, never block (no file or network I/O). old is {} at first.
 
+The API's conventions, for a new route: keys in snake_case; a time is epoch seconds (a float or int); an answer to a
+write is {"ok": true, ...} or {"ok": false, "message": "what went wrong"} with a 4xx / 5xx status (the page shows the
+message); an unknown /api/ path is that same JSON with a 404. The pages read it with msg.js fetchJson / postJson.
+
 get() and post() register with a check that a path isn't taken twice; features may also assign to GET / POST.
 The bridge's own posts (/api/state, /api/program) are not here: they have a token, not X-CNC-Control (handler.py).
 """

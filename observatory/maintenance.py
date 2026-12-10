@@ -422,7 +422,7 @@ def api_task(handler):
         return
     task_id, error = app.MAINTENANCE.put_task(data)
     handler._json((404 if error == "no such task" else 400) if error else 200,
-                  {"ok": False, "error": error} if error else {"ok": True, "id": task_id})
+                  {"ok": False, "message": error} if error else {"ok": True, "id": task_id})
 
 
 def api_delete(handler):
@@ -430,7 +430,7 @@ def api_delete(handler):
     data = handler.json_body()
     if data is not None:
         ok = app.MAINTENANCE.delete_task(data.get("id"))
-        handler._json(200 if ok else 404, {"ok": ok} if ok else {"ok": False, "error": "no such task"})
+        handler._json(200 if ok else 404, {"ok": ok} if ok else {"ok": False, "message": "no such task"})
 
 
 def api_done(handler):
@@ -438,7 +438,7 @@ def api_done(handler):
     data = handler.json_body()
     if data is not None:
         ok = app.MAINTENANCE.mark_done(data.get("id"), data.get("note"))
-        handler._json(200 if ok else 404, {"ok": ok} if ok else {"ok": False, "error": "no such task"})
+        handler._json(200 if ok else 404, {"ok": ok} if ok else {"ok": False, "message": "no such task"})
 
 
 def api_counter(handler):
@@ -448,7 +448,7 @@ def api_counter(handler):
         return
     error = app.MAINTENANCE.set_counter(data)
     handler._json((404 if error == "no such task" else 400) if error else 200,
-                  {"ok": False, "error": error} if error else {"ok": True})
+                  {"ok": False, "message": error} if error else {"ok": True})
 
 
 def setup():
