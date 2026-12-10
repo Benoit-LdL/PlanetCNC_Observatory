@@ -76,6 +76,7 @@
         <button class="vbtn tonal job-btn" id="outlineBackBtn" type="button" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg><span>Back to the job</span></button>
         <span class="job-pct" id="pctInfo">0 %</span>
       </div>
+      <p class="set-hint" id="outlineWhy" hidden></p>
       <span class="file" id="fileName" title="">No program loaded</span>
       <div class="progress" role="progressbar" aria-label="Job progress"><i id="jobBar"></i></div>
       <div class="job">
@@ -261,7 +262,7 @@
         <label class="outline-row"><span>Margin <small id="outlineMarginU">mm</small></span>
           <input class="field" id="outlineMargin" type="number" min="0" step="any" inputmode="decimal" title=""></label>
         <label class="outline-row"><span>Feed <small id="outlineFeedU">mm/min</small></span>
-          <input class="field" id="outlineFeed" type="number" min="1" step="any" inputmode="decimal" title=""></label>
+          <input class="field" id="outlineFeed" type="number" min="10" step="any" inputmode="decimal" title=""></label>
       </div>
     </div>
     <div class="outline-facts" id="outlineFacts"></div>

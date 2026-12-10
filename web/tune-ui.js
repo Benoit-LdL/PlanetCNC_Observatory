@@ -223,12 +223,13 @@ function stepHtml(op, k) {
     <div class="muted">${plan.length} pass${plan.length === 1 ? '' : 'es'} at Z ${levels} ${a.units}; biggest step ${fmtNum(before, 3)} ${a.units}${
       fusionD !== null ? ` (Fusion: ${fmtNum(fusionD, 3)})` : ''}</div>
     <div class="tune-step-row">
-      <label title="Fusion: Passes → Multiple depths / Maximum roughing stepdown">Max. stepdown
+      <label>Max. stepdown
         <input type="number" inputmode="decimal" min="0" step="any" data-op="${k}" data-kind="maxStep"
         value="${e.maxStep ? fmtNum(e.maxStep, 4) : fmtNum(before, 4)}"> ${a.units}</label>
       <label>Top of material Z <input type="number" inputmode="decimal" step="any" data-op="${k}" data-kind="top"
         value="${e.top === null ? '' : fmtNum(e.top, 4)}" placeholder="?"> ${a.units}</label>
     </div>
+    <div class="muted">Max. stepdown is Fusion's Passes → Multiple depths → Maximum roughing stepdown.</div>
     <div class="tune-step-res ${passes > plan.length ? 'changed' : ''}">${passes > plan.length
       ? `Becomes ${passes} passes of at most ${fmtNum(now, 3)} ${a.units}: extra passes are added above the original ones.`
       : e.top === null ? 'Enter the top of the material to change the step.' : 'Only smaller steps are possible here.'}</div>
@@ -259,6 +260,9 @@ function onInput(ev) {
   const tmp = document.createElement('div');
   tmp.innerHTML = stepHtml(cur.a.ops[k], k);
   old.querySelector('.tune-step-res').replaceWith(tmp.querySelector('.tune-step-res'));
+  old.querySelector('.muted').replaceWith(tmp.querySelector('.muted'));   // the biggest step depends on the top
+  const ms = old.querySelector('input[data-kind="maxStep"]');
+  if (e.maxStep === null && ms && ms !== t) ms.value = tmp.querySelector('input[data-kind="maxStep"]').value;
 }
 
 function onClick(ev) {

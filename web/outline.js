@@ -497,7 +497,7 @@ export function outlineGcode(trace, o) {
     o.inches ? 'G20' : 'G21',
   ];
   if (o.wcs) out.push(o.wcs);
-  out.push('M5', `F${Math.round(o.feed)}`);
+  out.push('M5', `F${f(o.feed)}`);
   trace.loops.forEach((l, i) => {
     if (trace.loops.length > 1) out.push(`(Part ${i + 1} of ${trace.loops.length})`);
     out.push(`G1 X${f(l[0][0])} Y${f(l[0][1])}`);

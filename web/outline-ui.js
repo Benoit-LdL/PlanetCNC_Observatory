@@ -36,6 +36,7 @@ let pending = null;    // {seq, done} of the reading in progress
 let seq = 0;
 let busy = false;      // loading the trace, or the job again
 let msg = { text: '', kind: '' };
+let rangeMsg = '';     // the out-of-range message of the fields, when that is what msg shows
 
 const dlg = () => $('outlineDlg');
 const mmPer = () => (cut?.inches ? 25.4 : 1);           // mm in one program unit
@@ -69,6 +70,8 @@ export function initOutline(c) {
     marginTimer = setTimeout(() => { marginTimer = 0; render(); }, 150);   // not on every keystroke
   });
   new ResizeObserver(() => draw()).observe($('outlineCanvas'));
+  // The theme changed (also by itself, with the system): the cut area picture and the trace colour are redone
+  document.addEventListener('themechange', () => { areaPic = null; if (dlg().open) draw(); });
 }
 
 function savePrefs() {
@@ -80,6 +83,11 @@ function whyNot(s) {
   return !s.bridge_online ? 'TNG is not connected' : s.running ? 'The machine is running: wait until it has stopped' : '';
 }
 
+/** Set a title only when it changes (tooltip.js moves it to data-tip while hovered, and watches it). */
+function setTip(el, text) {
+  if (el.title !== text && el.getAttribute('data-tip') !== text) el.title = text;
+}
+
 /** Every state update: which button the Job card shows, and whether it can be used. */
 export function outlineSync(s) {
   state = s;
@@ -88,14 +96,20 @@ export function outlineSync(s) {
   const btn = $('outlineBtn'), back = $('outlineBackBtn');
   btn.hidden = !!loaded || !s.program_id || ctx.previewing();
   btn.disabled = !!why || busy;
-  btn.title = why || 'Follow the outer edge of this job in X and Y at the current height, spindle off, to see where it will cut on the stock';
+  const tip = 'Follow the outer edge of this job in X and Y at the current height, spindle off, to see where it will cut on the stock';
+  setTip(btn, tip);
+  // The reason a button is dead is text on the card, visible without hovering
+  const note = $('outlineWhy');
+  const shownWhy = !btn.hidden || loaded ? why : '';
+  if (note.textContent !== shownWhy) { note.textContent = shownWhy; note.hidden = !shownWhy; }
   back.hidden = !loaded;
   if (loaded) {
     const label = `Back to ${loaded.of}`;
     const span = back.querySelector('span');
     if (span.textContent !== label) span.textContent = label;
     back.disabled = !!why || busy;
-    back.title = why || `Load ${loaded.of} into the machine again (it does not start it)`;
+    const backTip = `Load ${loaded.of} into the machine again (it does not start it)`;
+    setTip(back, backTip);
   }
   if (dlg().open) syncLoad();
 }
@@ -103,7 +117,7 @@ export function outlineSync(s) {
 function syncLoad() {
   const why = whyNot(state) || (state.outline ? 'The outline is loaded: go back to the job first' : '');
   $('outlineLoad').disabled = !!why || busy || !trace?.loops.length;
-  $('outlineLoad').title = why || 'Load the trace into TNG (it does not start it)';
+  setTip($('outlineLoad'), 'Load the trace into TNG (it does not start it)');
   const m = why && !busy ? { text: why, kind: 'err' } : msg;
   $('outlineMsg').textContent = m.text ? sentence(m.text) : '';
   $('outlineMsg').className = 'outline-msg' + (m.kind ? ' ' + m.kind : '');
@@ -203,6 +217,7 @@ function fillFields() {
     const v = prefs[key] / u;
     $(id).value = String(Number(v.toFixed(key === 'feedMm' ? 0 : cut?.inches ? 3 : 1)));
     $(id).classList.remove('bad');
+    $(id).setAttribute('aria-invalid', 'false');
   }
   $('outlineMarginU').textContent = unitName();
   $('outlineFeedU').textContent = unitName() + '/min';
@@ -210,13 +225,17 @@ function fillFields() {
 
 function readFields() {
   const u = mmPer();
+  let bad = '';
   for (const [id, [key, lo, hi]] of Object.entries(FIELDS)) {
     const v = parseFloat($(id).value) * u;
     const ok = Number.isFinite(v) && v >= lo && v <= hi;
     $(id).classList.toggle('bad', !ok);
-    $(id).title = ok ? '' : `From ${fmt(lo / u)} to ${fmt(hi / u)} ${key === 'feedMm' ? unitName() + '/min' : unitName()}`;
+    $(id).setAttribute('aria-invalid', ok ? 'false' : 'true');
     if (ok) prefs[key] = v;
+    else bad = `${key === 'feedMm' ? 'Feed' : 'Margin'}: from ${fmt(lo / u)} to ${fmt(hi / u)} ${key === 'feedMm' ? unitName() + '/min' : unitName()}.`;
   }
+  // The range shows as text in the dialog's message line (syncLoad, from render), not only on hover
+  if (bad || rangeMsg) { rangeMsg = bad; msg = { text: bad, kind: bad ? 'err' : '' }; }
   savePrefs();
 }
 

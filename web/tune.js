@@ -86,7 +86,8 @@ function readToolComment(c) {
 function readHeader(lines) {
   const ops = {};
   let base = '', start = -1, end = -1;
-  for (let i = 0; i < Math.min(lines.length, 400); i++) {
+  // The header starts within the first lines but can be long (many operations): no limit for its end
+  for (let i = 0; i < lines.length && (start >= 0 || i < 400); i++) {
     const l = lines[i].trim();
     if (start < 0 && l.startsWith(HEADER_START)) start = i;
     if (start >= 0 && l === HEADER_END) { end = i; break; }
@@ -380,7 +381,8 @@ function findPasses(op, recs) {
     const z = Math.round(r.to[2] / LEVEL_EPS) * LEVEL_EPS;
     byZ.set(z, (byZ.get(z) || 0) + r.len);
   }
-  const longest = Math.max(...byZ.values());
+  let longest = 0;
+  for (const len of byZ.values()) if (len > longest) longest = len;
   const major = new Set([...byZ].filter(([, len]) => len >= MAJOR_LEVEL * longest).map(([z]) => z));
   if (major.size > 400) return { problem: 'A 3D operation (the height changes all the time): change it in Fusion.' };
   const runs = [];
@@ -411,7 +413,7 @@ function findPasses(op, recs) {
       if (r.arcAbsolute && r.plane !== 17) return { problem: 'Uses absolute arc centres outside the XY plane.' };
     }
   }
-  return { runs, top: null };
+  return { runs };
 }
 
 /** First line of the repeated block before the first pass: back over the lines that only move

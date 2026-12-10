@@ -33,8 +33,10 @@
   // show it, so the browser's box never comes back and the tip stays up to date
   var watch = typeof MutationObserver !== 'undefined' && new MutationObserver(function () {
     if (!el || !el.hasAttribute('title')) return;
+    var before = el.getAttribute('data-tip');
     take(el);
-    if (tip && !tip.hidden) { tip.textContent = el.getAttribute('data-tip') || ''; place(); }
+    var now = el.getAttribute('data-tip') || '';
+    if (tip && !tip.hidden && now !== before) { tip.textContent = now; place(); }   // same text again: nothing to redo
   });
   /** Give the title back, unless the page set a new one meanwhile. */
   function giveBack(t) {

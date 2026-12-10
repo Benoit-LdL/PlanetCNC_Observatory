@@ -2,7 +2,7 @@
 // the running job, the totals and the charts per week or month, the list of jobs (each opens to its
 // details, its feed chart, its timelapse and a note).
 // Charts are inline SVG drawn here, coloured by the theme's CSS variables, so they follow day and night.
-import { ask } from './dialog.js';
+import { ask, tell } from './dialog.js';
 import { initHelp } from './help.js';
 import { fetchJson, sentence } from './msg.js';
 
@@ -273,7 +273,7 @@ function toggleJob(id) {
   liveTimer = 0;
   live = null;
   detail = null;
-  el.histRunOpen.textContent = 'Spindle charts so far';
+  el.histRunOpen.textContent = 'Feed chart so far';
   openId = openId === id ? null : id;
   window.history.replaceState(null, '', openId ? `#job=${openId}` : location.pathname);   // a link to it
   if (!openId) {
@@ -361,7 +361,7 @@ async function deleteJob(j) {
     text: `${j.name}, ${fmtDate(j.start)}.\n\nIts samples and note are deleted and it no longer counts in the statistics. The timelapse video stays.` });
   if (!yes) return;
   const r = await post('/api/history/delete', { id: j.id });
-  if (!r.ok) { await ask({ title: 'Not deleted', text: sentence(r.message), cancel: '' }); return; }
+  if (!r.ok) { await tell({ title: 'Not deleted', text: sentence(r.message), }); return; }
   openId = null;
   detail = null;
   if (r.seq != null) seq = r.seq;
@@ -371,7 +371,7 @@ async function deleteJob(j) {
 // ---------- a job's chart: the feed over time ----------
 
 /** One chart per measure (never two scales on one chart), sharing the time axis and one pointer.
- *  Jobs recorded before the spindle charts were removed still have their rpm and load: not shown. */
+ *  Jobs recorded with more fields (rpm, load) show only the feed. */
 function drawJobCharts(box, j) {
   for (const b of shown.keys()) if (!b.isConnected) shown.delete(b);
   shown.set(box, j);
@@ -381,18 +381,12 @@ function drawJobCharts(box, j) {
     return;
   }
   const ix = Object.fromEntries((j.fields || ['t', 'feed', 'z']).map((f, i) => [f, i]));
-  const series = [
-    { key: 'feed', title: 'Feed', unit: j.units === 'in' ? 'in/min' : 'mm/min', cls: 'c-primary' },
-  ];
+  const se = { title: 'Feed', unit: j.units === 'in' ? 'in/min' : 'mm/min', cls: 'c-primary' };
   const t = rows.map((r) => r[ix.t]);
-  const charts = [];
   box.innerHTML = '';
-  for (const se of series) {
-    const vals = rows.map((r) => r[ix[se.key]]);
-    const wrap = box.appendChild(document.createElement('div'));
-    wrap.className = 'hist-series';
-    charts.push(lineChart(wrap, se, t, vals));
-  }
+  const wrap = box.appendChild(document.createElement('div'));
+  wrap.className = 'hist-series';
+  const charts = [lineChart(wrap, se, t, rows.map((r) => r[ix.feed]))];
   // One pointer for all: the time under it, read on every chart
   let cur = -1;   // the sample the keyboard is on
   for (const c of charts) {
@@ -421,13 +415,15 @@ function drawJobCharts(box, j) {
 function lineChart(wrap, se, t, vals) {
   const W = chartWidth(wrap), H = 120, L = 40, R = 8, T = 8, B = 20;
   const finite = vals.filter((v) => v != null);
-  const tk = ticks(Math.max(...finite, 1), 3), top = tk[tk.length - 1];
+  let hi = 0;
+  for (const v of finite) if (v > hi) hi = v;
+  const tk = ticks(Math.max(hi, 1), 3), top = tk[tk.length - 1];
   const t1 = t[t.length - 1] || 1;
   const x = (s) => L + (W - L - R) * (s / t1);
   const y = (v) => T + (H - T - B) * (1 - v / top);
   const avg = finite.length ? finite.reduce((a, b) => a + b, 0) / finite.length : 0;
   wrap.innerHTML = `<div class="hist-series-h"><b>${esc(se.title)}</b><span class="hist-read" aria-live="polite"></span>
-    <small>avg ${fmtTick(Math.round(avg * 10) / 10)} · max ${fmtTick(Math.max(...finite))} ${esc(se.unit)}</small></div>`;
+    <small>avg ${fmtTick(Math.round(avg * 10) / 10)} · max ${fmtTick(hi)} ${esc(se.unit)}</small></div>`;
   const read = wrap.querySelector('.hist-read');
   const s = svg('svg', {
     viewBox: `0 0 ${W} ${H}`, width: W, height: H, class: `hist-svg ${se.cls}`, role: 'group',
@@ -494,13 +490,15 @@ function drawRunning(s) {
   const elapsed = (s.server_time || Date.now() / 1000) - running.start;
   const line = s.line ?? 0;
   const pct = running.line_count ? Math.min(100, (100 * line) / running.line_count) : 0;
-  el.histRunName.textContent = running.name;
-  el.histRunSub.textContent = `since ${fmtTime(running.start)}`;
-  el.histRunBar.style.width = pct.toFixed(1) + '%';
-  el.histRunMeta.textContent = [`${fmtDur(elapsed)} so far`, s.paused ? 'paused' : '',
+  const put = (n, v) => { if (n.textContent !== v) n.textContent = v; };   // the SSE rate: only real changes touch the DOM
+  put(el.histRunName, running.name);
+  put(el.histRunSub, `since ${fmtTime(running.start)}`);
+  const w = pct.toFixed(1) + '%';
+  if (el.histRunBar.style.width !== w) el.histRunBar.style.width = w;
+  put(el.histRunMeta, [`${fmtDur(elapsed)} so far`, s.paused ? 'paused' : '',
     running.line_count ? `line ${line} of ${running.line_count} (${Math.round(pct)} %)` : '',
-    tools(running.tools)].filter(Boolean).join(' · ');
-  el.histRunOpen.textContent = openId === 'current' ? 'Hide the chart' : 'Feed chart so far';
+    tools(running.tools)].filter(Boolean).join(' · '));
+  put(el.histRunOpen, openId === 'current' ? 'Hide the chart' : 'Feed chart so far');
 }
 
 async function loadCurrent() {
