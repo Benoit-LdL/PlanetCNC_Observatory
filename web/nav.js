@@ -220,6 +220,8 @@ export function navOnState(s) {
   saveTopbar({ dot: !!(appN || osN), ...(s.machine_name ? { name: s.machine_name } : {}) });
 }
 
+const POLL_MS = 1000, POLL_HIDDEN_MS = 5000;   // state poll: page shown / hidden
+
 /** For pages without the dashboard's live connection: fetch the machine state every second
  *  (every 5 s while the page is hidden) and pass it on; an empty state when the server is
  *  unreachable, so the status shows Offline and the E-stop can't be pressed from here. */
@@ -253,7 +255,7 @@ export function followState(onState, page) {
       onState(s);
     } finally {
       busy = false;
-      timer = setTimeout(tick, document.hidden ? 5000 : 1000);
+      timer = setTimeout(tick, document.hidden ? POLL_HIDDEN_MS : POLL_MS);
     }
   };
   // Coming back to the page: show the current state now, not after the 5 s wait of a hidden page

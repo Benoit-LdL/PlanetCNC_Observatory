@@ -19,6 +19,8 @@ const WORD_RE = /([A-Za-z])\s*([-+]?(?:\d+\.?\d*|\.\d+))/g;
 const HEADER_START = '(--- Rotated on the CNC dashboard ---)';
 const HEADER_END = '(--- end of rotation ---)';
 const CYCLES = new Set([73, 81, 82, 83, 84, 85, 86, 87, 88, 89]);
+const HEADER_START_LINES = 60, HEADER_LENGTH_LINES = 12;   // where our own header is looked for
+const MAX_PROBLEMS = 50;      // problems listed at most
 const ARC_SAG_MM = 0.01;      // arcs are sampled this close for the cut area
 
 /** A line split into code and comments: [{code: true|false, text}]. */
@@ -137,9 +139,9 @@ function rCenter(from, to, r, cw) {
 
 /** Our own header, from an earlier rotation: {angle, from, start, end} (line indexes), or null. */
 function readHeader(lines) {
-  const start = lines.slice(0, 60).findIndex((l) => l.trim() === HEADER_START);
+  const start = lines.slice(0, HEADER_START_LINES).findIndex((l) => l.trim() === HEADER_START);
   if (start < 0) return null;
-  const end = lines.slice(start, start + 12).findIndex((l) => l.trim() === HEADER_END);
+  const end = lines.slice(start, start + HEADER_LENGTH_LINES).findIndex((l) => l.trim() === HEADER_END);
   if (end < 0) return null;
   let angle = 0, from = '';
   for (const l of lines.slice(start, start + end)) {
@@ -169,7 +171,7 @@ export function analyseProgram(text) {
   let cycleR = null, cycleZ = null;
   const pos = [null, null, null];   // mm, null: not known (before the first move, after G53/G28)
 
-  const problem = (i, why) => { if (problems.length < 50) problems.push({ line: i + 1, text: lines[i].trim(), why }); };
+  const problem = (i, why) => { if (problems.length < MAX_PROBLEMS) problems.push({ line: i + 1, text: lines[i].trim(), why }); };
   const known = (p) => p[0] != null && p[1] != null;
   const zAt = (z) => { if (z != null) { if (z < zMin) zMin = z; if (z > zMax) zMax = z; } };
 

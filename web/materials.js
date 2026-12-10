@@ -26,8 +26,8 @@ function libraryTable(card, cfg) {
     $('msg').textContent = sentence(text);
     $('msg').className = 'mt-msg' + (kind ? ' ' + kind : '');
   };
-  const numInput = (k, label, v = '') =>
-    `<input data-k="${k}" type="number" step="any" min="0" inputmode="decimal" value="${esc(v)}" aria-label="${esc(label)}">`;
+  const numInput = (k, label, v = '', row = '') =>
+    `<input data-k="${k}" type="number" step="any" min="0" inputmode="decimal" value="${esc(v)}" aria-label="${esc(row ? `${row}: ${label}` : label)}">`;
 
   // The header and the row to add one, from the keys
   $('head').innerHTML = '<th>Name</th>' + cfg.keys.map(([, label, unit]) =>
@@ -62,9 +62,9 @@ function libraryTable(card, cfg) {
     const names = Object.keys(items).sort((a, b) => a.localeCompare(b));
     $('rows').innerHTML = names.length ? names.map((n) => `
       <tr data-name="${esc(n)}">
-        <td class="name-cell"><input class="name" data-k="name" maxlength="40" value="${esc(n)}" aria-label="Name"></td>
-        ${cfg.keys.map(([k, label, unit]) => `<td data-label="${cellLabel(label, unit)}">${numInput(k, label, items[n][k] ?? '')}</td>`).join('')}
-        <td class="acts"><button class="vbtn primary" type="button" data-save disabled>Save</button><button class="vbtn text danger" type="button" data-delete>Delete</button></td>
+        <td class="name-cell"><input class="name" data-k="name" maxlength="40" value="${esc(n)}" aria-label="Name of ${esc(n)}"></td>
+        ${cfg.keys.map(([k, label, unit]) => `<td data-label="${cellLabel(label, unit)}">${numInput(k, label, items[n][k] ?? '', n)}</td>`).join('')}
+        <td class="acts"><button class="vbtn primary" type="button" data-save disabled aria-label="Save ${esc(n)}">Save</button><button class="vbtn text danger" type="button" data-delete aria-label="Delete ${esc(n)}">Delete</button></td>
       </tr>`).join('')
       : `<tr><td colspan="${KEYS.length + 2}" class="mt-empty">${esc(cfg.empty)}</td></tr>`;
     for (const tr of $('rows').querySelectorAll('tr[data-name]')) {

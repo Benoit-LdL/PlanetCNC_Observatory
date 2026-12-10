@@ -10,7 +10,7 @@ import { buildToolpath } from './gcode.js';
 import { planSurfacing, DEFAULTS, fmt } from './surfacing-gcode.js';
 import { log } from './log.js';
 import { initHelp } from './help.js';
-import { navOnState, viewerQuery } from './nav.js';
+import { followState } from './nav.js';
 import { initSystem, systemOnState } from './system-ui.js';
 import { sentence, fetchJson, UNREACHABLE } from './msg.js';
 import { STOCK_KEYS, presetsApi, findClash } from './presets.js';
@@ -33,6 +33,11 @@ const writeHeaders = { 'X-CNC-Control': '1', 'Content-Type': 'application/json' 
 const COLORS = { rough: new THREE.Color('#8a6a48'), side: new THREE.Color('#5e4630'),
                  surfaced: [new THREE.Color('#e0c393'), new THREE.Color('#c9a771')] };
 
+const GRID_POINTS = 80000;       // the stock's height map has about this many points at most
+const SHARED_SAVE_MS = 800;      // the shared settings are saved this long after the last edit
+const REBUILD_MS = 150;          // the program is built again this long after the last edit
+const TOOL_LEN_MIN = 10, TOOL_LEN_MAX = 25, TOOL_LEN_PER_D = 0.4;   // mm: the bit's drawn length, from its diameter
+
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 
 function duration(sec) {
@@ -47,7 +52,7 @@ function duration(sec) {
  *  bottom. The rough top is drawn flat, at `top`. */
 class Stock {
   constructor(length, width, top, bottom) {
-    const dx0 = Math.max(Math.sqrt(length * width / 80000), 0.25);   // about 80 000 points at most
+    const dx0 = Math.max(Math.sqrt(length * width / GRID_POINTS), 0.25);   // GRID_POINTS at most
     const nx = this.nx = Math.max(2, Math.round(length / dx0));
     const ny = this.ny = Math.max(2, Math.round(width / dx0));
     this.dx = length / nx;
@@ -109,6 +114,7 @@ class Stock {
       vertexColors: true, flatShading: true, roughness: 0.9, metalness: 0, side: THREE.DoubleSide,
       transparent: true, opacity: 0.88 }));
     this.mesh.frustumCulled = false;
+    this.lo = Infinity; this.hi = -1; this.full = true;   // the points changed since the last upload
     this.reset();
   }
 
@@ -120,6 +126,7 @@ class Stock {
       this.col[k * 3] = rough.r; this.col[k * 3 + 1] = rough.g; this.col[k * 3 + 2] = rough.b;
     }
     this.dirty = true;
+    this.full = true;   // everything changed: no partial upload
   }
 
   /** The bit (radius r, flat bottom) moving from a to b in a pass: everything under it drops to
@@ -149,6 +156,8 @@ class Stock {
         this.pos[k * 3 + 2] = z;
         this.col[k * 3] = surfaced.r; this.col[k * 3 + 1] = surfaced.g; this.col[k * 3 + 2] = surfaced.b;
         this.dirty = true;
+        if (k < this.lo) this.lo = k;
+        if (k > this.hi) this.hi = k;
       }
     }
   }
@@ -157,8 +166,16 @@ class Stock {
   commit() {
     if (!this.dirty) return false;
     this.dirty = false;
-    this.posAttr.needsUpdate = true;
-    this.colAttr.needsUpdate = true;
+    // Only the points the bit changed go to the GPU (a rise from the first to the last one touched);
+    // after a reset, or on the first upload, everything does
+    for (const a of [this.posAttr, this.colAttr]) {
+      a.clearUpdateRanges();
+      if (!this.full && this.hi >= this.lo) a.addUpdateRange(this.lo * 3, (this.hi - this.lo + 1) * 3);
+      a.needsUpdate = true;
+    }
+    this.full = false;
+    this.lo = Infinity;
+    this.hi = -1;
     return true;
   }
 
@@ -175,14 +192,20 @@ let stock = null;
 let stockKey = '';
 let firstPath = true;
 
+const setPressed = (b, on) => { b.classList.toggle('active', on); b.setAttribute('aria-pressed', String(on)); };
+document.querySelectorAll('[data-view]').forEach((b) => b.setAttribute('aria-pressed', String(b.classList.contains('active'))));
 document.querySelectorAll('[data-view]').forEach((b) => b.addEventListener('click', () => {
-  document.querySelectorAll('[data-view]').forEach((x) => x.classList.toggle('active', x === b));
+  document.querySelectorAll('[data-view]').forEach((x) => setPressed(x, x === b));
   viewer.setView(b.dataset.view);
 }));
 $('fitBtn').addEventListener('click', () => viewer.fit());
 viewer.machineButton($('machineBtn'));
+$('machineBtn').setAttribute('aria-pressed', String($('machineBtn').classList.contains('active')));
+$('machineBtn').addEventListener('click', () => $('machineBtn').setAttribute('aria-pressed', String($('machineBtn').classList.contains('active'))));
+$('pathBtn').setAttribute('aria-pressed', 'true');
 $('pathBtn').addEventListener('click', () => {
-  const on = $('pathBtn').classList.toggle('active');
+  const on = !$('pathBtn').classList.contains('active');
+  setPressed($('pathBtn'), on);
   if (viewer.path) viewer.path.visible = on;
   viewer.dirty = true;
 });
@@ -206,7 +229,7 @@ function showProgram(result, p) {
   if (firstPath && path) firstPath = false;
   if (viewer.path) viewer.path.visible = $('pathBtn').classList.contains('active');
   viewer.setToolShape({ d: p.toolD, cr: 0, tipAngle: 0, kind: 'flat end mill',
-                        length: Math.min(Math.max(10, p.toolD * 0.4), 25) });
+                        length: Math.min(Math.max(TOOL_LEN_MIN, p.toolD * TOOL_LEN_PER_D), TOOL_LEN_MAX) });
 }
 
 // ---------------------------------------------------------------- simulation
@@ -282,13 +305,13 @@ function play() {
   if (sim.t >= sim.total) seek(0);
   sim.playing = true;
   sim.last = performance.now();
-  $('simPlay').textContent = '⏸ Pause';
+  $('simPlay').innerHTML = '<span aria-hidden="true">⏸</span> Pause';
   requestAnimationFrame(frame);
 }
 
 function stop() {
   sim.playing = false;
-  $('simPlay').textContent = '▶ Play';
+  $('simPlay').innerHTML = '<span aria-hidden="true">▶</span> Play';
 }
 
 $('simPlay').addEventListener('click', () => (sim.playing ? stop() : play()));
@@ -363,7 +386,7 @@ function saveSharedSoon() {
       const d = await fetchJson('/api/surfacing/defaults', { method: 'POST', headers: writeHeaders, body: JSON.stringify({ values }) });
       if (d && d.ok && d.values) sharedSent = d.values;
     } catch (e) { log.warn('surfacing: cannot save the shared settings:', e); }
-  }, 800);
+  }, SHARED_SAVE_MS);
 }
 
 let plan = null;
@@ -429,7 +452,7 @@ function schedule() {
       log.error('surfacing: building the program failed:', e);
       $('notes').innerHTML = `<li class="err">Could not build the program: ${esc(e.message)}</li>`;
     }
-  }, 150);
+  }, REBUILD_MS);
 }
 
 $('form').addEventListener('input', schedule);
@@ -462,22 +485,26 @@ function bedNotes(info) {
   return out;
 }
 
-async function pollState() {
-  try {
-    const s = await (await fetch('/api/state?' + viewerQuery(), { cache: 'no-store' })).json();
-    const name = s.machine_name || 'PlanetCNC';
-    $('machineName').textContent = name;
-    document.title = 'Surfacing – ' + name;
-    navOnState(s);
+const round3 = (v) => Math.round(v * 1e3) / 1e3;   // the state's w - m has float noise: it must not look like a move
+
+/** Every state update from followState (name, title and nav are done there; {} = server not reachable). */
+function onState(s) {
+  if (!Object.keys(s).length) {
+    tngLoad = UNREACHABLE;
+    syncButtons();
+    systemOnState({});   // OFFLINE, and no E-stop from here
+    return;
+  }
+  {
     systemOnState(s);   // status and E-stop in the top bar
     const w = s.work || [], m = s.machine || [];
-    if (w.length >= 3 && m.length >= 3 && (s.idle || !bedOffset)) bedOffset = [0, 1, 2].map((k) => w[k] - m[k]);
+    if (w.length >= 3 && m.length >= 3 && (s.idle || !bedOffset)) bedOffset = [0, 1, 2].map((k) => round3(w[k] - m[k]));
     // Where TNG's Z zero is now, and the tool: Surface more checks them against the last program's
     lastNow = { zOffset: w.length >= 3 && m.length >= 3 ? Math.round((w[2] - m[2]) * 1e4) / 1e4 : null, tool: s.tool ?? null };
     if ($('moreDlg').open) moreShow();
     const next = s.limits && bedOffset ? {
-      min: [0, 1, 2].map((k) => s.limits.min[k] + bedOffset[k]),
-      max: [0, 1, 2].map((k) => s.limits.max[k] + bedOffset[k]),
+      min: [0, 1, 2].map((k) => round3(s.limits.min[k] + bedOffset[k])),
+      max: [0, 1, 2].map((k) => round3(s.limits.max[k] + bedOffset[k])),
     } : null;
     const changed = JSON.stringify(next) !== JSON.stringify(bed);
     bed = next;
@@ -493,13 +520,7 @@ async function pollState() {
     }
     // The end position is kept inside the travel (from the current work zero): build the program again
     if (changed && plan) schedule();
-  } catch {
-    tngLoad = UNREACHABLE;
-    syncButtons();
-    systemOnState({});   // server not reachable: OFFLINE, and no E-stop from here; try again
   }
-  // Every second, so the status and the E-stop button are as current as on the dashboard
-  setTimeout(pollState, document.visibilityState === 'visible' ? 1000 : 5000);
 }
 
 // ---------------------------------------------------------------- materials and bits
@@ -672,7 +693,7 @@ function message(html, kind = '') {
 
 let busy = false;      // saving or loading
 let lastRun = null;    // Surface more (below): the last program loaded, {name, time, params, top, finalTop, zOffset, tool, first, more}
-let lastNow = null;    // {zOffset, tool}: TNG's Z zero and tool now (pollState)
+let lastNow = null;    // {zOffset, tool}: TNG's Z zero and tool now (onState)
 let tngLoad = 'TNG is not connected';   // why the program can't be loaded in TNG now ('' = it can)
 
 function syncButtons() {
@@ -686,6 +707,10 @@ function syncButtons() {
   $('moreBtn').disabled = !lastRun || !!tngLoad || busy;
   $('moreBtn').title = !lastRun ? 'Load a program into the machine first: Surface more continues from where it ended'
     : tngLoad || (busy ? 'Busy…' : `The last program loaded (${lastRun.name}) again, deeper: from Z${fmt(lastRun.finalTop)}, where it ended, with the same Z zero`);
+  // The same reasons in plain sight: a phone shows no tooltips
+  $('whyHint').textContent = [tngLoad && `Send to machine: ${tngLoad.replace(/\.$/, "")}.`,
+    !lastRun && 'Surface more: load a program into the machine first; it continues from where that ended.']
+    .filter(Boolean).join(' ');
 }
 
 async function showFolder() {
@@ -875,6 +900,6 @@ $('moreLoad').addEventListener('click', () => withButtons(async () => {
   fillForm({ ...DEFAULTS, ...(saved || {}), ...(shared || {}) });
   await Promise.all([materials.load(saved?.material || ''), bits.load(saved?.bit || '')]);
   schedule();
-  pollState();
+  followState(onState, 'Surfacing');   // every second, so the status and the E-stop are as current as on the dashboard
   loadLast();
 })();

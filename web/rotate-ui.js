@@ -7,6 +7,8 @@ import { fetchJson, sentence } from './msg.js';
 import { log } from './log.js';
 
 const $ = (id) => document.getElementById(id);
+const RENDER_DEBOUNCE_MS = 80;   // after the last angle change, before the program is turned
+const DONE_MS = 8000;           // how long the bar stays after loading, to read the result
 const BTN_TITLE = 'Turn the program on the stock (about Z) and send it to the machine';
 const HINT = 'Turn it with the buttons, the slider or an angle (+ turns left). The part keeps its place next to '
   + 'the work zero: set the zero as for the original.';
@@ -66,10 +68,19 @@ export function rotateSync(s) {
   syncSend();
 }
 
-function message(text, kind = '') {
+let lastMsg = ['', ''];     // what message() last said, back after a blocking reason goes
+let reasonShown = false;    // the message line shows why Send is blocked
+
+function paint(text, kind) {
   const el = $('rotMsg');
   el.textContent = text;
   el.className = 'rot-msg' + (kind ? ' ' + kind : '');
+}
+
+function message(text, kind = '') {
+  lastMsg = [text, kind];
+  reasonShown = false;
+  paint(text, kind);
 }
 
 function syncSend() {
@@ -79,6 +90,10 @@ function syncSend() {
     : changed ? 'TNG loaded another program meanwhile: Cancel and start again'
     : hooks.loadBlocked();
   b.disabled = !!why || !src;
+  // Why it can't be sent is also in the message line: a phone shows no tooltips
+  const blocked = !!(src && analysis && current && !sending && !turning && why);
+  if (blocked) { paint(why, 'err'); reasonShown = true; }
+  else if (reasonShown) { reasonShown = false; paint(...lastMsg); }
   b.title = why || 'Load the rotated program into the machine (TNG; it does not start it)';
 }
 
@@ -191,7 +206,7 @@ function setAngle(v, from = '') {
   if (from !== 'field') $('rotAngle').value = String(angle);
   if (from !== 'slider') $('rotSlider').value = String(Math.round(angle));
   clearTimeout(renderTimer);
-  renderTimer = setTimeout(render, from ? 80 : 0);
+  renderTimer = setTimeout(render, from ? RENDER_DEBOUNCE_MS : 0);
 }
 
 function fmtLen(v, units) {
@@ -264,7 +279,7 @@ async function send() {
     $('rotCancel').textContent = 'Close';
     $('rotateBtn').hidden = true;
     message(`Loaded ${name} into the machine: check it in the 3D view, then start it there.`, 'ok');
-    doneTimer = setTimeout(() => close(false), 8000);
+    doneTimer = setTimeout(() => close(false), DONE_MS);
     return;
   }
   log.warn('rotate: loading failed:', res.message);
