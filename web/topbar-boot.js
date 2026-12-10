@@ -83,13 +83,13 @@
         link.addEventListener('mouseleave', () => link.classList.remove('play'));
       } else {
         link.addEventListener('click', () => {
-          try { sessionStorage.setItem('menuPlay', link.getAttribute('data-nav')); } catch (e) { /* no storage */ }
+          try { sessionStorage.setItem('obs.menuPlay', link.getAttribute('data-nav')); } catch (e) { /* no storage */ }
         });
       }
     }
     if (!mouse) {
       let tapped = null;
-      try { tapped = sessionStorage.getItem('menuPlay'); sessionStorage.removeItem('menuPlay'); } catch (e) { /* no storage */ }
+      try { tapped = sessionStorage.getItem('obs.menuPlay'); sessionStorage.removeItem('obs.menuPlay'); } catch (e) { /* no storage */ }
       let mine = tapped === cur && nav.querySelector('.pagelink[data-nav="' + cur + '"]');
       if (mine) {
         let play = function () { setTimeout(function () { mine.classList.add('play'); }, 350); };
@@ -889,18 +889,18 @@
   function setTheme(next) {
     let device = deviceTheme();
     try {
-      if (next === device) localStorage.removeItem('themePick');
-      else localStorage.setItem('themePick', JSON.stringify({ theme: next, device: device }));
+      if (next === device) localStorage.removeItem('obs.themePick');
+      else localStorage.setItem('obs.themePick', JSON.stringify({ theme: next, device: device }));
     } catch (e) { /* not remembered */ }
     applyTheme(next);
   }
   deviceMq.addEventListener('change', function () {
-    try { localStorage.removeItem('themePick'); } catch (e) { /* no storage */ }
+    try { localStorage.removeItem('obs.themePick'); } catch (e) { /* no storage */ }
     applyTheme(deviceTheme());
   });
   // Another tab switched with its logo, or the device switched there first: the same here
   window.addEventListener('storage', function (e) {
-    if (e.key !== 'themePick') return;
+    if (e.key !== 'obs.themePick') return;
     let pick = null;
     try { pick = JSON.parse(e.newValue); } catch (err) { /* unreadable: follow the device */ }
     applyTheme(window.themeFor(pick, deviceTheme()));
@@ -1004,7 +1004,7 @@
   };
 
   let c = null;
-  try { c = JSON.parse(sessionStorage.getItem('topbar') || 'null'); } catch (e) { /* no storage */ }
+  try { c = JSON.parse(sessionStorage.getItem('obs.topbar') || 'null'); } catch (e) { /* no storage */ }
   if (!c) return;
   let name = document.getElementById('machineName');
   if (name && c.name) { name.textContent = c.name; }

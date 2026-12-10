@@ -14,7 +14,7 @@ export const CHECK_FIELDS = new Set(['clearTurn', 'cleanEdges']);
 // starts from the last values set anywhere; the rest of the form stays in this browser
 export const SHARED_FIELDS = ['safe', 'clearance', 'clearTurn', 'cleanEdges', 'parkGap', 'dwell'];
 const SHARED_MIN = { safe: 1, clearance: 0, parkGap: 0, dwell: 0 };
-const STORE_KEY = 'surfacing.form';
+const STORE_KEY = 'obs.surfacing.form';
 const OLD_STORE_KEY = 'planing.form';   // before the page was called Surfacing: read once, then moved
 const SHARED_SAVE_MS = 800;      // the shared settings are saved this long after the last edit
 

@@ -18,8 +18,8 @@ function flushTopbar() {
   const patch = pendingTopbar;
   pendingTopbar = null;
   try {
-    const c = JSON.parse(sessionStorage.getItem('topbar') || '{}');
-    sessionStorage.setItem('topbar', JSON.stringify(Object.assign(c, patch)));
+    const c = JSON.parse(sessionStorage.getItem('obs.topbar') || '{}');
+    sessionStorage.setItem('obs.topbar', JSON.stringify(Object.assign(c, patch)));
   } catch { /* no storage: the next page just starts plain */ }
 }
 export function saveTopbar(patch) {
@@ -34,10 +34,10 @@ document.addEventListener('visibilitychange', () => { if (document.hidden) flush
 let viewerId = null;
 function myViewerId() {
   if (!viewerId) {
-    try { viewerId = localStorage.getItem('viewerId'); } catch { /* no storage: one id for this page */ }
+    try { viewerId = localStorage.getItem('obs.viewerId') || localStorage.getItem('viewerId'); } catch { /* no storage: one id for this page */ }
     if (!viewerId) {
       viewerId = Math.random().toString(36).slice(2, 12) + Date.now().toString(36);
-      try { localStorage.setItem('viewerId', viewerId); } catch { /* not remembered */ }
+      try { localStorage.setItem('obs.viewerId', viewerId); } catch { /* not remembered */ }
     }
   }
   return viewerId;

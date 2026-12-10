@@ -336,7 +336,7 @@ export class Viewer {
    *  the choice, which each browser remembers. */
   machineButton(btn, url = 'machine/evo-m.glb') {
     let shown = true;
-    try { shown = localStorage.getItem('view.machine') !== '0'; } catch { /* storage unavailable */ }
+    try { shown = localStorage.getItem('obs.viewMachine') !== '0'; } catch { /* storage unavailable */ }
     btn.classList.toggle('active', shown);
     btn.setAttribute('aria-pressed', String(shown));
     this.setMachineVisible(shown);
@@ -345,7 +345,7 @@ export class Viewer {
       shown = !shown;
       btn.classList.toggle('active', shown);
       btn.setAttribute('aria-pressed', String(shown));
-      try { localStorage.setItem('view.machine', shown ? '1' : '0'); } catch { /* not remembered */ }
+      try { localStorage.setItem('obs.viewMachine', shown ? '1' : '0'); } catch { /* not remembered */ }
       this.setMachineVisible(shown);
     });
   }

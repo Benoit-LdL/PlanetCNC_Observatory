@@ -460,8 +460,8 @@ let liveDownSince = null; // the live updates stopped; the camera waits so its c
 let camPick = 1;
 let camPickKey = '';      // the cameras the buttons were made for (numbers and names)
 
-try { camWanted = localStorage.getItem('cncCamHidden') !== '1'; } catch { /* storage unavailable */ }
-try { camPick = +localStorage.getItem('cncCamPick') || 1; } catch { /* storage unavailable */ }
+try { camWanted = localStorage.getItem('obs.camHidden') !== '1'; } catch { /* storage unavailable */ }
+try { camPick = +localStorage.getItem('obs.camPick') || 1; } catch { /* storage unavailable */ }
 
 const camFps = $('camFps');
 
@@ -563,7 +563,7 @@ function camUpdate(s) {
 function camChoose(n, remember = true) {
   if (n === camPick) return;
   camPick = n;
-  if (remember) try { localStorage.setItem('cncCamPick', String(n)); } catch { /* ignore */ }
+  if (remember) try { localStorage.setItem('obs.camPick', String(n)); } catch { /* ignore */ }
   for (const b of $('camPick').children) b.classList.toggle('active', +b.dataset.cam === camPick);
   if (camPlayer.active) {
     camMessage('connecting', 'Connecting to the camera…');
@@ -580,7 +580,7 @@ $('camPick').addEventListener('click', (e) => {
 $('camPick').addEventListener('dblclick', (e) => e.stopPropagation());   // not full screen: quick switching
 camToggle.addEventListener('click', () => {
   camWanted = !camWanted;
-  try { localStorage.setItem('cncCamHidden', camWanted ? '0' : '1'); } catch { /* ignore */ }
+  try { localStorage.setItem('obs.camHidden', camWanted ? '0' : '1'); } catch { /* ignore */ }
   camSync();
 });
 $('camFullBtn').addEventListener('click', () => {
@@ -1534,7 +1534,7 @@ function setTab(tab) {
   } else {
     renderCode(true);
   }
-  try { localStorage.setItem('cncTab', tab); } catch { /* ignore */ }
+  try { localStorage.setItem('obs.tab', tab); } catch { /* ignore */ }
 }
 document.querySelectorAll('.ptab').forEach((b) => b.addEventListener('click', () => setTab(b.dataset.ptab)));
 // Arrow keys, Home and End move between the tabs (and open them), as a tab list does
@@ -1692,7 +1692,7 @@ function watchHidden() {
 document.addEventListener('visibilitychange', watchHidden);
 
 try {
-  const tab = localStorage.getItem('cncTab');
+  const tab = localStorage.getItem('obs.tab');
   if (tab === 'console') setTab(tab);   // (a 'settings' tab from before: Settings is its own page now)
   else if (tab === 'files' || tab === 'feeds') savedTab = tab;
 } catch { /* ignore */ }

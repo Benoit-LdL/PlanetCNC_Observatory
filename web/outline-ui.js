@@ -15,7 +15,7 @@ import { loadBlockReason } from './load-reason.js';
 import { fetchJson, sentence } from './msg.js';
 
 const $ = (id) => document.getElementById(id);
-const PREFS_KEY = 'cncOutline';
+const PREFS_KEY = 'obs.outline';
 // Lengths kept in mm (shown in the program's units): this browser's last choices
 const DEFAULTS = { shape: 'outline', follow: 'centre', marginMm: 0, feedMm: 3000 };
 const FIELDS = {   // input id -> [pref, smallest, largest] in mm
