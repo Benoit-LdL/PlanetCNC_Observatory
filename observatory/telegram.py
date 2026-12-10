@@ -21,6 +21,7 @@ from observatory.bridge import BRIDGE_TIMEOUT
 from observatory.camera import camera_snapshot
 from observatory.logs import log_notify, log_shop
 from observatory.outline import is_trace
+from observatory.routes import error_changed
 from observatory.settings import SETTINGS, notify_rule
 from observatory.shop import SHOP_FAST_FOR
 from observatory.util import fmt_duration, html_escape, job_finished, job_name
@@ -467,8 +468,7 @@ class Notifier:
                                               "allowed_updates": ["message", "callback_query"]},
                                timeout=wait + 15)
         except RuntimeError as e:
-            if str(e) != self.error:
-                log_notify.warning("Telegram: %s", e)
+            error_changed(log_notify, self.error, str(e), "Telegram: %s")
             self.error = str(e)
             self.draining = True  # taps made during the outage arrive with the next answer: old by then
             self.poll_wake.wait(30)

@@ -9,14 +9,19 @@ import urllib.request
 
 from observatory.settings import SETTINGS
 
+HA_RETRY = 30.0   # seconds before polling Home Assistant again after an error (air.py, shop.py)
+
 
 def ha_configured():
+    """Whether the Home Assistant address and token are set in Settings."""
     return bool(SETTINGS["ha_url"] and SETTINGS["ha_token"])
 
 
 def ha_request(path, body=None):
-    """GET `path` from Home Assistant, or POST `body` (JSON) to it; returns the answer's JSON.
-    Raises RuntimeError with a message for people."""
+    """GET `path` from Home Assistant, or POST `body` (JSON) to it, and return the answer's JSON.
+
+    Raises RuntimeError with a message for people.
+    """
     req = urllib.request.Request(SETTINGS["ha_url"] + path, headers={
         "Authorization": "Bearer " + SETTINGS["ha_token"], "Accept": "application/json",
         **({"Content-Type": "application/json"} if body is not None else {})},

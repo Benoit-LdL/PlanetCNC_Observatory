@@ -22,6 +22,7 @@ from observatory import app
 from observatory.app import CONFIG
 from observatory.logs import log_mqtt
 from observatory.pi import boot_time, network_info, power_text
+from observatory.routes import error_changed
 from observatory.settings import SETTINGS
 from observatory.tuning import program_operations
 from observatory.util import job_name, lan_address
@@ -322,10 +323,9 @@ class HomeAssistant:
                     error = "nothing answers on %s port %s" % (SETTINGS["mqtt_host"], SETTINGS["mqtt_port"])
                 if self.connected:
                     app.HUB.log("warn", "Home Assistant: MQTT connection lost (%s)" % error)
-                if error != self.error:
-                    log_mqtt.warning("%s; trying again in %d s", error, backoff)
+                error_changed(log_mqtt, self.error, error, "%s; trying again in %d s", backoff)
                 self.connected, self.error = False, error
-            except Exception:  # noqa: BLE001 - keep trying whatever happens
+            except Exception:  # keep trying whatever happens
                 log_mqtt.exception("unexpected error")
                 self.connected, self.error = False, "unexpected error, see the log"
             if self.restart:
@@ -489,10 +489,13 @@ class HomeAssistant:
         if now - when >= max(5, SETTINGS["mqtt_system_every"] - 1):
             try:
                 net = network_info()
-            except Exception:  # noqa: BLE001 - leave the network sensors as they were
+            except Exception:  # leave the network sensors as they were
                 log_mqtt.exception("reading the network details failed")
             self.network = (net, now)
-        pct = lambda used, total: _r(100.0 * sys_[used] / sys_[total]) if sys_.get(total) else None  # noqa: E731
+
+        def pct(used, total):
+            return _r(100.0 * sys_[used] / sys_[total]) if sys_.get(total) else None
+
         boot = boot_time()
         v.update({
             "cpu_use": (_r(sys_.get("cpu")), None),

@@ -150,6 +150,7 @@ def readable(fn_name):
 
 
 def jsonable(v):
+    """`v` as something json can carry: lists and dicts recursively, anything else odd as a string."""
     if v is None or isinstance(v, (bool, int, float, str)):
         return v
     if isinstance(v, (list, tuple)):
@@ -160,6 +161,7 @@ def jsonable(v):
 
 
 def tng(fn_name, *args):
+    """Call planetcnc.<fn_name>(*args); AttributeError when this TNG version doesn't have it."""
     fn = getattr(planetcnc, fn_name, None)
     if fn is None:
         raise AttributeError("TNG has no function planetcnc.%s" % fn_name)
@@ -229,6 +231,7 @@ def read_item(kind, name):
 
 
 def read_values(spec):
+    """Read every item of the server's spec: {key: value}."""
     return {key: read_item(kind, name) for key, kind, name in spec.get("items", [])}
 
 
@@ -341,7 +344,8 @@ def read_program_file(path):
 
 def describe_error(e):
     if isinstance(e, urllib.error.HTTPError) and e.code == 403:
-        return "server rejected the bridge - TOKEN must match server.py --token (without a token, server and TNG must be on the same machine)"
+        return ("server rejected the bridge - TOKEN must match server.py --token "
+                "(without a token, server and TNG must be on the same machine)")
     if isinstance(e, urllib.error.HTTPError) and e.code == 401:
         return "server asked for a password - the bridge must not go through --viewer-password auth"
     if isinstance(e, NETWORK_ERRORS):

@@ -18,9 +18,9 @@ import urllib.request
 from urllib.parse import quote
 
 from observatory import app
-from observatory.air import AIR_RETRY
-from observatory.ha_api import ha_configured, ha_request
+from observatory.ha_api import HA_RETRY, ha_configured, ha_request
 from observatory.logs import LOG, log_shop
+from observatory.routes import error_changed, recovered
 from observatory.settings import MAX_NAME_LENGTH, SETTINGS, SETTINGS_FILE
 
 
@@ -210,20 +210,15 @@ class ShopDevices:
                     return False
                 changed = states != self.states or self.error
                 self.states, self.updated = states, time.time()
-                if self.error:
-                    log_shop.info("Home Assistant: reading again")
+                recovered(log_shop, self.error, "Home Assistant: reading again")
                 self.error = ""
             except RuntimeError as e:
                 if gen != self.gen:
                     return False
-                changed = str(e) != self.error
-                if changed:
-                    log_shop.warning("%s", e)
+                changed = error_changed(log_shop, self.error, str(e))
                 self.error = str(e)
         if changed:
-            with app.HUB.cond:
-                app.HUB.state_seq += 1   # show it on every open dashboard now, not with the next update
-                app.HUB.cond.notify_all()
+            app.HUB.push()   # show it on every open dashboard now, not with the next update
         return not self.error
 
     def _run(self):
@@ -234,7 +229,7 @@ class ShopDevices:
                 log_shop.exception("shop devices poll failed")
                 ok = False
             fast = time.time() < self.fast_until
-            self.wake.wait(SHOP_FAST if fast else SHOP_POLL if ok or not self.devices() else AIR_RETRY)
+            self.wake.wait(SHOP_FAST if fast else SHOP_POLL if ok or not self.devices() else HA_RETRY)
             self.wake.clear()
 
     def switch(self, entity, on):
@@ -370,9 +365,7 @@ class ShopDevices:
     def _kick_view():
         """Show a change of the automations (a wait to turn off) on every open dashboard now."""
         if app.HUB:
-            with app.HUB.cond:
-                app.HUB.state_seq += 1
-                app.HUB.cond.notify_all()
+            app.HUB.push()
 
     def set_preset(self, entity, preset):
         """Set a shop fan's preset mode (one of those Home Assistant lists for it); a fan that is off is turned on

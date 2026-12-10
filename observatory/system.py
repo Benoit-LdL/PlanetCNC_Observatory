@@ -280,7 +280,7 @@ def power_action(action, who):
                 app.HUB.log("err", "%s failed: %s" % (word, (r.stderr or r.stdout).strip()))
         except (OSError, subprocess.SubprocessError) as e:
             app.HUB.log("err", "%s failed: %s" % (word, e))
-    threading.Thread(target=run, daemon=True).start()
+    threading.Thread(target=run, name="power", daemon=True).start()
     return {"ok": True, "message": "%s in a moment" % word}
 
 

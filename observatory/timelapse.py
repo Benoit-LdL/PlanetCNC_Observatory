@@ -23,6 +23,7 @@ from observatory.settings import SETTINGS
 
 TIMELAPSE_DIR = os.path.join(DATA_DIR, "timelapses")
 TIMELAPSE_KEEP = 20             # finished timelapses kept on the Pi
+TIMELAPSE_KEEP_BYTES = 500 * 2**20   # ...and no more than this much of them (the newest one is always kept)
 TIMELAPSE_MAX_FRAMES = 300      # frames kept per job: more are thinned out while recording
 TIMELAPSE_SECONDS = 20          # aimed length of the finished video
 TIMELAPSE_WIDTH = 960
@@ -217,6 +218,10 @@ class Timelapse:
         job = os.path.splitext(os.path.basename(str(rec["file"]).replace("\\", "/")))[0] or "job"
         job = re.sub(r"[^\w.-]+", "_", job)[:60]
         base = os.path.join(TIMELAPSE_DIR, time.strftime("%Y-%m-%d_%H%M", time.localtime(rec["started"])) + "_" + job)
+        stem, n = base, 1
+        while os.path.exists(base + ".mp4") or os.path.exists(base + ".gif"):   # same job, same minute: keep both
+            n += 1
+            base = "%s-%d" % (stem, n)
         nice = ["nice", "-n", "10"] if shutil.which("nice") else []
         source = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-framerate", str(fps),
                   "-i", os.path.join(rec["dir"], "f%06d.jpg")]
@@ -252,9 +257,14 @@ class Timelapse:
         return None
 
     def _prune(self):
-        for old in self.list()[TIMELAPSE_KEEP:]:
+        files = self.list()
+        total = 0
+        for i, f in enumerate(files):   # newest first: keep TIMELAPSE_KEEP of them, within TIMELAPSE_KEEP_BYTES
+            total += f["size"]
+            if i < 1 or (i < TIMELAPSE_KEEP and total <= TIMELAPSE_KEEP_BYTES):
+                continue
             try:
-                os.remove(os.path.join(TIMELAPSE_DIR, old["name"]))
+                os.remove(os.path.join(TIMELAPSE_DIR, f["name"]))
             except OSError:
                 pass
 
@@ -266,6 +276,3 @@ class Timelapse:
         except OSError:
             return []
         return sorted(files, key=lambda f: f["mtime"], reverse=True)
-
-    def recording(self):
-        return self.rec is not None

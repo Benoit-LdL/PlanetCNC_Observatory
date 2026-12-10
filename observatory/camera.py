@@ -256,9 +256,6 @@ class Camera:
         (it shows as 'no signal'); 'auto' without any camera doesn't."""
         return not self.closed and (bool(self.command) or self.device() is not None)
 
-    def set_choice(self, choice):
-        self.configure(choice, self.size, self.fps)
-
     def configure(self, choice, size, fps):
         """Another device, size or frame rate: ffmpeg starts over with them (if it runs)."""
         if (choice, size, fps) == (self.choice, self.size, self.fps):
@@ -501,9 +498,6 @@ class SnapshotHold:
         self.lock = threading.Lock()
         self.timer = None
         self.gen = 0
-
-    def holding(self):
-        return self.timer is not None
 
     def touch(self):
         with self.lock:

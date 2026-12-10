@@ -18,15 +18,16 @@ STATE = {}
 STATE_HOOKS = []
 
 
-def get(path):
-    def register(fn):
-        GET[path] = fn
-        return fn
-    return register
+def error_changed(log, old, new, fmt="%s", *args):
+    """For the integrations' workers: log `new` as a warning only when it differs from the error shown
+    now (`old`), so an outage doesn't fill the log. fmt/args: the line, with `new` as its first value."""
+    if new == old:
+        return False
+    log.warning(fmt, new, *args)
+    return True
 
 
-def post(path):
-    def register(fn):
-        POST[path] = fn
-        return fn
-    return register
+def recovered(log, old, text):
+    """Log `text` (info) when there was an error (`old`) and the integration works again."""
+    if old:
+        log.info(text)

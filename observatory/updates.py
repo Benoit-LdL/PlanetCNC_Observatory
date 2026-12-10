@@ -19,12 +19,14 @@ GIT_ENV = dict(os.environ, GIT_TERMINAL_PROMPT="0",
 
 
 class Updater:
+    """Looks for a newer version on GitHub and runs update.sh."""
+
     def __init__(self):
         self.lock = threading.Lock()
         self.info = {"git": True, "checked": None, "error": ""}
         self.busy = False
         self.check_lock = threading.Lock()   # one GitHub check at a time, see check()
-        threading.Thread(target=self._auto_check, daemon=True).start()
+        threading.Thread(target=self._auto_check, name="update-check", daemon=True).start()
 
     @staticmethod
     def available():
@@ -50,6 +52,7 @@ class Updater:
         return {"sha": sha, "subject": subject, "date": date}
 
     def refresh(self, fetch):
+        """Compare the local checkout with GitHub (`fetch` it first) and store the result in self.info."""
         info = {"git": True, "error": "", "checked": self.info.get("checked")}
         try:
             if fetch:
@@ -86,10 +89,12 @@ class Updater:
         return dict(info, ok=not info["error"])
 
     def status(self):
+        """The update state for the Settings page."""
         with self.lock:
             return dict(self.info, busy=self.busy)
 
     def summary(self):
+        """How many commits behind, and the current sha, for the dashboard state."""
         with self.lock:
             return {"behind": self.info.get("behind", 0), "current": (self.info.get("current") or {}).get("sha")}
 

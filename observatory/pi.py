@@ -45,7 +45,7 @@ class SystemStats:
         self._seen = {}     # power/temperature: (level, samples in a row) of a change not yet held long enough
         self._text = {}     # power/temperature: the wording of the current level
         self._told = {}     # power/temperature: (level, when) of the last message to Telegram
-        threading.Thread(target=self._run, daemon=True).start()
+        threading.Thread(target=self._run, name="pi-health", daemon=True).start()
 
     @staticmethod
     def available():
@@ -199,7 +199,8 @@ class DemoStats:
     def latest(self):
         t = time.time()
         gb = 1024 ** 3
-        return {"cpu": 18 + 8 * math.sin(t / 7), "mem_total": 8 * gb, "mem_used": int((1.9 + 0.1 * math.sin(t / 30)) * gb),
+        return {"cpu": 18 + 8 * math.sin(t / 7), "mem_total": 8 * gb,
+                "mem_used": int((1.9 + 0.1 * math.sin(t / 30)) * gb),
                 "temp": 52 + 3 * math.sin(t / 20), "disk_total": 58 * gb, "disk_used": 11 * gb,
                 "uptime": t - self.started, "throttled": 0, "power": power_status(0)}
 
@@ -256,7 +257,8 @@ def power_status(t):
     if t is None:
         return None
     level, text = (("err", "Under-voltage!") if t & 0x1 else ("warn", "Throttled") if t & 0x6
-                   else ("warn", "Temperature limit") if t & 0x8 else ("warn", "Under-voltage since boot") if t & 0x10000
+                   else ("warn", "Temperature limit") if t & 0x8
+                   else ("warn", "Under-voltage since boot") if t & 0x10000
                    else ("warn", "Throttled since boot") if t & 0xE0000 else ("", "Power OK"))
     return {"level": level, "text": text}
 

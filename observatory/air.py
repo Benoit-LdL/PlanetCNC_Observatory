@@ -9,14 +9,14 @@ from datetime import datetime
 from urllib.parse import quote
 
 from observatory import app
-from observatory.ha_api import ha_configured, ha_request
+from observatory.ha_api import HA_RETRY, ha_configured, ha_request
 from observatory.logs import log_air
+from observatory.routes import error_changed, recovered
 from observatory.settings import AIR_DEFAULT_PREFIX, SETTINGS
 from observatory.util import fmt_duration
 
 
 AIR_POLL = 10.0          # the SEN55 reports every 10 s
-AIR_RETRY = 30.0         # after an error
 AIR_RESOLVE_EVERY = 300  # look for missing sensors again this often
 AIR_STALE = 60.0         # values older than this are shown as old
 # Which sensor is which, from the end of its entity id (after "<prefix>_"). ESPHome names them from
@@ -81,10 +81,6 @@ class AirQuality:
         self.down_since = 0.0
         self.wake.set()
 
-    @staticmethod
-    def _get(path):
-        return ha_request(path)
-
     def _resolve_due(self):
         """Time to search the entities again? When none are known; soon after one answered 404 (renamed or
         removed); and while some are missing (a SEN54 has no NOx), every AIR_RESOLVE_EVERY s until a search
@@ -93,12 +89,12 @@ class AirQuality:
             return True
         age = time.time() - self.resolved
         if self.lost:
-            return age > AIR_RETRY
+            return age > HA_RETRY
         return len(self.entities) < len(AIR_MATCH) and not self.settled and age > AIR_RESOLVE_EVERY
 
     def _resolve(self, gen):
         prefix = SETTINGS["air_prefix"] + "_"
-        states = self._get("/api/states")
+        states = ha_request("/api/states")
         if not isinstance(states, list):
             raise RuntimeError("unexpected answer from Home Assistant")
         found = {}
@@ -153,7 +149,7 @@ class AirQuality:
                 values, reported = {}, 0.0
                 for key, eid in self.entities.items():
                     try:
-                        st = self._get("/api/states/" + quote(eid))
+                        st = ha_request("/api/states/" + quote(eid))
                     except RuntimeError as e:
                         if "HTTP 404" in str(e):   # renamed or removed: search again soon
                             self.lost = True
@@ -170,8 +166,7 @@ class AirQuality:
                     return False
                 self.values, self.updated, self.reported = values, time.time(), reported
                 self._check_high(values)
-                if self.error:
-                    log_air.info("Home Assistant: reading again")
+                recovered(log_air, self.error, "Home Assistant: reading again")
                 self.error = ""
                 # The SEN55 off its power or Wi-Fi: Home Assistant still answers, with every reading "unavailable"
                 self._down(bool(values) and all(x["v"] is None for x in values.values()),
@@ -180,8 +175,7 @@ class AirQuality:
             except RuntimeError as e:
                 if gen != self.gen:
                     return False
-                if str(e) != self.error:
-                    log_air.warning("%s", e)
+                error_changed(log_air, self.error, str(e))
                 self.error = str(e)
                 self._down(True, "no connection to Home Assistant: %s" % e)
                 return False
@@ -202,7 +196,7 @@ class AirQuality:
             except Exception:  # never let a hiccup stop the polling
                 log_air.exception("air quality poll failed")
                 ok = False
-            self.wake.wait(AIR_POLL if ok or not self.configured() else AIR_RETRY)
+            self.wake.wait(AIR_POLL if ok or not self.configured() else HA_RETRY)
             self.wake.clear()
 
     def view(self):

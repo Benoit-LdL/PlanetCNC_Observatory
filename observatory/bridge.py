@@ -96,8 +96,8 @@ def derive_state(v):
         "tool": int(to_float(v.get("tool")) or to_float(v.get("tool_sel"))),
         "tool_name": str(v.get("tool_name") or ""),
         # First likely tool-table parameter that gives a real diameter; 0 = TNG didn't tell us.
-        "tool_diameter": next((d for d in (to_float(v.get("tool_dia_%d" % i)) for i in range(len(TNG_TOOL_DIAMETER_PARAMS)))
-                               if 0 < d < 1000), 0.0),
+        "tool_diameter": next((d for d in (to_float(v.get("tool_dia_%d" % i))
+                                           for i in range(len(TNG_TOOL_DIAMETER_PARAMS))) if 0 < d < 1000), 0.0),
         "coordsys": str(v.get("coordsys") or "") or coordsys_name(to_float(v.get("coordsys_num"))),
         "units": "in" if to_float(v.get("units")) == 20 else "mm",
         "running": bool(to_float(v.get("run"))),        # _hw_run: executing the NC program
@@ -106,7 +106,7 @@ def derive_state(v):
         "idle": bool(to_float(v.get("idle"))),          # _hw_idle: on, connected, not moving
         "file": str(v.get("file") or ""),
         "time_to_end": to_float(v.get("time_to_end"), -1),
-        "limits": {"min": lo, "max": hi} if all(h > l for l, h in zip(lo, hi)) else None,
+        "limits": {"min": lo, "max": hi} if all(h > low for low, h in zip(lo, hi)) else None,
     }
 
 
@@ -133,7 +133,7 @@ class Hub:
         self.run_low_line = None     # lowest program line seen since then
         self.run_late = False        # that run was already going when the server first heard from TNG
         self._hook_failed = {}       # hook name -> when its failure was last logged (see _run_hook)
-        self._tuning_q = None        # feeds-log updates for the worker thread, started with the first (see _tuning_later)
+        self._tuning_q = None        # feeds-log updates for the worker thread (started by _tuning_later)
 
     # ----- machine commands: browser -> server -> bridge (in its /api/state reply) -----
 
@@ -152,10 +152,12 @@ class Hub:
         with self.cond:
             now = time.time()
             fresh = []
+            expired = False
             for queued_at, cmd in self.commands:
                 if now - queued_at <= COMMAND_TTL:
                     fresh.append(cmd)
                 else:
+                    expired = True
                     if self.cmd_info.pop(cmd["id"], None) is not None:   # None: nobody waits for it any more
                         self.results[cmd["id"]] = {"ok": False, "message": "TNG did not pick up the command in time"}
                     log_bridge.warning("command #%d (%s) expired: the bridge did not pick it up within %.0f s",
@@ -164,10 +166,13 @@ class Hub:
                 log_bridge.debug("handing %d command(s) to the bridge: %s", len(fresh),
                                  ", ".join("#%d" % c["id"] for c in fresh))
             self.commands = []
-            self.cond.notify_all()
+            if fresh or expired:   # nothing changed otherwise: don't wake the SSE threads for nothing
+                self.cond.notify_all()
             return fresh
 
     def add_results(self, results):
+        """Store the bridge's answers to commands for wait_result (late answers are ignored)."""
+        stored = False
         with self.cond:
             for r in results:
                 if isinstance(r, dict) and "id" in r:
@@ -176,14 +181,17 @@ class Hub:
                         continue
                     self.results[r["id"]] = {"ok": bool(r.get("ok")), "message": str(r.get("message") or ""),
                                              "value": r.get("value")}
+                    stored = True
                     queued_at, desc = self.cmd_info.pop(r["id"], (None, "?"))
                     took = " in %d ms" % ((time.time() - queued_at) * 1000) if queued_at else ""
                     (log_bridge.debug if r.get("ok") else log_bridge.warning)(
                         "command #%s (%s) %s%s%s", r["id"], desc, "ok" if r.get("ok") else "FAILED", took,
                         (": " + str(r.get("message"))) if r.get("message") else "")
-            self.cond.notify_all()
+            if stored:
+                self.cond.notify_all()
 
     def wait_result(self, cmd_id):
+        """Block until the bridge answered command `cmd_id`, it expired or COMMAND_WAIT ran out; returns the result."""
         end = time.time() + COMMAND_WAIT
         with self.cond:
             while cmd_id not in self.results:
@@ -214,6 +222,7 @@ class Hub:
             self.cond.notify_all()
 
     def console_since(self, after):
+        """The console lines newer than sequence number `after`."""
         with self.cond:
             return [line for line in self.console if line["seq"] > after]
 
@@ -235,9 +244,11 @@ class Hub:
                 if self.job_started:
                     secs = int(time.time() - self.job_started)
                     took = " after %d:%02d:%02d" % (secs // 3600, secs // 60 % 60, secs % 60)
-                self.log("info", "Job ended at line %s of %s%s" % (new.get("line", "?"), new.get("line_count", "?"), took))
+                self.log("info", "Job ended at line %s of %s%s"
+                         % (new.get("line", "?"), new.get("line_count", "?"), took))
                 if app.TUNING:
-                    self._tuning_later(self._tuning_job_ended, int(old.get("line") or 0), int(old.get("line_count") or 0))
+                    self._tuning_later(self._tuning_job_ended,
+                                       int(old.get("line") or 0), int(old.get("line_count") or 0))
         if changed("paused"):
             self.log("warn" if new.get("paused") else "info", "Paused" if new.get("paused") else "Resumed")
         # Only in the log: useful when reconstructing what happened.
@@ -308,7 +319,19 @@ class Hub:
         state["job"] = self.job_started is not None
         state["job_late"] = state["job"] and self.run_late
 
+    def push(self):
+        """Show a change now on every open dashboard (bump state_seq and wake the live streams)."""
+        with self.cond:
+            self.state_seq += 1
+            self.cond.notify_all()
+
+    def get(self, key, default=None):
+        """One value of the machine state, read under the lock."""
+        with self.cond:
+            return self.state.get(key, default)
+
     def set_state(self, state, source=""):
+        """Take the bridge's new machine state: log the changes, run the hooks, wake the live streams."""
         with self.cond:
             was_running = bool(self.state.get("running"))
             self._mark_job(state)
@@ -345,6 +368,7 @@ class Hub:
             self.cond.notify_all()
 
     def set_program(self, name, text):
+        """Remember the program TNG has loaded (name and G code) for the dashboard's viewer."""
         pid = hashlib.sha1((name + "\0" + text).encode("utf-8", "replace")).hexdigest()[:16]
         with self.cond:
             self.program = {"id": pid, "name": name, "text": text}
@@ -362,6 +386,7 @@ class Hub:
             return s
 
     def snapshot(self):
+        """The machine state plus the console position and bridge status, as the dashboard receives it."""
         with self.cond:
             s = dict(self.state)
             s["program_id"] = self.program["id"]
@@ -380,7 +405,7 @@ class Hub:
         s["system"] = app.SYSTEM.latest if app.SYSTEM else None
         s["air"] = app.AIR.view() if app.AIR else None
         s["shop"] = app.SHOP.view() if app.SHOP else None
-        s["console_seq"] = app.HUB.console_seq
+        s["console_seq"] = self.console_seq
         s["tuning_seq"] = app.TUNING.seq if app.TUNING else 0
         s["file_rel"] = files_rel(s.get("file"))
         s["update"] = app.UPDATER.summary() if app.UPDATER else None
