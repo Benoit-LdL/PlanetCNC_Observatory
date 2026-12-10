@@ -847,7 +847,6 @@
       return '<span class="clim"><svg viewBox="0 0 24 24" aria-hidden="true">' + CLIMATE_ICON[k] + '</svg>' + esc(air[k]) + '</span>';
     }).join(esc(sep));
   }
-  window.climateHtml = climateHtml;
 
   // Parallax: when the page scrolls, the sky behind the cards follows at a quarter of the speed,
   // so it seems far away. Only the page itself (the document, or a page's main.page), not the
