@@ -23,7 +23,7 @@ from observatory.app import CONFIG
 from observatory.logs import log_mqtt
 from observatory.pi import boot_time, network_info, power_text
 from observatory.routes import error_changed
-from observatory.settings import SETTINGS
+from observatory.settings import SETTINGS, clean_keys, numeric_choice
 from observatory.tuning import program_operations
 from observatory.util import job_name, lan_address
 
@@ -38,6 +38,7 @@ MQTT_REFUSED = {1: "the broker doesn't speak MQTT 3.1.1", 2: "the broker refused
 
 
 class MqttError(Exception):
+    """The broker closed the connection, refused us, or stopped answering."""
     pass
 
 
@@ -126,10 +127,12 @@ class MqttClient:
         return body[2:2 + n].decode("utf-8", "replace"), body[start:]
 
     def publish(self, topic, payload, retain=True):
+        """Publish `payload` to `topic` (retained by default)."""
         data = payload.encode("utf-8") if isinstance(payload, str) else payload
         self._send(0x30 | (1 if retain else 0), self._str(topic) + data)
 
     def subscribe(self, topic):
+        """Subscribe to `topic` (QoS 0)."""
         pid, self.next_id = self.next_id, self.next_id % 65535 + 1
         self._send(0x82, pid.to_bytes(2, "big") + self._str(topic) + b"\x00")
 
@@ -273,9 +276,11 @@ class HomeAssistant:
 
     @staticmethod
     def enabled():
+        """Whether MQTT is switched on and has a broker address."""
         return bool(SETTINGS["mqtt_enabled"] and SETTINGS["mqtt_host"])
 
     def default_base(self):
+        """The base topic used when Settings has none: planetcnc_observatory/<host name>."""
         return "planetcnc_observatory/" + self.node
 
     @staticmethod
@@ -284,13 +289,16 @@ class HomeAssistant:
         return [e for e in HA_ENTITIES if e.group != "app" or app.UPDATER]
 
     def base_topic(self):
+        """The base topic in use: Settings' or the default, without slashes at the ends."""
         return (SETTINGS["mqtt_base"] or self.default_base()).strip("/")
 
     def settings_changed(self):
+        """The settings changed: reconnect with the new ones."""
         self.restart = True
         self.wake.set()
 
     def view(self):
+        """The MQTT settings and connection state for Settings (the password only as password_set)."""
         return {"enabled": bool(SETTINGS["mqtt_enabled"]), "host": SETTINGS["mqtt_host"], "port": SETTINGS["mqtt_port"],
                 "user": SETTINGS["mqtt_user"], "password_set": bool(SETTINGS["mqtt_password"]),
                 "prefix": SETTINGS["mqtt_prefix"], "base": SETTINGS["mqtt_base"], "base_default": self.default_base(),
@@ -548,3 +556,63 @@ class HomeAssistant:
                                 "more": max(0, len(commits) - HA_COMMITS_MAX), "latest_version": latest.get("sha"),
                                 "checked": checked, "error": u.get("error") or None} if cur else {}),
         }
+
+
+# ----- Settings: the checks and what follows a change (called by settings_api.py) -----
+
+MAX_MQTT_TEXT = 200       # characters of the MQTT user and password
+MAX_TOPIC = 120           # ... of an MQTT topic
+MAX_HOST = 253            # ... of a host name
+
+
+def _topic(what, default):
+    def clean(v):
+        topic = str(v or "").strip().strip("/")
+        if len(topic) > MAX_TOPIC or any(c in topic for c in "+#") or " " in topic:
+            raise ValueError("%s: a topic without spaces, + or #" % what)
+        return topic or default
+    return clean
+
+
+def _host(v):
+    host = str(v or "").strip()
+    if host.startswith(("mqtt://", "tcp://")):
+        host = host.split("://", 1)[1].rstrip("/")
+    if len(host) > MAX_HOST or not re.match(r"^[\w.:\[\]-]*$", host):
+        raise ValueError("broker: a host name or IP address, e.g. 192.168.1.10")
+    return host
+
+
+def _port(v):
+    try:
+        port = int(v)
+    except (TypeError, ValueError):
+        port = 0
+    if not 1 <= port <= 65535:
+        raise ValueError("port: a number from 1 to 65535 (usually 1883)")
+    return port
+
+
+_SETTINGS_CHECKS = (
+    ("mqtt_enabled", bool), ("mqtt_host", _host), ("mqtt_port", _port),
+    ("mqtt_user", lambda v: str(v or "").strip()[:MAX_MQTT_TEXT]),
+    ("mqtt_password", lambda v: str(v or "")[:MAX_MQTT_TEXT]),
+    ("mqtt_prefix", _topic("discovery prefix", "homeassistant")), ("mqtt_base", _topic("base topic", "")),
+    ("mqtt_machine_every", numeric_choice(MQTT_EVERY, "mqtt_machine_every")),
+    ("mqtt_system_every", numeric_choice(MQTT_EVERY, "mqtt_system_every")),
+)
+
+
+def clean_settings(data):
+    """The Home Assistant (MQTT) settings asked for in `data`, cleaned: {key: value}. The intervals must be one of
+    MQTT_EVERY. Raises ValueError with what to enter."""
+    return clean_keys(data, _SETTINGS_CHECKS)
+
+
+def on_settings_changed(changes):
+    """The settings in `changes` were saved: reconnect to the broker with the new ones, and say so in the console."""
+    if app.HA and any(k in changes for k in ("mqtt_enabled", "mqtt_host", "mqtt_port", "mqtt_user", "mqtt_password",
+                                             "mqtt_prefix", "mqtt_base")):
+        app.HA.settings_changed()
+        app.HUB.log("info", "Home Assistant (MQTT): %s" % (
+            "connecting to %s" % SETTINGS["mqtt_host"] if app.HA.enabled() else "off"))

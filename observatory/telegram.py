@@ -22,7 +22,7 @@ from observatory.camera import camera_snapshot
 from observatory.logs import log_notify, log_shop
 from observatory.outline import is_trace
 from observatory.routes import error_changed
-from observatory.settings import SETTINGS, notify_rule
+from observatory.settings import NOTIFY_EVENTS, SETTINGS, clean_keys, clean_setting, notify_rule
 from observatory.shop import SHOP_FAST_FOR
 from observatory.util import fmt_duration, html_escape, job_finished, job_name
 
@@ -34,6 +34,7 @@ TELEGRAM_MAX_UPLOAD = 49 * 2**20
 TELEGRAM_TEXT = 4096            # most characters in a message
 TELEGRAM_CAPTION = 1024         # ... and in a photo or video caption
 TELEGRAM_OLD_MESSAGE = 120      # commands older than this (s) when they arrive are ignored
+CONNECT_WAIT = 3.0              # s a saved Telegram token waits for getMe before Settings gets its answer anyway
 
 
 class TelegramBusy(RuntimeError):
@@ -139,6 +140,8 @@ class Notifier:
         self.progress_msg = None  # id of the job's latest progress message (worker thread only), to replace it
         self.pause_line = None    # program line the job paused at, until it really goes on (see _pause)
         self.poll_wake = threading.Event()
+        self.q_connect = queue.Queue()   # Events: connect() was asked for (see connect_soon)
+        threading.Thread(target=self._connect_worker, name="telegram-connect", daemon=True).start()
         threading.Thread(target=self._work, name="notify", daemon=True).start()
         threading.Thread(target=self._work_videos, name="notify-timelapse", daemon=True).start()
         threading.Thread(target=self._poll, name="telegram-poll", daemon=True).start()
@@ -146,6 +149,7 @@ class Notifier:
     # ----- what happened (called with the hub's lock held: only queue) -----
 
     def on_state(self, old, new):
+        """Compare the old and new machine state and queue the messages that follow (job start, pause, E-stop...)."""
         if not old:
             return
         # "job", not "running": homing, jogging and MDI moves are not reported (see Hub._mark_job)
@@ -215,6 +219,7 @@ class Notifier:
             self.q.put(("progress", dict(new, pct=int(pct))))
 
     def event(self, kind, **data):
+        """Queue a message of `kind` for the worker thread (called with the hub's lock held, so it only queues)."""
         self.q.put((kind, data))
 
     # ----- the worker -----
@@ -284,6 +289,7 @@ class Notifier:
     # ----- Telegram -----
 
     def configured(self):
+        """Whether a bot token and a chat are set in Settings."""
         return bool(SETTINGS["telegram_token"] and SETTINGS["telegram_chat"])
 
     def api(self, method, fields=None, file=None, timeout=30):
@@ -436,6 +442,26 @@ class Notifier:
             log_notify.warning("sending the timelapse failed: %s", e)
             self.send(caption)
 
+    def connect_soon(self, wait=CONNECT_WAIT):
+        """connect() on the connect thread, so a Telegram that doesn't answer doesn't hold up the caller (the HTTP
+        request that saved a new token): waits at most `wait` s for it, and True when it finished by then. The
+        result is logged to the console once it is known."""
+        done = threading.Event()
+        self.q_connect.put(done)
+        return done.wait(wait)
+
+    def _connect_worker(self):
+        while True:
+            done = self.q_connect.get()
+            try:
+                self.connect()
+                v = self.view()
+                app.HUB.log("info" if v["bot"] or not v["token_set"] else "warn", "Telegram: %s" % (
+                    "connected as @%s" % v["bot"] if v["bot"] else v["error"] or "off"))
+            except Exception:
+                log_notify.exception("connecting to Telegram failed")
+            done.set()
+
     def connect(self):
         """Check the token (getMe) and set the bot's command menu. Called when the token changes."""
         if not SETTINGS["telegram_token"]:
@@ -457,6 +483,7 @@ class Notifier:
             log_notify.warning("Telegram: %s", e)
 
     def view(self):
+        """The Telegram status for Settings: token set, chat, bot name, last error, and the chats that wrote lately."""
         with self.lock:
             chats = sorted(({"id": k, "name": v["name"], "t": v["t"]} for k, v in self.chats.items()),
                            key=lambda c: -c["t"])
@@ -464,6 +491,7 @@ class Notifier:
                 "bot": self.bot, "error": self.error, "chats": chats}
 
     def test(self):
+        """Send a test message to the chat; {"ok", "message"} for Settings."""
         if not SETTINGS["telegram_token"]:
             return {"ok": False, "message": "enter the bot token first"}
         if not SETTINGS["telegram_chat"]:
@@ -677,6 +705,7 @@ class Notifier:
 
 
 def status_text():
+    """The machine's status as the lines of the /status message and the test message (HTML)."""
     s = app.HUB.snapshot()[1]
     head = "<b>%s</b>" % html_escape(SETTINGS["name"])
     if not s["bridge_online"]:
@@ -700,3 +729,56 @@ def status_text():
     if pi.get("temp") is not None:
         lines.append("Pi %.0f °C%s" % (pi["temp"], ", CPU %.0f %%" % pi["cpu"] if pi.get("cpu") is not None else ""))
     return "\n".join(line for line in lines if line)
+
+
+# ----- Settings: the checks and what follows a change (called by settings_api.py) -----
+
+def _telegram_token(v):
+    token = str(v or "").strip()
+    if token and not re.match(r"^\d+:[\w-]{20,}$", token):
+        raise ValueError("that doesn't look like a bot token (123456:ABC-...)")
+    return token
+
+
+def _telegram_chat(v):
+    chat = str(v or "").strip()
+    if chat and not re.match(r"^-?\d+$", chat):
+        raise ValueError("a chat id is a number")
+    return chat
+
+
+def _setting(key):
+    return key, lambda v: clean_setting(key, v)
+
+
+_SETTINGS_CHECKS = (
+    ("telegram_token", _telegram_token), ("telegram_chat", _telegram_chat),
+    _setting("notify_progress"), _setting("notify_minutes"), _setting("timelapse_interval"),
+    ("notify_photos", bool), ("notify_replace", bool), ("timelapse", bool),
+)
+
+
+def clean_settings(data):
+    """The Telegram and timelapse settings asked for in `data` (the bot token and chat, the progress steps, photos
+    and timelapse), cleaned: {key: value}. Raises ValueError with what to enter."""
+    return clean_keys(data, _SETTINGS_CHECKS)
+
+
+def clean_event_settings(data):
+    """"notify_events" in `data`: {kind: {"send": bool, "silent": bool}}, only the kinds that changed (merged by
+    save_settings, under its lock). Raises ValueError for an unknown kind."""
+    return clean_keys(data, (("notify_events", _events),))
+
+
+def _events(asked):
+    kinds = {kind for kind, _, _ in NOTIFY_EVENTS}
+    if not isinstance(asked, dict) or any(k not in kinds or not isinstance(v, dict) for k, v in asked.items()):
+        raise ValueError("notify_events: unknown message kind")
+    return {kind: {f: bool(rule[f]) for f in ("send", "silent") if f in rule} for kind, rule in asked.items()}
+
+
+def on_settings_changed(changes):
+    """The settings in `changes` were saved: a new bot token is checked (getMe) on the connect thread, and
+    Settings waits for it only a moment."""
+    if "telegram_token" in changes and app.NOTIFY:
+        app.NOTIFY.connect_soon()

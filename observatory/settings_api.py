@@ -10,24 +10,19 @@ nothing is saved. Only then are the secrets that belonged to a moved address dro
 part told that its settings changed (_apply)."""
 
 import os
-import re
 
-from observatory import app, routes
+from observatory import air, app, ha_api, mqtt, routes, shop, telegram
 from observatory.app import CONFIG
-from observatory.camera import (CAMERA_FPS, CAMERA_SIZES, DEFAULTS as CAMERA_DEFAULTS, MAX_CAMERAS, camera_entries,
-                                clean_entry, list_cameras, photo_camera, sync_cameras)
+from observatory.camera import (CAMERA_FPS, CAMERA_SIZES, DEFAULTS as CAMERA_DEFAULTS, MAX_CAMERA_NAME, MAX_CAMERAS,
+                                camera_entries, clean_entry, list_cameras, photo_camera, sync_cameras)
 from observatory.logs import LOG, log_files, short_agent
-from observatory.mqtt import MQTT_EVERY
-from observatory.settings import (AIR_DEFAULT_PREFIX, DEFAULT_NAME, MAX_NAME_LENGTH, NOTIFY_EVENTS, NOTIFY_MINUTES,
-                                  NOTIFY_PROGRESS_STEPS, SETTINGS, SETTINGS_REV, TIMELAPSE_INTERVALS, TOOL_CAMS,
-                                  apply_files_dir, files_dir_refusal, notify_rule, save_settings)
-from observatory.shop import SHOP_MAX, shop_devices_clean
+from observatory.settings import (DEFAULT_NAME, MAX_NAME_LENGTH, NOTIFY_EVENTS, NOTIFY_MINUTES, NOTIFY_PROGRESS_STEPS,
+                                  SETTINGS, SETTINGS_REV, TIMELAPSE_INTERVALS, TOOL_CAMS, apply_files_dir, clean_keys,
+                                  files_dir_refusal, notify_rule, save_settings)
+from observatory.shop import SHOP_MAX
 from observatory.util import html_escape
 
 SECRETS = ("telegram_token", "mqtt_password", "ha_token")   # shown as *** in the log
-MAX_MQTT_TEXT = 200       # characters of the MQTT user and password
-MAX_TOPIC = 120           # ... of an MQTT topic
-MAX_HOST = 253            # ... of a host name
 
 
 class Refused(Exception):
@@ -75,43 +70,14 @@ def _view():
             "timelapse_interval": SETTINGS["timelapse_interval"],
             "has_camera": bool(app.CAMERA),
             "mqtt": app.HA.view() if app.HA else None, "air": app.AIR.settings_view() if app.AIR else None,
-            "shop_devices": SETTINGS["shop_devices"], "shop_max": SHOP_MAX}
+            "shop_devices": SETTINGS["shop_devices"], "shop_max": SHOP_MAX,
+            # What the page may offer, from the server's own lists (the page falls back to its copies without them)
+            "choices": {"notify_progress": list(NOTIFY_PROGRESS_STEPS), "notify_minutes": list(NOTIFY_MINUTES),
+                        "timelapse_interval": list(TIMELAPSE_INTERVALS)},
+            "limits": {"name": MAX_NAME_LENGTH, "camera_name": MAX_CAMERA_NAME}}
 
 
 # ----- checking a change: each step returns the settings to change for the keys of `data` it is for, or raises Refused
-
-def _one(key, clean):
-    """The step for one key: clean(value) is the value to keep, or raises ValueError with what is wrong."""
-    def step(data, h):
-        if key not in data:
-            return {}
-        try:
-            return {key: clean(data[key])}
-        except ValueError as e:
-            raise Refused(str(e))
-    return step
-
-
-def _one_of_numbers(key, allowed):
-    def clean(v):
-        try:
-            value = int(v)
-        except (TypeError, ValueError):
-            value = None
-        if value not in allowed:
-            raise ValueError("%s must be one of %s" % (key, allowed))
-        return value
-    return clean
-
-
-def _topic(what, default):
-    def clean(v):
-        topic = str(v or "").strip().strip("/")
-        if len(topic) > MAX_TOPIC or any(c in topic for c in "+#") or " " in topic:
-            raise ValueError("%s: a topic without spaces, + or #" % what)
-        return topic or default
-    return clean
-
 
 def _name(v):
     return " ".join(str(v).split())[:MAX_NAME_LENGTH] or DEFAULT_NAME
@@ -121,70 +87,6 @@ def _tool_cam(v):
     if v not in TOOL_CAMS:
         raise ValueError("unknown CAM program %s" % v)
     return v
-
-
-def _telegram_token(v):
-    token = str(v or "").strip()
-    if token and not re.match(r"^\d+:[\w-]{20,}$", token):
-        raise ValueError("that doesn't look like a bot token (123456:ABC-...)")
-    return token
-
-
-def _telegram_chat(v):
-    chat = str(v or "").strip()
-    if chat and not re.match(r"^-?\d+$", chat):
-        raise ValueError("a chat id is a number")
-    return chat
-
-
-def _mqtt_host(v):
-    host = str(v or "").strip()
-    if host.startswith(("mqtt://", "tcp://")):
-        host = host.split("://", 1)[1].rstrip("/")
-    if len(host) > MAX_HOST or not re.match(r"^[\w.:\[\]-]*$", host):
-        raise ValueError("broker: a host name or IP address, e.g. 192.168.1.10")
-    return host
-
-
-def _mqtt_port(v):
-    try:
-        port = int(v)
-    except (TypeError, ValueError):
-        port = 0
-    if not 1 <= port <= 65535:
-        raise ValueError("port: a number from 1 to 65535 (usually 1883)")
-    return port
-
-
-def _ha_url(v):
-    url = str(v or "").strip().rstrip("/")
-    if url and not re.match(r"^https?://[^\s/]+(/\S*)?$", url):
-        raise ValueError("the address starts with http:// or https://, e.g. http://homeassistant.local:8123")
-    return url
-
-
-def _ha_token(v):
-    token = str(v or "").strip()
-    if token and not re.match(r"^[\w.-]{20,}$", token):
-        raise ValueError("that doesn't look like a long-lived access token")
-    return token
-
-
-def _air_prefix(v):
-    prefix = str(v or "").strip().lower().rstrip("_") or AIR_DEFAULT_PREFIX
-    if "." not in prefix:
-        prefix = "sensor." + prefix
-    if not re.match(r"^[a-z_]+\.[a-z0-9_]+$", prefix):
-        raise ValueError("an entity id is like sensor.smart_sen55")
-    return prefix
-
-
-def _notify_events(asked):
-    """{kind: {"send": bool, "silent": bool}}, only the kinds that changed: merged by save_settings, under its lock."""
-    kinds = {kind for kind, _, _ in NOTIFY_EVENTS}
-    if not isinstance(asked, dict) or any(k not in kinds or not isinstance(v, dict) for k, v in asked.items()):
-        raise ValueError("notify_events: unknown message kind")
-    return {kind: {f: bool(rule[f]) for f in ("send", "silent") if f in rule} for kind, rule in asked.items()}
 
 
 def _camera_changes(data):
@@ -248,39 +150,25 @@ def _files_dir_step(data, h):
     return {"files_dir": folder or None}   # empty: back to --files-dir
 
 
-def _topics_step(data, h):
-    changes = {}
-    for key, what, default in (("mqtt_prefix", "discovery prefix", "homeassistant"), ("mqtt_base", "base topic", "")):
-        changes.update(_one(key, _topic(what, default))(data, h))
-    return changes
+def _hook(clean_settings):
+    """A step from a feature's clean_settings(data): its ValueError is what Settings shows."""
+    def step(data, h):
+        try:
+            return clean_settings(data)
+        except ValueError as e:
+            raise Refused(str(e))
+    return step
 
 
-def _steps(*items):
-    """Steps from (key, clean) pairs, and steps as they are."""
-    return tuple(_one(*item) if isinstance(item, tuple) else item for item in items)
+_name_step = _hook(lambda data: clean_keys(data, (("name", _name),)))
+_tool_step = _hook(lambda data: clean_keys(data, (("tool_shape", bool), ("tool_cam", _tool_cam))))
 
-
-def _shop_devices(v):
-    return shop_devices_clean(v, fetch=True)
-
-
-# In this order the first bad value is the answer, and the settings are saved in this order
-STEPS = _steps(
-    ("name", _name), _camera_step, _files_dir_step,
-    ("tool_shape", bool), ("tool_cam", _tool_cam),
-    ("telegram_token", _telegram_token), ("telegram_chat", _telegram_chat),
-    ("notify_progress", _one_of_numbers("notify_progress", NOTIFY_PROGRESS_STEPS)),
-    ("notify_minutes", _one_of_numbers("notify_minutes", NOTIFY_MINUTES)),
-    ("timelapse_interval", _one_of_numbers("timelapse_interval", TIMELAPSE_INTERVALS)),
-    ("notify_photos", bool), ("notify_replace", bool), ("timelapse", bool),
-    ("mqtt_enabled", bool), ("mqtt_host", _mqtt_host), ("mqtt_port", _mqtt_port),
-    ("mqtt_user", lambda v: str(v or "").strip()[:MAX_MQTT_TEXT]),
-    ("mqtt_password", lambda v: str(v or "")[:MAX_MQTT_TEXT]),
-    _topics_step,
-    ("mqtt_machine_every", _one_of_numbers("mqtt_machine_every", MQTT_EVERY)),
-    ("mqtt_system_every", _one_of_numbers("mqtt_system_every", MQTT_EVERY)),
-    ("ha_url", _ha_url), ("ha_token", _ha_token), ("air_prefix", _air_prefix),
-    ("shop_devices", _shop_devices), ("notify_events", _notify_events),
+# In this order the first bad value is the answer, and the settings are saved in this order. The name, the tool, the
+# cameras and the Files folder are checked here; every other feature checks its own keys (clean_settings in its module).
+STEPS = (
+    _name_step, _camera_step, _files_dir_step, _tool_step,
+    _hook(telegram.clean_settings), _hook(mqtt.clean_settings), _hook(ha_api.clean_settings),
+    _hook(air.clean_settings), _hook(shop.clean_settings), _hook(telegram.clean_event_settings),
 )
 
 
@@ -313,27 +201,15 @@ def _tell_telegram(h, moved):
                         timeout=5)
 
 
+# What follows a saved change, in this order: each feature's on_settings_changed(changes) reconnects, restarts or
+# says in the console what it now uses
+FEATURES = (telegram, mqtt, shop, air)
+
+
 def _apply(changes):
     """The settings were saved: each part that uses them starts using them, and says so in the console."""
-    if "telegram_token" in changes and app.NOTIFY:
-        app.NOTIFY.connect()
-        v = app.NOTIFY.view()
-        app.HUB.log("info" if v["bot"] or not v["token_set"] else "warn", "Telegram: %s" % (
-            "connected as @%s" % v["bot"] if v["bot"] else v["error"] or "off"))
-    if app.HA and any(k in changes for k in ("mqtt_enabled", "mqtt_host", "mqtt_port", "mqtt_user", "mqtt_password",
-                                             "mqtt_prefix", "mqtt_base")):
-        app.HA.settings_changed()
-        app.HUB.log("info", "Home Assistant (MQTT): %s" % (
-            "connecting to %s" % SETTINGS["mqtt_host"] if app.HA.enabled() else "off"))
-    if app.SHOP and changes.keys() & {"ha_url", "ha_token", "shop_devices"}:
-        app.SHOP.reconfigure()
-        if "shop_devices" in changes:
-            app.HUB.log("info", "Shop devices: %s" % (
-                ", ".join(d["name"] or d["entity"] for d in changes["shop_devices"]) or "none"))
-    if app.AIR and changes.keys() & {"ha_url", "ha_token", "air_prefix"}:
-        app.AIR.reconfigure()
-        app.HUB.log("info", "Air quality: %s" % ("reading %s from %s" % (SETTINGS["air_prefix"], SETTINGS["ha_url"])
-                                                 if app.AIR.configured() else "off"))
+    for feature in FEATURES:
+        feature.on_settings_changed(changes)
     if "cameras" in changes:
         _cameras_changed()
     if "name" in changes:

@@ -28,7 +28,7 @@ TIMELAPSE_INTERVALS = (1, 2, 5, 10, 20, 30, 60)
 
 # The schema: every setting with its default and a clean function (value -> the value to keep, or ValueError).
 # One table for the defaults (SETTINGS), for load_settings (a bad value from an old or hand-edited settings.json is
-# dropped with a warning) and for the dashboard's checks (handler.py can call clean_setting(key, value)).
+# dropped with a warning) and for the dashboard's checks (settings_api.py and the features call clean_setting(key, value)).
 def _bool(v):
     return bool(v)
 
@@ -56,13 +56,16 @@ def _int_in(lo, hi):
     return clean
 
 
-def _choice(allowed):
+def numeric_choice(allowed, key):
+    """A clean function for a number that must be one of `allowed` (a text such as "10" is read as a number); its
+    ValueError says "<key> must be one of ..." (what Settings shows)."""
     def clean(v):
-        if isinstance(v, bool) or not isinstance(v, (int, float, str)):
-            raise ValueError("not a number")
-        n = int(v)
+        try:
+            n = int(v)
+        except (TypeError, ValueError, OverflowError):
+            n = None
         if n not in allowed:
-            raise ValueError("not one of %s" % (allowed,))
+            raise ValueError("%s must be one of %s" % (key, allowed))
         return n
     return clean
 
@@ -97,7 +100,7 @@ def _opt_list(v):
 # still written: camera 1's device, and whether any camera is on the dashboard. camera_photos: the camera (1, 2...) for
 # Telegram and timelapse. shop_devices entries are cleaned in shop.py. notify_events: per message kind
 # {"send": bool, "silent": bool}, where it differs from NOTIFY_EVENTS. mqtt_base "" = planetcnc_observatory/<host name>;
-# the mqtt_*_every choices are MQTT_EVERY in mqtt.py (checked by handler.py).
+# the mqtt_*_every choices are MQTT_EVERY in mqtt.py (checked by mqtt.clean_settings).
 SCHEMA = {
     "name": (DEFAULT_NAME, _str(MAX_NAME_LENGTH)),
     "camera": (None, _opt_str), "camera_view": (True, _bool), "cameras": (None, _opt_list),
@@ -106,9 +109,10 @@ SCHEMA = {
     "tool_shape": (True, _bool), "tool_cam": ("fusion", _one_of(TOOL_CAMS)),
     # Telegram notifications and the job timelapse (see Notifier, Timelapse)
     "telegram_token": ("", _str()), "telegram_chat": ("", _str()),
-    "notify_progress": (10, _choice(NOTIFY_PROGRESS_STEPS)), "notify_minutes": (0, _choice(NOTIFY_MINUTES)),
+    "notify_progress": (10, numeric_choice(NOTIFY_PROGRESS_STEPS, "notify_progress")),
+    "notify_minutes": (0, numeric_choice(NOTIFY_MINUTES, "notify_minutes")),
     "notify_photos": (True, _bool), "notify_replace": (True, _bool), "notify_events": ({}, _dict),
-    "timelapse": (True, _bool), "timelapse_interval": (2, _choice(TIMELAPSE_INTERVALS)),
+    "timelapse": (True, _bool), "timelapse_interval": (2, numeric_choice(TIMELAPSE_INTERVALS, "timelapse_interval")),
     # Home Assistant over MQTT (see HomeAssistant)
     "mqtt_enabled": (False, _bool), "mqtt_host": ("", _str(253)), "mqtt_port": (1883, _int_in(1, 65535)),
     "mqtt_user": ("", _str()), "mqtt_password": ("", _str(None)),
@@ -124,6 +128,16 @@ SETTINGS = {k: copy.deepcopy(default) for k, (default, _) in SCHEMA.items()}
 def clean_setting(key, value):
     """`value` cleaned for setting `key` (see SCHEMA), or ValueError."""
     return SCHEMA[key][1](value)
+
+
+def clean_keys(data, steps):
+    """The changes from the keys of `data` that are in `steps`, a sequence of (key, clean function), checked in
+    that order: {key: cleaned value}. Raises the first ValueError, which says what to enter."""
+    changes = {}
+    for key, clean in steps:
+        if key in data:
+            changes[key] = clean(data[key])
+    return changes
 
 
 SETTINGS_LOCK = threading.Lock()

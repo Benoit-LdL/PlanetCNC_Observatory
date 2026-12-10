@@ -12,7 +12,7 @@ from observatory import app
 from observatory.ha_api import HA_RETRY, ha_configured, ha_request
 from observatory.logs import log_air
 from observatory.routes import error_changed, recovered
-from observatory.settings import AIR_DEFAULT_PREFIX, SETTINGS
+from observatory.settings import AIR_DEFAULT_PREFIX, SETTINGS, clean_keys
 from observatory.util import fmt_duration
 
 
@@ -73,6 +73,7 @@ class AirQuality:
 
     @staticmethod
     def configured():
+        """Whether the Home Assistant address and token are set."""
         return ha_configured()
 
     def reconfigure(self):
@@ -214,6 +215,32 @@ class AirQuality:
                 "reading_age": time.time() - (self.reported or self.updated) if self.updated else None}
 
     def settings_view(self):
+        """The air sensor settings and what was found, for Settings."""
         return {"url": SETTINGS["ha_url"], "token_set": bool(SETTINGS["ha_token"]), "prefix": SETTINGS["air_prefix"],
                 "default_prefix": AIR_DEFAULT_PREFIX, "entities": self.entities, "error": self.error,
                 "ok": bool(self.updated) and not self.error, "keys": [k for k, _ in AIR_MATCH]}
+
+
+# ----- Settings: the check and what follows a change (called by settings_api.py) -----
+
+def _prefix(v):
+    prefix = str(v or "").strip().lower().rstrip("_") or AIR_DEFAULT_PREFIX
+    if "." not in prefix:
+        prefix = "sensor." + prefix
+    if not re.match(r"^[a-z_]+\.[a-z0-9_]+$", prefix):
+        raise ValueError("an entity id is like sensor.smart_sen55")
+    return prefix
+
+
+def clean_settings(data):
+    """The air sensors' entity prefix asked for in `data`, cleaned: {"air_prefix": value}. Raises ValueError."""
+    return clean_keys(data, (("air_prefix", _prefix),))
+
+
+def on_settings_changed(changes):
+    """The settings in `changes` were saved: start reading with the new address, token or prefix, and say so in
+    the console."""
+    if app.AIR and changes.keys() & {"ha_url", "ha_token", "air_prefix"}:
+        app.AIR.reconfigure()
+        app.HUB.log("info", "Air quality: %s" % ("reading %s from %s" % (SETTINGS["air_prefix"], SETTINGS["ha_url"])
+                                                 if app.AIR.configured() else "off"))

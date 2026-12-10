@@ -4,10 +4,11 @@ shop.py). Home Assistant over MQTT is in mqtt.py."""
 
 import http.client
 import json
+import re
 import threading
 import urllib.parse
 
-from observatory.settings import SETTINGS
+from observatory.settings import SETTINGS, clean_keys
 
 HA_RETRY = 30.0   # seconds before polling Home Assistant again after an error (air.py, shop.py)
 
@@ -83,3 +84,23 @@ def ha_request(path, body=None):
     except ValueError:
         _drop()
         raise RuntimeError("Home Assistant sent something that isn't JSON - is the address right?")
+
+
+def _url(v):
+    url = str(v or "").strip().rstrip("/")
+    if url and not re.match(r"^https?://[^\s/]+(/\S*)?$", url):
+        raise ValueError("the address starts with http:// or https://, e.g. http://homeassistant.local:8123")
+    return url
+
+
+def _token(v):
+    token = str(v or "").strip()
+    if token and not re.match(r"^[\w.-]{20,}$", token):
+        raise ValueError("that doesn't look like a long-lived access token")
+    return token
+
+
+def clean_settings(data):
+    """The Home Assistant address and token asked for in `data`, cleaned: {key: value}. Raises ValueError with
+    what to enter."""
+    return clean_keys(data, (("ha_url", _url), ("ha_token", _token)))

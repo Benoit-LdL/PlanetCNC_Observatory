@@ -23,7 +23,7 @@ from urllib.parse import parse_qs, urlparse
 
 from observatory import app, routes
 from observatory.app import CONFIG, WEB_DIR
-from observatory.bridge import BRIDGE_SPEC, derive_state
+from observatory.bridge import BRIDGE_SPEC, ESTOP_PROTOCOL, derive_state
 from observatory.camera import CAMERA_KEEPALIVE, camera_by_number, camera_snapshot
 from observatory.logs import STREAMS, log_bridge, log_camera, log_http, short_agent
 from observatory.util import fmt_duration, to_float
@@ -74,6 +74,21 @@ NO_HEAD_PATHS = ("/api/events", "/api/camera.mjpg", "/api/files/zip")
 REJECTED_BRIDGES = {}     # address -> when it was last reported for a wrong token (again after REJECTED_REPORT_EVERY)
 REJECTED_REPORT_EVERY = 600   # s; so a token broken again later is logged again without a restart
 REJECTED_LOCK = threading.Lock()
+
+
+MAX_BRIDGE_PROTOCOL = 1000   # the bridge's protocol is a small whole number (bridge.py); anything else is not kept
+
+
+def bridge_protocol(value):
+    """The protocol number the bridge reported, as a small whole number; None when it sent anything else (the
+    page prints it, so only a number is kept)."""
+    if isinstance(value, bool) or not isinstance(value, (int, float, str)):
+        return None
+    try:
+        n = int(value)
+    except (ValueError, OverflowError):
+        return None
+    return n if 0 <= n <= MAX_BRIDGE_PROTOCOL else None
 
 
 def answers_errors(method):
@@ -144,17 +159,20 @@ class Handler(BaseHTTPRequestHandler):
     _responded = False   # the response headers are out (set by end_headers)
 
     def log_request(self, code="-", size="-"):
+        """Log a request at DEBUG (not the bridge's 5-a-second state posts)."""
         if self.command == "POST" and self.path == "/api/state":
             return  # the bridge posts 5 times a second
         log_http.debug("%s %s -> %s", self.client_address[0], self.requestline, code)
 
     def log_error(self, fmt, *args):
+        """Log a protocol error as a warning (an idle keep-alive connection that ended only at DEBUG)."""
         if fmt.startswith("Request timed out"):   # an idle keep-alive connection ended: nothing to warn about
             log_http.debug("%s: %s", self.client_address[0], fmt % args)
             return
         log_http.warning("%s: %s", self.client_address[0], fmt % args)
 
     def parse_request(self):
+        """Read the request line and headers, and note when the request started (for the slow-request log)."""
         self._started = time.time()
         if not super().parse_request():
             return False
@@ -200,6 +218,7 @@ class Handler(BaseHTTPRequestHandler):
     def end_headers(self):
         # No page of this app may be shown in a frame on another site: the framed page's own scripts would send
         # X-CNC-Control for a visitor's click (clickjacking). Except the camera page: it only shows the picture.
+        """Finish the headers, adding the anti-framing ones (except for the camera page) and noting they are out."""
         if urlparse(self.path).path not in FRAMEABLE_PATHS:
             self.send_header("X-Frame-Options", "DENY")
             self.send_header("Content-Security-Policy", "frame-ancestors 'none'")
@@ -207,6 +226,7 @@ class Handler(BaseHTTPRequestHandler):
         super().end_headers()
 
     def handle_one_request(self):
+        """Answer one request, and log it when it took longer than SLOW_REQUEST (unless its route is in SLOW_OK)."""
         self._started = None
         self._responded = False
         super().handle_one_request()
@@ -220,6 +240,7 @@ class Handler(BaseHTTPRequestHandler):
     # ---------- what the routes use ----------
 
     def send_body(self, code, body=b"", ctype="application/json", extra=None):
+        """Send a whole response: `body` (bytes or text) with its type and `extra` headers, in chunks."""
         if isinstance(body, str):
             body = body.encode("utf-8")
         self.send_response(code)
@@ -239,6 +260,7 @@ class Handler(BaseHTTPRequestHandler):
                 self.wfile.write(view[start:start + SEND_CHUNK])
 
     def send_json(self, code, obj):
+        """Send `obj` as the JSON body of a response with status `code`."""
         self.send_body(code, json.dumps(obj, separators=(",", ":")))
 
     def query(self, name):
@@ -303,6 +325,7 @@ class Handler(BaseHTTPRequestHandler):
     def do_HEAD(self):
         # HEAD is answered by the GET handler, which would stream a live body, build a whole zip or queue a TNG
         # call just to throw the body away: only the cheap routes (pages, files, JSON) answer it.
+        """Answer HEAD like GET for the cheap routes; refuse the streaming ones with 405."""
         path = urlparse(self.path).path
         if path in NO_HEAD_PATHS or path.startswith("/api/tng/"):
             self.send_response(405)
@@ -314,6 +337,7 @@ class Handler(BaseHTTPRequestHandler):
 
     @answers_errors
     def do_GET(self):
+        """Answer a GET: the route registered for the path (routes.py), else a static file."""
         path = urlparse(self.path).path
         route = routes.GET.get(path)   # routes.py: the features' and this file's
         if route:
@@ -323,6 +347,7 @@ class Handler(BaseHTTPRequestHandler):
 
     @answers_errors
     def do_POST(self):
+        """Answer a POST: the route registered for the path, after the CSRF check (require_writer)."""
         path = urlparse(self.path).path
         route = routes.POST.get(path)
         if route:
@@ -374,7 +399,8 @@ class Handler(BaseHTTPRequestHandler):
                                 BRIDGE_SPEC["id"], data.get("spec_id"))
             if current and values:
                 state = derive_state(values)
-                state["bridge_protocol"] = data.get("protocol")
+                state["bridge_protocol"] = bridge_protocol(data.get("protocol"))
+                state["estop_ok"] = (state["bridge_protocol"] or 0) >= ESTOP_PROTOCOL   # the page's E-stop button
                 app.HUB.set_state(state, source=self.client_address[0])
             with app.HUB.cond:
                 reply["program_id"] = app.HUB.program["id"]
@@ -656,6 +682,7 @@ class Handler(BaseHTTPRequestHandler):
 
 
 class Server(ThreadingHTTPServer):
+    """The HTTP server: a thread per connection, each running a Handler."""
     daemon_threads = True
     # Connections waiting to be accepted. The default (5) is too few for a page that loads a dozen files at
     # once while live streams are open: the browser then gets "connection refused" for some of them.

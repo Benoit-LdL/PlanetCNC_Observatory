@@ -21,7 +21,7 @@ from observatory import app
 from observatory.ha_api import HA_RETRY, ha_configured, ha_request
 from observatory.logs import LOG, log_shop
 from observatory.routes import error_changed, recovered
-from observatory.settings import MAX_NAME_LENGTH, SETTINGS, SETTINGS_FILE
+from observatory.settings import MAX_NAME_LENGTH, SETTINGS, SETTINGS_FILE, clean_keys, save_settings
 
 
 SHOP_DOMAINS = ("switch", "light", "fan", "input_boolean")
@@ -93,10 +93,12 @@ def load_shop_devices():
         SETTINGS["shop_devices"] = []
 
 
-def shop_devices_clean(value, fetch=False):
+def shop_devices_clean(value, fetch=False, wanted=None):
     """The device list from Settings, checked: [{"entity", "name", "icon"}, plus "path" for an mdi: icon].
     The drawing of an mdi: icon is the one saved before for it, else (with `fetch`, when saving Settings)
-    downloaded; a device loaded from the file whose drawing is missing gets the plug. Raises ValueError."""
+    downloaded; a device loaded from the file whose drawing is missing gets the plug. With `wanted` (a dict) the
+    download is not done here: the device gets the plug for now and {entity: icon} says what to download later
+    (see fill_icons). Raises ValueError."""
     if not isinstance(value, list):
         raise ValueError("shop_devices: a list")
     known = dict(MDI_CACHE)   # the drawings at hand: downloaded, or saved with a device
@@ -117,7 +119,9 @@ def shop_devices_clean(value, fetch=False):
         icon, path = str(d.get("icon") or "").strip().lower(), ""
         if SHOP_MDI.match(icon):
             path = known.get(icon, "")
-            if not path and fetch:
+            if not path and fetch and wanted is not None:
+                wanted[entity] = icon
+            elif not path and fetch:
                 try:
                     path = known[icon] = mdi_path(icon)
                 except RuntimeError as e:
@@ -131,6 +135,41 @@ def shop_devices_clean(value, fetch=False):
     if len(out) > SHOP_MAX:
         raise ValueError("at most %d shop devices" % SHOP_MAX)
     return out
+
+
+def fill_icons(wanted):
+    """Download the drawings of the mdi: icons in `wanted` ({entity: icon}), which were saved with the plug for
+    the time being (see shop_devices_clean), and save them with their devices. One that can't be downloaded stays
+    the plug, and the console says why. Runs on its own thread (start_fill_icons)."""
+    for entity, icon in wanted.items():
+        try:
+            path = mdi_path(icon)
+        except (ValueError, RuntimeError) as e:
+            log_shop.warning("icon %s for %s: %s", icon, entity, e)
+            if app.HUB:
+                app.HUB.log("warn", "Shop devices: %s (%s stays a plug)" % (e, entity))
+            continue
+        devices = [dict(d) for d in SETTINGS["shop_devices"]]
+        for d in devices:
+            if d.get("entity") == entity and d.get("icon") == "plug" and not d.get("path"):
+                d["icon"], d["path"] = icon, path
+                break
+        else:
+            continue   # the device is gone, or has another icon by now
+        try:
+            save_settings({"shop_devices": devices})
+        except OSError as e:
+            log_shop.warning("icon %s for %s: could not save: %s", icon, entity, e)
+            continue
+        log_shop.info("icon %s downloaded for %s", icon, entity)
+        if app.HUB:
+            app.HUB.push()   # the dashboard's top bar draws it now
+
+
+def start_fill_icons(wanted):
+    """fill_icons(wanted) on a new daemon thread, so that saving Settings doesn't wait for the icon downloads."""
+    if wanted:
+        threading.Thread(target=fill_icons, args=(dict(wanted),), name="shop-icons", daemon=True).start()
 
 
 def job_rule_clean(entity, d):
@@ -174,15 +213,18 @@ class ShopDevices:
 
     @staticmethod
     def devices():
+        """The shop devices chosen in Settings."""
         return SETTINGS["shop_devices"] or []
 
     def reconfigure(self):
+        """The devices or the Home Assistant address changed: forget the read states and read them again."""
         self.gen += 1
         self.states, self.updated, self.error = {}, 0.0, ""
         self.wake.set()
         self.events.put("settings")   # a device waiting to be turned off may no longer be one
 
     def poll(self):
+        """Read the devices' state from Home Assistant once; False when nothing is set up or it failed."""
         with self.lock:
             gen, devices = self.gen, self.devices()
             if not ha_configured() or not devices:
@@ -247,6 +289,7 @@ class ShopDevices:
         return self.name(device)
 
     def name(self, device):
+        """The name to show for a device: the one chosen in Settings, else Home Assistant's, else its entity id."""
         return device["name"] or self.states.get(device["entity"], {}).get("name") or device["entity"]
 
     def _call(self, entity, on, preset=""):
@@ -414,3 +457,34 @@ class ShopDevices:
                             "state": str(st.get("state") or ""), "icon": icon if SHOP_MDI.match(icon) else "",
                             "presets": fan_presets(attrs)[0] if eid.startswith("fan.") else []})
         return sorted(out, key=lambda e: (e["name"] or e["entity"]).lower())   # Settings groups them by kind
+
+
+# ----- Settings: the check and what follows a change (called by settings_api.py) -----
+
+_wanted = {}   # {entity: icon}: the mdi: icons the last check of Settings left to download (fill_icons)
+
+
+def _devices(v):
+    global _wanted
+    _wanted = {}
+    return shop_devices_clean(v, fetch=True, wanted=_wanted)
+
+
+def clean_settings(data):
+    """"shop_devices" in `data`, checked: {"shop_devices": [...]}. An mdi: icon whose drawing isn't known yet is
+    saved as the plug and downloaded afterwards (on_settings_changed). Raises ValueError."""
+    return clean_keys(data, (("shop_devices", _devices),))
+
+
+def on_settings_changed(changes):
+    """The settings in `changes` were saved: the devices read Home Assistant again, and the icons still missing
+    are downloaded in the background."""
+    global _wanted
+    if app.SHOP and changes.keys() & {"ha_url", "ha_token", "shop_devices"}:
+        app.SHOP.reconfigure()
+        if "shop_devices" in changes:
+            app.HUB.log("info", "Shop devices: %s" % (
+                ", ".join(d["name"] or d["entity"] for d in changes["shop_devices"]) or "none"))
+    if "shop_devices" in changes:
+        wanted, _wanted = _wanted, {}
+        start_fill_icons(wanted)

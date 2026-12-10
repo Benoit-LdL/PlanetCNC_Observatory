@@ -67,6 +67,25 @@ def start_loop(name, step, every, log=None, first_wait=0.0):
     return thread
 
 
+class _EarlyRecords(logging.Handler):
+    """Keeps what is logged before LogManager.setup() (server.py reads settings.json first, because the debug switch
+    is in it), so that a warning from that step reaches the console and server.log like every other line."""
+
+    LIMIT = 200
+
+    def __init__(self):
+        super().__init__(logging.NOTSET)
+        self.records = []
+
+    def emit(self, record):
+        if len(self.records) < self.LIMIT:
+            self.records.append(record)
+
+
+_EARLY = _EarlyRecords()
+LOG.addHandler(_EARLY)
+
+
 class LogManager:
     """Sets up the log handlers (setup), switches detailed logging on and off, lists and cleans up the log
     folder so it stays within its size and age limits."""
@@ -79,6 +98,8 @@ class LogManager:
         self.low_disk_reported = False
 
     def setup(self, log_dir, max_mb, keep_days, debug):
+        """Add the console and file handlers (`debug`: detailed logging on), replay what was logged earlier, route
+        crashes in any thread to the log, and start the daily cleanup of the log folder."""
         LOG.propagate = False
         console = logging.StreamHandler(sys.stdout)
         console.setLevel(logging.INFO)
@@ -100,6 +121,12 @@ class LogManager:
             except OSError as e:
                 LOG.error("cannot write logs to %s: %s - logging to the console only", log_dir, e)
         self.set_debug(debug)
+        LOG.removeHandler(_EARLY)   # what was logged before this: now to the handlers above, as it would have been
+        early, _EARLY.records = _EARLY.records, []
+        for record in early:
+            for handler in LOG.handlers:
+                if record.levelno >= handler.level:
+                    handler.handle(record)
 
         # Crashes in any thread end up in the log too, with their traceback.
         threading.excepthook = lambda a: LOG.critical(
