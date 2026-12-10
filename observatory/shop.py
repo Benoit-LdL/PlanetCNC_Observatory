@@ -25,7 +25,7 @@ from observatory.settings import MAX_NAME_LENGTH, SETTINGS, SETTINGS_FILE, clean
 
 
 SHOP_DOMAINS = ("switch", "light", "fan", "input_boolean")
-SHOP_ICONS = ("plug", "fan", "light", "air", "vacuum")   # web/topbar-boot.js SHOP_ICONS draws them
+SHOP_ICONS = ("plug", "fan", "light", "air", "vacuum")   # web/shop.js SHOP_ICONS draws them
 # ...or any Material Design Icon, named as in Home Assistant ("mdi:saw-blade"). Its drawing (the SVG path) is
 # downloaded once from the icon set's npm package and saved with the device ("path"), so the pages need neither
 # the internet nor the whole set: state.shop and Settings send it along, and the pages draw it filled.

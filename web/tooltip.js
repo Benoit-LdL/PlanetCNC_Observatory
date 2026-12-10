@@ -14,7 +14,7 @@
   /**
    * The one place that puts a popup (.help-pop: tips, "?" help, gauge popups, the shop toast and the
    * panels under the top bar) next to something and keeps it inside the window (8 px from every edge).
-   * Shared with help.js and topbar-boot.js through window, because this script is on every page.
+   * Shared with help.js and the top bar's modules through window, because this script is on every page.
    * `anchor` is an element or a rect. Options:
    *   gap     px between the anchor and the popup (default 8)
    *   side    'below' (default: under the anchor, above it when there is no room) or 'right' (beside it,

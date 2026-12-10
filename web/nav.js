@@ -1,22 +1,39 @@
 // The top bar's and the menu's live parts, the same on every page. The menu itself is drawn by
 // topbar-boot.js while the page loads; this keeps the update dot, the machine name, the Raspberry
 // Pi's health rings, the air quality, the viewers, the shop devices and the maintenance dot current
-// (navOnState hands each its part of the state), keeps this browser's viewer id (viewerId), runs the
-// state loop for the pages (followState), and remembers what is shown (sessionStorage) so the next
-// page starts with the same picture.
+// (navOnState hands each its part of the state: gauges.js, viewers.js, shop-bar.js draw them), keeps this
+// browser's viewer id (myViewerId), runs the state loop for the pages (followState), and remembers what is
+// shown (sessionStorage) so the next page starts with the same picture.
+import { piGauges, airGauges } from './gauges.js';
+import { shopDevices } from './shop-bar.js';
+import { showViewers } from './viewers.js';
 
 const nav = document.getElementById('pagenav');
 const GB = 1024 ** 3;
 
+// The widgets' places: what is in them is kept as HTML for the next page, which pastes it before its first
+// picture (topbar-boot.js; v: the version of this list, bump it when it changes)
+const SNAPSHOT = ['.topbar .shop-bar', '.topbar .shop-btn', '.topbar .air-btn', '.topbar .viewers',
+  '#pagenav .air-gauges', '#pagenav .pi-gauges'];
+function snapshot() {
+  const html = {};
+  for (const sel of SNAPSHOT) {
+    const el = document.querySelector(sel);
+    if (el) html[sel] = el.outerHTML;
+  }
+  return { v: 1, html };
+}
+
 /** Remember part of the top bar for the next page (see topbar-boot.js). This is called many times per state
  *  message, so the patches are collected and written to sessionStorage once a second, and when the page is left. */
 let pendingTopbar = null, topbarTimer = 0;
-function flushTopbar() {
+function flushTopbar(leaving) {
   clearTimeout(topbarTimer);
   topbarTimer = 0;
-  if (!pendingTopbar) return;
-  const patch = pendingTopbar;
+  if (!pendingTopbar && leaving !== true) return;
+  const patch = pendingTopbar || {};
   pendingTopbar = null;
+  if (nav) patch.snap = snapshot();
   try {
     const c = JSON.parse(sessionStorage.getItem('obs.topbar') || '{}');
     sessionStorage.setItem('obs.topbar', JSON.stringify(Object.assign(c, patch)));
@@ -26,13 +43,13 @@ export function saveTopbar(patch) {
   pendingTopbar = Object.assign(pendingTopbar || {}, patch);
   if (!topbarTimer) topbarTimer = setTimeout(flushTopbar, 1000);
 }
-addEventListener('pagehide', flushTopbar);
-document.addEventListener('visibilitychange', () => { if (document.hidden) flushTopbar(); });
+addEventListener('pagehide', () => flushTopbar(true));
+document.addEventListener('visibilitychange', () => { if (document.hidden) flushTopbar(true); });
 
 /** For counting the browsers that have the app open (observatory/viewers.py): this browser's id (kept in
  *  localStorage, so its tabs count once) and the page, as a query string for /api/state and /api/events. */
 let viewerId = null;
-function myViewerId() {
+export function myViewerId() {
   if (!viewerId) {
     try { viewerId = localStorage.getItem('obs.viewerId') || localStorage.getItem('viewerId'); } catch { /* no storage: one id for this page */ }
     if (!viewerId) {
@@ -42,7 +59,6 @@ function myViewerId() {
   }
   return viewerId;
 }
-window.myViewerId = myViewerId;   // topbar-boot.js marks this browser in the viewers list
 export function viewerQuery(page = nav?.dataset.page || '') {
   return `v=${encodeURIComponent(myViewerId())}&p=${encodeURIComponent(page)}`;
 }
@@ -51,7 +67,7 @@ export function viewerQuery(page = nav?.dataset.page || '') {
  *  it warns at (amber) and at which it is bad (red), and the power flags from the Pi's firmware. */
 function piHealth(sys) {
   if (!sys) return null;
-  // detail: what the ring shows, in full ("Memory 1.2 of 3.8 GB"), for its popup (topbar-boot.js)
+  // detail: what the ring shows, in full ("Memory 1.2 of 3.8 GB"), for its popup (gauge-info.js)
   const ring = (key, label, frac, value, unit, tip, warnAt, errAt, warnWord, errWord) => {
     if (frac == null || Number.isNaN(frac)) return null;
     const level = frac >= errAt ? 'err' : frac >= warnAt ? 'warn' : '';
@@ -84,7 +100,7 @@ function piHealth(sys) {
 
 /** The Pi rings everywhere they are, and the dashboard's Pi card (shown on a phone only). */
 function renderPi(pi) {
-  window.piGauges?.(pi);
+  piGauges(pi);
   const card = document.getElementById('sys');
   if (card) {
     card.hidden = !pi;
@@ -94,11 +110,10 @@ function renderPi(pi) {
       power.hidden = !pi.power;
       if (pi.power) {
         power.dataset.level = pi.power.level;
-        power.textContent = pi.power.text;   // a tap: the Pi's summary popup (topbar-boot.js)
+        power.textContent = pi.power.text;   // a tap: the Pi's summary popup (gauge-info.js)
       }
     }
   }
-  saveTopbar({ pi });
 }
 
 // Air quality (a SEN55 read from Home Assistant, state.air). Each ring: the sensor, its full scale,
@@ -126,7 +141,7 @@ const fmtFor = (sec) => sec < 90 ? `${Math.round(sec)} s` : sec < 5400 ? `${Math
 
 /** The air quality (state.air) as rings, a status and the temperature and humidity; null when not set up.
  *  down: {head, text} while nothing is measured (Home Assistant unreachable, the sensor offline, or the data
- *  old), for the alert box that says the air isn't being watched (topbar-boot.js). */
+ *  old), for the alert box that says the air isn't being watched (gauges.js). */
 function airHealth(air) {
   if (!air) return null;
   const vals = air.values || {};
@@ -139,7 +154,7 @@ function airHealth(air) {
     const unit = key.startsWith('pm') ? ' µg/m³' : '';
     let tip = `${label} ${fmtAir(key, v)}${v == null ? ' (no value)' : unit} – ${AIR_TIPS[key]}`;
     if (lvl) tip += lvl === 2 ? ' – bad' : ' – high';
-    // v, warnAt and errAt: for the popup that explains the value (topbar-boot.js)
+    // v, warnAt and errAt: for the popup that explains the value (gauge-info.js)
     return { key, label, frac: v == null ? 0 : v / full, value: fmtAir(key, v), unit: '', level: ['', 'warn', 'err'][lvl], tip,
              v, warnAt, errAt };
   });
@@ -161,17 +176,16 @@ function airHealth(air) {
     : offline ? { head: 'Air sensor offline', text: `Home Assistant has had no readings from it${since}. Check its power and Wi-Fi.` }
     : null;
   // When the sensor last reported, on this device's clock (the server sends how long ago): its age stays
-  // right in the top bar kept between pages (topbar-boot.js shows it)
+  // right in the top bar kept between pages (gauges.js shows it)
   const at = air.reading_age != null ? Date.now() - air.reading_age * 1000 : null;
   return { gauges, status, down, at,
            temp: t != null ? Math.round(t) + '°' : null, hum: h != null ? Math.round(h) + ' %' : null,
-           fresh: !air.error && air.age != null && !air.stale && !offline };   // only fresh values raise the alert (topbar-boot.js)
+           fresh: !air.error && air.age != null && !air.stale && !offline };   // only fresh values raise the alert (gauges.js)
 }
 
-/** The air rings everywhere they are: the menu, and on a phone the air button in the top bar (topbar-boot.js). */
+/** The air rings everywhere they are: the menu, and on a phone the air button in the top bar (gauges.js). */
 function renderAir(air) {
-  window.airGauges?.(air);
-  saveTopbar({ air });
+  airGauges(air);
 }
 
 /** A page left open keeps the JS it was loaded with: after an update (or a rollback) the server reports another
@@ -225,14 +239,12 @@ export function navOnState(s) {
     }
   }
   if (s && 'air' in s) renderAir(airHealth(s.air));
-  if (s?.viewers) {   // left of the status in the top bar (topbar-boot.js)
+  if (s?.viewers) {   // left of the status in the top bar (viewers.js)
     const viewers = { list: s.viewers, now: s.server_time };
-    window.showViewers?.(viewers);
-    saveTopbar({ viewers });
+    showViewers(viewers, myViewerId());
   }
-  if (s && 'shop' in s) {   // the shop devices in the top bar (topbar-boot.js)
-    window.shopDevices?.(s.shop);
-    saveTopbar({ shop: s.shop });
+  if (s && 'shop' in s) {   // the shop devices in the top bar (shop-bar.js)
+    shopDevices(s.shop);
   }
   // Maintenance due (maintenance.py: state.maintenance = {due: n, ...}): a dot on the History item
   const hist = nav?.querySelector('[data-nav=history]');

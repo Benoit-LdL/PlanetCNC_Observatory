@@ -11,7 +11,7 @@ const MDI_LIBRARY = 'https://pictogrammers.com/library/mdi/';
 
 export const iconLabel = (icon) => SHOP_ICONS[icon]?.label || icon;
 
-/** An mdi: icon's drawing, added to the shared icons (topbar-boot.js SHOP_ICONS) so that shopIcon() draws it,
+/** An mdi: icon's drawing, added to the shared icons (shop.js SHOP_ICONS) so that shopIcon() draws it,
  *  filled (Material Design Icons are shapes, the app's own icons lines). */
 export function shopIconAdd(icon, path) {
   if (MDI_NAME.test(icon || '') && path) {

@@ -214,7 +214,7 @@ code { font-family: var(--mono); }
 @media (prefers-reduced-motion: reduce) { .status[data-state="estop"]::before { animation: none; } }
 .status[data-state="offline"] { background: transparent; box-shadow: inset 0 0 0 1px var(--md-outline-variant); color: var(--md-on-surface-variant); }
 @keyframes blink { 50% { opacity: .3; } }
-/* The status with, under it, how many browsers have the app open (topbar-boot.js) */
+/* The status with, under it, how many browsers have the app open (viewers.js) */
 .viewers { display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 32px; padding: 0 10px;
            flex: none; border: 0; border-radius: var(--r-s); background: none; color: var(--md-on-surface-variant); cursor: pointer;
            font: inherit; font-size: var(--fs-body-m); font-weight: 500; }
@@ -455,7 +455,7 @@ input.bad { border-color: var(--md-error) !important; box-shadow: inset 0 0 0 1p
 .job-row span { font-size: var(--fs-label-s); line-height: 13px; font-weight: 500; letter-spacing: .3px; color: var(--md-on-surface-variant); }
 .job-row b { font: 500 var(--fs-body-s)/18px var(--mono); overflow-wrap: anywhere; }
 
-/* Shop devices in the top bar (topbar-boot.js). On a computer: a chip per device after the machine's name,
+/* Shop devices in the top bar (shop-bar.js). On a computer: a chip per device after the machine's name,
    filled while it is on; a click switches it. Those that don't fit fold into a "+N" chip, which opens the list.
    On a phone: a plug button next to the air button (its colour: one is on), opening the list. */
 .shop-bar { display: flex; align-items: center; gap: 8px; flex: 0 1 auto; min-width: 0; overflow: hidden;
@@ -564,7 +564,7 @@ input.bad { border-color: var(--md-error) !important; box-shadow: inset 0 0 0 1p
 @media (min-width: 701px) { #sys { display: none !important; } }
 .sys-power[data-level="off"]::before { background: var(--md-outline); }
 
-/* The Raspberry Pi's health as rings (topbar-boot.js draws them, nav.js fills them in) */
+/* The Raspberry Pi's health as rings (gauges.js draws them, nav.js fills them in) */
 .pi-gauges { display: flex; flex-direction: column; align-items: center; gap: 10px; text-decoration: none; color: inherit; }
 .rail .pi-gauges { margin-top: auto; padding: 10px 0 4px; width: 72px; user-select: none; }
 .pi-gauges.inline { flex-direction: row; justify-content: space-around; }
@@ -580,10 +580,10 @@ input.bad { border-color: var(--md-error) !important; box-shadow: inset 0 0 0 1p
 .gauge[data-level="warn"] b { color: var(--md-warning); }
 .gauge[data-level="err"] b { color: var(--md-error); }
 .gauge > span { font-size: var(--fs-label-s); line-height: 14px; font-weight: 500; letter-spacing: .3px; color: var(--md-on-surface-variant); }
-/* The air quality, the same rings above the Pi's in the menu (topbar-boot.js, nav.js) */
+/* The air quality, the same rings above the Pi's in the menu (gauges.js, nav.js) */
 .air-gauges { display: flex; flex-direction: column; align-items: center; gap: 10px; }
 .rail .air-gauges { margin-top: auto; padding: 10px 0 4px; width: 72px; user-select: none; }
-/* The air alert (topbar-boot.js): beside the menu's air rings on the dashboard and the Surfacing page while a
+/* The air alert (gauges.js): beside the menu's air rings on the dashboard and the Surfacing page while a
    value is raised or high. Raised: an orange frame that glows (the same orange in both themes). High: red and
    white hazard tape that scrolls and blinks. The tape is a 24 px tile with exactly one stripe period across and
    down (stripes 24/2√2 px wide), so sliding it 24 px loops without a seam: it is a layer (::before) moved with
@@ -614,7 +614,7 @@ input.bad { border-color: var(--md-error) !important; box-shadow: inset 0 0 0 1p
 .air-alert::after { box-shadow: 0 0 14px 3px var(--glow); animation-duration: 1.6s; }
 .air-alert.down::after { animation-duration: 2.4s; }
 .air-alert.high::after { display: none; }
-/* The air button in the top bar, on a phone only (topbar-boot.js): the worst reading's colour, and as the
+/* The air button in the top bar, on a phone only (gauges.js): the worst reading's colour, and as the
    alert: a glowing orange ring while a value is raised, hazard tape while one is high; a tap opens the air
    panel under the top bar */
 .air-btn, .air-panel { display: none; }
@@ -664,7 +664,7 @@ input.bad { border-color: var(--md-error) !important; box-shadow: inset 0 0 0 1p
 .air-alert li span { font-size: var(--fs-label-m); font-weight: 600; color: var(--md-warning); }
 .air-alert li.err span { color: var(--md-error); }
 /* Nothing measured (the sensor offline, Home Assistant unreachable): a steady red frame, glowing slowly, and
-   the rings greyed so their old numbers aren't taken for the air now (topbar-boot.js) */
+   the rings greyed so their old numbers aren't taken for the air now (gauges.js) */
 .air-alert.down { --glow: var(--hazard-red); background: var(--hazard-red); }
 .air-alert p { margin: 0; white-space: normal; }
 .air-alert .air-alert-foot { margin-top: 4px; font-size: var(--fs-label-m); color: var(--md-on-surface-variant); }
@@ -672,8 +672,8 @@ input.bad { border-color: var(--md-error) !important; box-shadow: inset 0 0 0 1p
 @media (prefers-reduced-motion: reduce) {
   .air-alert.down { box-shadow: var(--drop), 0 0 8px 1px var(--hazard-red); }
 }
-/* Each air ring explains its value in a popup (topbar-boot.js), on hover, focus or a tap */
-/* What opens a popup (topbar-boot.js): the air rings, "Air", the Pi's power sign... The temperature and humidity,
+/* Each air ring explains its value in a popup (gauge-info.js), on hover, focus or a tap */
+/* What opens a popup (gauges.js): the air rings, "Air", the Pi's power sign... The temperature and humidity,
    the Pi's rings and "Pi" don't: nothing to hover, focus or tap */
 .air-gauges :is(.gauge, .air-cap), .air-age, .pi-power, #sysPower { cursor: help; }
 .air-gauges :is(.gauge, .air-cap), .air-age { border-radius: var(--r-s); }

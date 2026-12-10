@@ -5,7 +5,8 @@ import { ask, tell } from './dialog.js';
 import { sentence, fetchJson, UNREACHABLE, postJson } from './msg.js';
 import { $, esc } from './util.js';
 import { initEstop, estopOnState } from './estop.js';
-import { followState } from './nav.js';
+import { followState, myViewerId } from './nav.js';
+import { viewerRows } from './viewers.js';
 import { initHelp } from './help.js';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -405,9 +406,9 @@ initPanel();
 initHelp();   // the explanations behind "?", as on the other pages
 followState((s) => {
   estopOnState(s);
-  if (s.viewers) {   // the Viewers card, drawn as in the top bar's list (topbar-boot.js)
+  if (s.viewers) {   // the Viewers card, drawn as in the top bar's list (viewers.js)
     const n = s.viewers.length;
     document.getElementById('viewersCount').textContent = `${n} browser${n === 1 ? '' : 's'}`;
-    document.getElementById('viewerList').innerHTML = window.viewerRows({ list: s.viewers, now: s.server_time });
+    document.getElementById('viewerList').innerHTML = viewerRows({ list: s.viewers, now: s.server_time }, myViewerId());
   }
 }, 'System');
