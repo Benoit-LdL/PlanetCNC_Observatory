@@ -253,9 +253,7 @@ class Camera:
         self.cond = threading.Condition()
         self.frame = None
         self.frame_seq = 0
-        # time.time() of the latest frame (timelapse.py compares it with its own time.time()).
-        self.frame_time = 0.0
-        self.frame_mono = None       # time.monotonic() of it: what live() and the stall checks use
+        self.frame_mono = None       # time.monotonic() of the latest frame (live(), stall checks, timelapse.py)
         self.clients = 0
         self.transcode = False       # current capture mode for a V4L2 device
         self.mode_confirmed = False  # a mode has produced frames: stop alternating
@@ -506,7 +504,6 @@ class Camera:
         with self.cond:
             self.frame = jpeg
             self.frame_seq += 1
-            self.frame_time = time.time()
             self.frame_mono = time.monotonic()
             self.cond.notify_all()
 

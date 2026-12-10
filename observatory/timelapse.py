@@ -122,7 +122,7 @@ class Timelapse:
         """Wait (until deadline at most) for the tool to be lifted clear of the work. True if the job ended."""
         up_since = None
         while True:
-            now = time.time()
+            now = time.monotonic()
             if self._tool_up(rec):
                 up_since = up_since or now
                 if now - up_since >= TOOL_UP_SETTLE:
@@ -150,20 +150,21 @@ class Timelapse:
                 log_timelapse.info("timelapse: no retract height found in the program, photos on time only")
             else:
                 log_timelapse.info("timelapse: photos preferably with the tool above Z %.3f", rec["clear_z"])
-            next_shot, asked = time.time() + SNAPSHOT_WARMUP, 0.0
+            next_shot, asked = time.monotonic() + SNAPSHOT_WARMUP, 0.0
             while True:
                 if not held:
                     # Let go of the camera between photos: ffmpeg stops and encodes nothing. Ask for it again in time
-                    if not rec["stop"].wait(max(0.0, next_shot - CAMERA_LEAD - time.time())):
+                    if not rec["stop"].wait(max(0.0, next_shot - CAMERA_LEAD - time.monotonic())):
                         cam.add_client()
-                        held, asked = True, time.time()
-                stopped = rec["stop"].wait(max(0.0, next_shot - time.time()))
+                        held, asked = True, time.monotonic()
+                stopped = rec["stop"].wait(max(0.0, next_shot - time.monotonic()))
                 if not held:   # stopped while it was let go: the last photo needs it
                     cam.add_client()
-                    held, asked = True, time.time()
+                    held, asked = True, time.monotonic()
                 if asked:
                     with cam.cond:   # a picture from after it was asked for, not the last one from before
-                        cam.cond.wait_for(lambda: cam.frame_time >= asked + SNAPSHOT_WARMUP, timeout=SNAPSHOT_WAIT)
+                        cam.cond.wait_for(lambda: (cam.frame_mono or 0) >= asked + SNAPSHOT_WARMUP,
+                                          timeout=SNAPSHOT_WAIT)
                     asked = 0.0
                 # A photo is due: take it once the tool is lifted, or after one more interval anyway
                 if not stopped and rec["clear_z"] is not None:
@@ -192,8 +193,8 @@ class Timelapse:
                     rec["interval"] *= 2
                     log_timelapse.info("timelapse: long job, now a photo every %d s", rec["interval"])
                 # Not two photos of the same moment when the last one waited for the tool
-                next_shot = max(next_shot + rec["interval"], time.time() + rec["interval"] / 2)
-                if next_shot - time.time() > CAMERA_IDLE_STOP + CAMERA_LEAD + 5.0:
+                next_shot = max(next_shot + rec["interval"], time.monotonic() + rec["interval"] / 2)
+                if next_shot - time.monotonic() > CAMERA_IDLE_STOP + CAMERA_LEAD + 5.0:
                     cam.remove_client()
                     held = False
         finally:
@@ -252,7 +253,7 @@ class Timelapse:
             (base + ".gif", ["-vf", "scale='min(480,iw)':-2:flags=lanczos,split[a][b];[a]palettegen[p];"
                                     "[b][p]paletteuse"]),
         ]
-        t0 = time.time()
+        t0 = time.monotonic()
         for out, opts in attempts:
             try:
                 r = subprocess.run(nice + source + opts + [out], stdin=subprocess.DEVNULL, capture_output=True,
@@ -263,7 +264,7 @@ class Timelapse:
             if r.returncode == 0 and os.path.isfile(out):
                 log_timelapse.info("timelapse: %s (%d photos, %d with the tool lifted, %d fps, %.0f KB) made in %.0f s",
                                    os.path.basename(out), len(frames), rec["lifted"], fps,
-                                   os.path.getsize(out) / 1024, time.time() - t0)
+                                   os.path.getsize(out) / 1024, time.monotonic() - t0)
                 return out
             log_timelapse.warning("timelapse: ffmpeg could not make %s: %s", os.path.basename(out),
                                   (r.stderr or "").strip().replace("\n", " | ")[-300:])

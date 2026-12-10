@@ -173,7 +173,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def parse_request(self):
         """Read the request line and headers, and note when the request started (for the slow-request log)."""
-        self._started = time.time()
+        self._started = time.monotonic()
         if not super().parse_request():
             return False
         name = self._refused_host()
@@ -231,7 +231,7 @@ class Handler(BaseHTTPRequestHandler):
         self._responded = False
         super().handle_one_request()
         if self._started:
-            took = time.time() - self._started
+            took = time.monotonic() - self._started
             path = urlparse(getattr(self, "path", "")).path
             if took > SLOW_REQUEST and path not in routes.SLOW_OK:
                 log_http.warning("slow request: %s %s from %s took %.1f s", self.command, path,
@@ -365,7 +365,7 @@ class Handler(BaseHTTPRequestHandler):
         if not self._bridge_authorized():
             client = self.client_address[0]
             with REJECTED_LOCK:
-                now = time.time()
+                now = time.monotonic()
                 report = now - REJECTED_BRIDGES.get(client, -REJECTED_REPORT_EVERY) >= REJECTED_REPORT_EVERY
                 if report:
                     REJECTED_BRIDGES[client] = now
@@ -556,14 +556,14 @@ class Handler(BaseHTTPRequestHandler):
         self.connection.settimeout(STREAM_WRITE_TIMEOUT)
         who = self.who()
         log_http.info("dashboard connected: %s (%d open)", who, STREAMS.change("dashboard", 1))
-        started, sent, reason = time.time(), 0, "?"
+        started, sent, reason = time.monotonic(), 0, "?"
         last_seq, last_stable, last_sent, last_touch = -1, None, 0.0, 0.0
         delta = {} if self.query("delta") == "1" else None   # a page that merges (older pages get the whole state)
         try:
             while True:
                 # Wake on change, or every second so 'bridge offline' gets noticed.
                 app.HUB.wait_change(last_seq, timeout=1.0)
-                now = time.time()
+                now = time.monotonic()
                 if now - last_touch >= SSE_TOUCH_EVERY:
                     self._viewer("dashboard")
                     last_touch = now
@@ -586,7 +586,7 @@ class Handler(BaseHTTPRequestHandler):
                                                                ConnectionAbortedError)) else str(e)
         finally:
             log_http.info("dashboard disconnected: %s after %s, %d updates sent (%s; %d still open)", who,
-                          fmt_duration(time.time() - started), sent, reason, STREAMS.change("dashboard", -1))
+                          fmt_duration(time.monotonic() - started), sent, reason, STREAMS.change("dashboard", -1))
 
     def _camera(self):
         """The camera asked for with ?cam=N (1, 2...; none: camera 1), or None after answering 404."""
@@ -627,7 +627,7 @@ class Handler(BaseHTTPRequestHandler):
         self.connection.settimeout(STREAM_WRITE_TIMEOUT)
         who = self.who()
         log_camera.info("camera %d viewer connected: %s (%d open)", cam.number, who, STREAMS.change("camera", 1))
-        started, sent, reason = time.time(), 0, "?"
+        started, sent, reason = time.monotonic(), 0, "?"
         # ?fps=N: at most N frames a second to this viewer (a small panel or a phone needs fewer than the
         # camera makes). The pause comes before taking the latest frame, so nothing is re-encoded or queued.
         try:
@@ -655,7 +655,7 @@ class Handler(BaseHTTPRequestHandler):
         finally:
             cam.remove_client()
             log_camera.info("camera %d viewer disconnected: %s after %s, %d frames sent (%s; %d still open)",
-                            cam.number, who, fmt_duration(time.time() - started), sent, reason,
+                            cam.number, who, fmt_duration(time.monotonic() - started), sent, reason,
                             STREAMS.change("camera", -1))
 
     def _camera_still(self):
