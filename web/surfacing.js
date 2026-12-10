@@ -14,6 +14,7 @@ import { Viewer } from './viewer.js';
 import { buildToolpath } from './gcode.js';
 import { planSurfacing, DEFAULTS, fmt } from './surfacing-gcode.js';
 import { log } from './log.js';
+import { withGcodeExt } from './gcode-name.js';
 import { initHelp } from './help.js';
 import { followState } from './nav.js';
 import { initSystem, systemOnState } from './system-ui.js';
@@ -318,7 +319,7 @@ async function saveProgram() {
   if (!state.plan || state.plan.errors.length) return null;
   let name = $('fileName').value.trim();
   if (!name || /[\\/<>:"|?*]/.test(name) || name.startsWith('.')) { message('Enter a valid file name.', 'err'); return null; }
-  if (!/\.[a-z0-9]{1,5}$/i.test(name)) name += '.nc';
+  name = withGcodeExt(name);
   $('fileName').value = name;
   // The program carries the date it was made: rebuild it now, with the values on screen
   const text = planSurfacing(state.lastParams, { travel: state.travel }).text;
@@ -356,7 +357,7 @@ $('saveBtn').addEventListener('click', () => withButtons(async () => {
 $('loadBtn').addEventListener('click', () => withButtons(async () => {
   if (!state.plan || state.plan.errors.length) return;
   let name = $('fileName').value.trim() || defaultName(state.lastParams);
-  if (!/\.[a-z0-9]{1,5}$/i.test(name)) name += '.nc';
+  name = withGcodeExt(name);
   // The program carries the date it was made: rebuild it now, with the values on screen
   const text = planSurfacing(state.lastParams, { travel: state.travel }).text;
   message('Loading into the machine…');

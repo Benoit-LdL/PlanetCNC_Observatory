@@ -3,6 +3,7 @@ import { ask, askText } from './dialog.js';
 import { loadBlockReason } from './load-reason.js';
 import { buildToolpath, parseTools } from './gcode.js';
 import { log } from './log.js';
+import { GCODE_RE } from './gcode-name.js';
 import { initSystem, systemOnState } from './system-ui.js';
 import { navOnState, viewerQuery } from './nav.js';
 import { sentence, UNREACHABLE } from './msg.js';
@@ -819,7 +820,6 @@ $('outlineBtn').addEventListener('click', () => {
 // ---------------------------------------------------------------- Pi files panel (--files-dir)
 
 const filesPanel = $('filesPanel');
-const GCODE_RE = /\.(nc|ngc|gcode|gc|tap|cnc|txt)$/i;
 const ICONS = {
   view: '<svg viewBox="0 0 24 24"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>',
   down: '<svg viewBox="0 0 24 24"><path d="M12 4v12m0 0-5-5m5 5 5-5M5 20h14"/></svg>',

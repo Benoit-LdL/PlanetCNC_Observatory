@@ -6,6 +6,7 @@
 import { fmtNum, splitPlan, defaultTop, summarize, session } from './tune.js';
 import { ask } from './dialog.js';
 import { log } from './log.js';
+import { GCODE_RE, stripGcodeExt } from './gcode-name.js';
 import { sentence, fetchJson, UNREACHABLE } from './msg.js';
 
 const $ = (id) => document.getElementById(id);
@@ -331,9 +332,8 @@ async function freeName(folder, name) {
     const d = await (await fetch('/api/files?path=' + encodeURIComponent(folder), { cache: 'no-store' })).json();
     names = new Set((d.entries || []).map((e) => e.name.toLowerCase()));
   } catch { /* guess */ }
-  const dot = name.lastIndexOf('.');
-  const ext = dot > 0 ? name.slice(dot) : '.nc';
-  const stem = (dot > 0 ? name.slice(0, dot) : name).replace(/_adj\d+$/i, '');
+  const ext = GCODE_RE.exec(name)?.[0] || '.nc';
+  const stem = stripGcodeExt(name).replace(/_adj\d+$/i, '');
   for (let n = 1; ; n++) {
     const c = `${stem}_adj${n}${ext}`;
     if (!names.has(c.toLowerCase())) return c;

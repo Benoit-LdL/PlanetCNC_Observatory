@@ -5,6 +5,7 @@
 import { planSurfacing, migrateParams, fmt } from './surfacing-gcode.js';
 import { duration } from './stock-sim.js';
 import { log } from './log.js';
+import { stripGcodeExt } from './gcode-name.js';
 import { sentence, fetchJson } from './msg.js';
 import { $, esc, writeHeaders } from './surfacing-util.js';
 
@@ -84,7 +85,7 @@ export function initMore({ state, travelNotes, withButtons, syncButtons, message
     if (!moreShow()) return;   // checked again with the latest Z zero and state
     const r = state.lastRun, { extra } = morePlanned;
     const res0 = planSurfacing(r.params, { travel: state.travel, more: { from: r.finalTop, extra } });   // made now: today's date in it
-    const base = (r.first || r.name).replace(/\.[a-z0-9]{1,5}$/i, '');
+    const base = stripGcodeExt(r.first || r.name);
     const name = `${base}_more_to_Z${fmt(res0.info.finalTop)}.nc`;
     const msg = (html, kind = '') => { $('moreMsg').innerHTML = sentence(html); $('moreMsg').className = 'pl-msg' + (kind ? ' ' + kind : ''); };
     msg('Loading into the machine…');
