@@ -247,7 +247,8 @@ code { font-family: var(--mono); }
 /* ---------- page menu: a rail on the left, a bar at the bottom on a phone ---------- */
 .shell { flex: 1; min-height: 0; display: flex; }
 .rail { flex: none; width: var(--rail-w); display: flex; flex-direction: column; align-items: center; gap: 12px; padding: 12px 0;
-        background: var(--chrome); border-right: 1px solid var(--chrome-line); }
+        background: var(--chrome); border-right: 1px solid var(--chrome-line);
+        min-height: 0; overflow-y: auto; scrollbar-width: none; }   /* a window too short for the menu and the rings: the rail scrolls, not the window */
 .pagelink { display: flex; flex-direction: column; align-items: center; gap: 4px; width: 80px; text-decoration: none;
             color: var(--md-on-surface-variant); font-size: var(--fs-label-m); line-height: 16px; font-weight: 500; letter-spacing: .5px; }
 .pagelink .ind { display: grid; place-items: center; width: 56px; height: 32px; border-radius: var(--r-l); }
@@ -288,7 +289,9 @@ code { font-family: var(--mono); }
 @keyframes dot-pulse { 50% { opacity: .35; } }
 @keyframes dot-ring { 50% { transform: scale(2.11); opacity: 0; } }   /* 2.11: the dot's 9px plus 5px each side */
 @media (prefers-reduced-motion: reduce) { .nav-dot, .nav-dot::after { animation: none; } .nav-dot::after { display: none; } }
-.page { flex: 1; min-width: 0; min-height: 0; overflow-y: auto; padding: 16px 16px 24px; }
+/* relative: what is placed absolute inside (screen-reader-only text) stays in the scrolling page instead of
+   stretching the window, which would show a second scroll bar */
+.page { position: relative; flex: 1; min-width: 0; min-height: 0; overflow-y: auto; padding: 16px 16px 24px; }
 
 /* ---------- cards ---------- */
 .card, .panel { background: var(--md-surface-container-low); border-radius: var(--r-l); }
