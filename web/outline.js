@@ -8,7 +8,7 @@
 //                              distance to the edge of that area.
 //   outlineLoops(cut, opts)    quick: the closed loops the centre of a bit follows so that its edge runs along
 //                              that edge, plus a margin: one per separate part, one hull around them all, or a box.
-//   outlineGcode(trace, opts)  the program that follows them.
+//   outlineGcode(trace, opts)  the program that follows them (the curves as arcs, smoothed: see fitPath).
 //
 // Lengths are in the program's units (mm, or inches after G20) unless a name ends in Mm.
 // Accuracy: about a grid cell (shown in the dialog; 0.2 mm for most jobs, up to about 0.4 mm for a full sheet).
@@ -19,6 +19,10 @@ const MAX_CELLS = 4e6;            // grid cells at most: about 16 MB per field
 const MIN_CELL_MM = 0.2;          // finer than this adds nothing for a trace
 export const MAX_MARGIN_MM = 20;  // the grid has this much room around the cut, so a margin can't be larger
 const BIG = 1e20;                 // "no feature here" for the distance transform
+const SMOOTH_PASSES = 3;          // averaging passes over the traced edge (smoothLoop)
+const ARC_MAX_R_MM = 500;         // a flatter curve is followed with lines
+const ARC_MIN_SWEEP = 0.25;       // radians (about 15°): a shorter "arc" is a straight stretch with a wobble
+const ARC_TOL = 0.5;              // arcs fit closer than lines (of tol), so they meet the straight stretches in line
 
 /**
  * The area a program cuts, seen from above.
@@ -298,25 +302,130 @@ function edt1d(f, n, d, v, z) {
 export function outlineLoops(cut, { traceD = 0, margin = 0, shape = 'outline' } = {}) {
   const unit = cut.inches ? 1 / 25.4 : 1;
   const iso = Math.min(margin, MAX_MARGIN_MM * unit) - Math.max(0, traceD) / 2;
-  let loops = contours(cut, iso);
+  let dense = contours(cut, iso);
   const minArea = 4 * cut.cell * cut.cell;
-  loops = loops.filter((l) => loopArea(l) > minArea);   // outer edges only (holes run the other way), no specks
-  const parts = loops.length;
+  dense = dense.filter((l) => loopArea(l) > minArea);   // outer edges only (holes run the other way), no specks
+  const parts = dense.length;
   const tol = Math.max(cut.cell, 0.1 * unit);   // the grid's steps smoothed away; still within about a cell
-  loops = loops.map((l) => simplifyLoop(l, tol)).filter((l) => l.length >= 3);
-  if (loops.length && shape === 'hull') {
-    loops = [convexHull(loops.flat())];
-  } else if (loops.length && shape === 'box') {
-    const b = boundsOf(loops);
-    loops = [[[b.min[0], b.min[1]], [b.max[0], b.min[1]], [b.max[0], b.max[1]], [b.min[0], b.max[1]]]];
+  dense = dense.map((l) => smoothLoop(l, SMOOTH_PASSES));
+  if (dense.length && shape === 'hull') {
+    dense = [convexHull(dense.flat())];
+  } else if (dense.length && shape === 'box') {
+    const b = boundsOf(dense);
+    dense = [[[b.min[0], b.min[1]], [b.max[0], b.min[1]], [b.max[0], b.max[1]], [b.min[0], b.max[1]]]];
   }
-  loops = orderLoops(loops);
+  dense = orderLoops(dense);
+  // `loops` are drawn; `paths` are what the program follows: the same edge, its curves as arcs (G2/G3), which the
+  // machine runs at an even speed where hundreds of short lines at small angles make it slow down at each one.
+  let loops = [], paths = [];
+  for (const l of dense) {
+    const s = simplifyLoop(l, tol);
+    if (s.length < 3) continue;
+    loops.push(s);
+    paths.push(fitPath(l, tol, ARC_MAX_R_MM * unit));
+  }
   let length = 0;
   for (const l of loops) for (let i = 0; i < l.length; i++) {
     const a = l[i], b = l[(i + 1) % l.length];
     length += Math.hypot(b[0] - a[0], b[1] - a[1]);
   }
-  return { loops, parts, length, bounds: loops.length ? boundsOf(loops) : null };
+  return { loops, paths, parts, length, bounds: loops.length ? boundsOf(loops) : null };
+}
+
+/** A closed loop with the grid's staircase averaged away: each pass moves every point a quarter of the way to
+ *  the middle of its neighbours. Points lie a cell or less apart, so a curve moves inwards by far less than a cell. */
+function smoothLoop(l, passes) {
+  if (l.length < 5) return l;
+  let a = l;
+  for (let p = 0; p < passes; p++) {
+    const n = a.length;
+    a = a.map((q, i) => {
+      const b = a[(i + n - 1) % n], c = a[(i + 1) % n];
+      return [(b[0] + 2 * q[0] + c[0]) / 4, (b[1] + 2 * q[1] + c[1]) / 4];
+    });
+  }
+  return a;
+}
+
+/**
+ * A closed loop as lines and arcs, within `tol` of its points: from each point the longest arc that fits is taken
+ * (if it turns far enough to be a curve and not a straight stretch), else the point joins a straight run, which is
+ * simplified to as few lines as stay within `tol`.
+ *
+ * @returns {{start: number[], segs: Array<{to: number[], c?: number[], ccw?: boolean}>}} back to `start` at the end;
+ *   a segment with `c` is an arc around that centre (counter-clockwise if `ccw`), else a line
+ */
+function fitPath(l, tol, rMax) {
+  const P = l.concat([l[0]]);
+  const n = l.length;
+  const segs = [];
+  let run = [P[0]];
+  const flush = () => {
+    if (run.length > 1) for (const q of dp(run, tol).slice(1)) segs.push({ to: q });
+  };
+  let i = 0;
+  while (i < n) {
+    const arc = n >= 8 ? longestArc(P, i, tol * ARC_TOL, rMax) : null;
+    if (arc && arc.sweep >= ARC_MIN_SWEEP) {
+      flush();
+      segs.push({ to: P[arc.j], c: arc.c, ccw: arc.ccw });
+      i = arc.j;
+      run = [P[i]];
+    } else {
+      run.push(P[++i]);
+    }
+  }
+  flush();
+  return { start: P[0], segs };
+}
+
+/** The longest arc from P[i] that stays within `tol` of every point it passes (at least 5 points), or null.
+ *  Grows the span by doubling, then narrows down where the fit is lost. */
+function longestArc(P, i, tol, rMax) {
+  const last = P.length - 1;
+  if (i + 4 > last) return null;
+  let good = arcThrough(P, i, i + 4, tol, rMax);
+  if (!good) return null;
+  let bad = 0;
+  for (let step = 8; ; step *= 2) {
+    const j = Math.min(i + step, last);
+    const a = arcThrough(P, i, j, tol, rMax);
+    if (!a) { bad = j; break; }
+    good = a;
+    if (j === last) return good;
+  }
+  while (bad - good.j > 1) {
+    const m = (good.j + bad) >> 1;
+    const a = arcThrough(P, i, m, tol, rMax);
+    if (a) good = a; else bad = m;
+  }
+  return good;
+}
+
+/** The arc from P[i] to P[j] through the point halfway, if every point between lies within `tol` of it, in order
+ *  along it, and it is neither nearly straight (radius over rMax) nor nearly a full circle. */
+function arcThrough(P, i, j, tol, rMax) {
+  const A = P[i], B = P[(i + j) >> 1], C = P[j];
+  const d = 2 * (A[0] * (B[1] - C[1]) + B[0] * (C[1] - A[1]) + C[0] * (A[1] - B[1]));
+  if (Math.abs(d) < 1e-12) return null;
+  const a2 = A[0] * A[0] + A[1] * A[1], b2 = B[0] * B[0] + B[1] * B[1], c2 = C[0] * C[0] + C[1] * C[1];
+  const cx = (a2 * (B[1] - C[1]) + b2 * (C[1] - A[1]) + c2 * (A[1] - B[1])) / d;
+  const cy = (a2 * (C[0] - B[0]) + b2 * (A[0] - C[0]) + c2 * (B[0] - A[0])) / d;
+  const r = Math.hypot(A[0] - cx, A[1] - cy);
+  if (!(r <= rMax)) return null;
+  const ccw = d > 0;
+  const back = -tol / r;   // a point may fall back this far (in radians) on a noisy edge
+  let sweep = 0;
+  for (let k = i + 1; k <= j; k++) {
+    const px = P[k][0] - cx, py = P[k][1] - cy;
+    if (Math.abs(Math.hypot(px, py) - r) > tol) return null;
+    const qx = P[k - 1][0] - cx, qy = P[k - 1][1] - cy;
+    const step = Math.atan2(qx * py - qy * px, qx * px + qy * py) * (ccw ? 1 : -1);
+    if (step < back) return null;
+    sweep += step;
+  }
+  if (sweep > 1.9 * Math.PI) return null;
+  return { j, c: [cx, cy], ccw, sweep };
 }
 
 /** Marching squares on sd - iso (inside where < 0): closed loops, inside on the left. */
@@ -478,7 +587,7 @@ function orderLoops(loops) {
  * length offset, which could move Z). Every move is a feed move, also to the first loop and between loops:
  * nothing rushes across the stock at that height. No spindle, no tool change.
  *
- * @param {{loops: number[][][]}} trace what outlineLoops returned
+ * @param {{loops: number[][][], paths?: object[]}} trace what outlineLoops returned (its paths, else its loops as lines)
  * @param {{name: string, feed: number, inches: boolean, wcs?: string, about?: string[]}} o about: comment lines
  */
 export function outlineGcode(trace, o) {
@@ -489,6 +598,13 @@ export function outlineGcode(trace, o) {
   };
   const clean = (t) => String(t).replace(/[()]/g, '').replace(/[\r\n]+/g, ' ');
   const out = [
+    // A banner, for TNG's G-code view on the machine's screen: this is the trace, not the job
+    '(################################################)',
+    '(###                                          ###)',
+    '(###     OUTLINE TRACE  -  NOT THE JOB        ###)',
+    '(###     spindle off, XY only, no Z moves     ###)',
+    '(###                                          ###)',
+    '(################################################)',
     `(Trace outline of ${clean(o.name)})`,
     '(Not a cutting program: it follows the outer edge of the cut in XY, spindle off. No Z moves:)',
     '(it stays at the height the machine is at when started - set that height before you start it.)',
@@ -498,11 +614,23 @@ export function outlineGcode(trace, o) {
   ];
   if (o.wcs) out.push(o.wcs);
   out.push('M5', `F${f(o.feed)}`);
-  trace.loops.forEach((l, i) => {
-    if (trace.loops.length > 1) out.push(`(Part ${i + 1} of ${trace.loops.length})`);
-    out.push(`G1 X${f(l[0][0])} Y${f(l[0][1])}`);
-    for (let k = 1; k < l.length; k++) out.push(`X${f(l[k][0])} Y${f(l[k][1])}`);
-    out.push(`X${f(l[0][0])} Y${f(l[0][1])}`);
+  // Arcs: I and J from the start as written (rounded), so start and end lie on the same circle for the controller
+  const paths = trace.paths || trace.loops.map((l) => ({ start: l[0], segs: l.slice(1).concat([l[0]]).map((to) => ({ to })) }));
+  paths.forEach((p, i) => {
+    if (paths.length > 1) out.push(`(Part ${i + 1} of ${paths.length})`);
+    let at = [+f(p.start[0]), +f(p.start[1])];
+    let mode = 'G1';
+    out.push(`G1 X${f(at[0])} Y${f(at[1])}`);
+    for (const s of p.segs) {
+      const to = [+f(s.to[0]), +f(s.to[1])];
+      if (to[0] === at[0] && to[1] === at[1]) continue;   // nothing to move (and an arc to its start is a full circle)
+      const g = s.c ? (s.ccw ? 'G3' : 'G2') : 'G1';
+      const xy = `X${f(to[0])} Y${f(to[1])}`;
+      if (s.c) out.push(`${g} ${xy} I${f(s.c[0] - at[0])} J${f(s.c[1] - at[1])}`);
+      else out.push(g === mode ? xy : `G1 ${xy}`);
+      mode = g;
+      at = to;
+    }
   });
   out.push('M30', '');
   return out.join('\n');
