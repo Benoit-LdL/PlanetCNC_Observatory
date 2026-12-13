@@ -668,6 +668,18 @@ input.bad { border-color: var(--md-error) !important; box-shadow: inset 0 0 0 1p
 .air-alert.down { --glow: var(--hazard-red); background: var(--hazard-red); }
 .air-alert p { margin: 0; white-space: normal; }
 .air-alert .air-alert-foot { margin-top: 4px; font-size: var(--fs-label-m); color: var(--md-on-surface-variant); }
+/* Folding the box (on a computer): a button in its corner; folded, only a small sign in the same frame, which opens it */
+.air-alert-in:has(.air-alert-fold) { padding-right: 36px; }
+.air-alert-fold { position: absolute; top: 4px; right: 4px; width: 28px; height: 28px; padding: 0; border: 0; border-radius: 50%;
+                  display: grid; place-items: center; background: transparent; color: var(--md-on-surface-variant); cursor: pointer; }
+.air-alert-fold:hover { background: color-mix(in srgb, var(--md-on-surface) 10%, transparent); }
+.air-alert-fold svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2.4; stroke-linecap: round; }
+.air-alert.inline .air-alert-fold { display: none; }
+.air-alert.inline .air-alert-in:has(.air-alert-fold) { padding-right: 12px; }
+.air-alert-unfold { position: relative; display: grid; place-items: center; width: 36px; height: 36px; padding: 0; border: 0;
+                    border-radius: var(--r-s); border-bottom-left-radius: 0; background: var(--md-surface-container-highest);
+                    color: var(--md-on-surface); font-size: 18px; line-height: 1; cursor: pointer; }
+.air-alert-unfold:hover { background: var(--md-surface-container-high); }
 .air-gauges.down .gauge { opacity: .35; }
 @media (prefers-reduced-motion: reduce) {
   .air-alert.down { box-shadow: var(--drop), 0 0 8px 1px var(--hazard-red); }

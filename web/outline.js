@@ -19,6 +19,7 @@ const MAX_CELLS = 4e6;            // grid cells at most: about 16 MB per field
 const MIN_CELL_MM = 0.2;          // finer than this adds nothing for a trace
 export const MAX_MARGIN_MM = 20;  // the grid has this much room around the cut, so a margin can't be larger
 const BIG = 1e20;                 // "no feature here" for the distance transform
+const SLOT_KEEP = 1.5;            // cells: how far outside a slot's centre line the trace stays at least (outlineLoops)
 const SMOOTH_PASSES = 3;          // averaging passes over the traced edge (smoothLoop)
 const ARC_MAX_R_MM = 500;         // a flatter curve is followed with lines
 const ARC_MIN_SWEEP = 0.25;       // radians (about 15°): a shorter "arc" is a straight stretch with a wobble
@@ -301,7 +302,11 @@ function edt1d(f, n, d, v, z) {
  */
 export function outlineLoops(cut, { traceD = 0, margin = 0, shape = 'outline' } = {}) {
   const unit = cut.inches ? 1 / 25.4 : 1;
-  const iso = Math.min(margin, MAX_MARGIN_MM * unit) - Math.max(0, traceD) / 2;
+  // Inside the cut's edge by the bit's radius, a slot cut by a bit of that size narrows to its centre line, which has
+  // no area: the trace would lose it (a job of single slots kept only what they enclose). So the trace stays a
+  // little outside that line: within about a cell and a half of where the bit's edge would touch the slot's.
+  const minR = Math.min(...cut.tools.map((t) => t.d)) / 2;
+  const iso = Math.max(Math.min(margin, MAX_MARGIN_MM * unit) - Math.max(0, traceD) / 2, -minR + SLOT_KEEP * cut.cell);
   let dense = contours(cut, iso);
   const minArea = 4 * cut.cell * cut.cell;
   dense = dense.filter((l) => loopArea(l) > minArea);   // outer edges only (holes run the other way), no specks
