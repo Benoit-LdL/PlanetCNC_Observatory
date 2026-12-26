@@ -172,7 +172,15 @@
       <div class="console-log" id="consoleLog" role="log" aria-live="polite"></div>
     </div>
     <div class="files-panel" id="filesPanel" role="tabpanel" aria-labelledby="filesTab" hidden data-drop="">
-      <div class="files-bar"><span class="crumbs" id="filesCrumbs">Files</span></div>
+      <div class="files-bar"><span class="crumbs" id="filesCrumbs">Files</span>
+        <select class="files-sort" id="filesSort" aria-label="Sort the files" title="Sort the files (folders stay on top)">
+          <option value="name">Name A–Z</option>
+          <option value="name-desc">Name Z–A</option>
+          <option value="new">Newest first</option>
+          <option value="old">Oldest first</option>
+          <option value="big">Largest first</option>
+          <option value="small">Smallest first</option>
+        </select></div>
       <input type="file" id="filesUploadInput" multiple hidden>
       <div class="files-body" id="filesBody">
         <div class="files-list" id="filesList"></div>

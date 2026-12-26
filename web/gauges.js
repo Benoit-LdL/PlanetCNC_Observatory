@@ -108,13 +108,32 @@ export function airGauges(air) {
 // while raised, in blinking hazard tape once one is high (style.css). On a computer: a small box next to the
 // menu's air rings, on the dashboard and the Surfacing page only. On a phone: the same frame around the air
 // button and the message in its panel, on every page
-// (the button is on every page). It can't be hidden (for now): it goes when the values are back in the green.
+// (the button is on every page). It goes when the values are back in the green.
 // While nothing is measured (air.down: the sensor offline, Home Assistant unreachable) the same box says so,
 // in a steady red frame: the air isn't being watched, so no alert would come.
+// On a computer the box can be folded to a small sign in the same frame (it covers what is behind it): a click
+// on the sign opens it again. Folded stays folded from page to page (sessionStorage) for that kind of alert only:
+// another kind (raised -> high, or the connection lost) opens it again, and so does the next alert after this one.
 let ALERT_PAGES = { dashboard: true, surfacing: true };
 let alertEl = null;
 let alertHtml = '';        // what the box says now: a live region announces what is put into it, so it is only rewritten when this changes
 let alertOffPage = false;  // hidden because this page is none of ALERT_PAGES (on a computer): nothing to place until the window is resized
+let alertAir = null;       // the air last shown, to show it again when the box is folded or opened
+const FOLD_KEY = 'obs.airAlertFolded';   // the kind of alert folded (alertKind), in sessionStorage
+function foldedKind() {
+  try { return sessionStorage.getItem(FOLD_KEY) || ''; } catch (e) { return ''; }
+}
+function setFolded(kind) {
+  try { if (kind) sessionStorage.setItem(FOLD_KEY, kind); else sessionStorage.removeItem(FOLD_KEY); } catch (e) { /* no storage */ }
+}
+function alertKind(down, high) {
+  return down ? 'down:' + down.head : high ? 'high' : 'raised';
+}
+// Beside the menu's rings (a computer), where the box can be folded; else in the phone's air panel
+function railRings() {
+  let rail = document.querySelector('.rail .air-gauges');
+  return rail && rail.offsetParent ? rail : null;
+}
 function alertPage() {
   let nav = document.getElementById('pagenav');
   return !!nav && !!ALERT_PAGES[nav.getAttribute('data-page')];
@@ -131,22 +150,39 @@ function airAlert(air) {
     airBtn.classList.toggle('high', !!on && high && !down);
     airBtn.classList.toggle('down', !!down);
   }
+  alertAir = air;
   if (!on) {
     if (alertEl) setHidden(alertEl, true);
     alertHtml = '';
     alertOffPage = false;
+    if (air) setFolded('');   // over: the next alert is shown in full
     return;
   }
   if (!alertEl) {
     alertEl = document.createElement('div');
     alertEl.className = 'air-alert';
+    alertEl.addEventListener('click', function (e) {
+      let b = e.target.closest('[data-fold]');
+      if (!b) return;
+      setFolded(b.getAttribute('data-fold'));
+      airAlert(alertAir);
+      let again = alertEl.querySelector('[data-fold]');   // keep the keyboard where it was
+      if (again) again.focus();
+    });
   }
+  let kind = alertKind(down, high);
+  let folded = !!railRings() && foldedKind() === kind;
+  alertEl.classList.toggle('folded', folded);
   alertEl.classList.toggle('high', high && !down);
   alertEl.classList.toggle('down', !!down);
   // Assertive for what is bad (a high value, nothing measured), polite for "raised"
   let role = high || down ? 'alert' : 'status';
   if (alertEl.getAttribute('role') !== role) alertEl.setAttribute('role', role);
-  let html = down
+  let head = down ? down.head : 'Air quality ' + (high ? 'high' : 'raised');
+  let html = folded
+    ? '<button type="button" class="air-alert-unfold" data-fold="" title="' + esc(head) + ': show" aria-label="'
+      + esc(head) + ': show the air alert">⚠</button>'
+    : (down
     ? '<div class="air-alert-in"><b class="air-alert-head">⚠ ' + esc(down.head) + '</b>'
       + '<p>' + esc(down.text) + '</p><p class="air-alert-foot">The air isn\'t being watched: no alert would come.</p></div>'
     : '<div class="air-alert-in"><b class="air-alert-head">⚠ Air quality ' + (high ? 'high' : 'raised')
@@ -155,7 +191,12 @@ function airAlert(air) {
         let unit = AIR_INFO[g.key] && AIR_INFO[g.key].unit;
         return '<li class="' + g.level + '"><b>' + esc(g.label) + '</b> ' + esc(g.value) + (unit ? ' ' + unit : '')
           + ' <span>' + (g.level === 'err' ? 'high' : 'raised') + '</span></li>';
-      }).join('') + '</ul></div>';
+      }).join('') + '</ul></div>');
+  if (!folded) {
+    html = html.replace('<div class="air-alert-in">', '<div class="air-alert-in"><button type="button" class="air-alert-fold" data-fold="'
+      + esc(kind) + '" title="Fold to a small sign" aria-label="Fold the air alert">'
+      + '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 12h12"/></svg></button>');
+  }
   // This runs on every state message: only rewrite and place the box when what it says changed
   let changed = html !== alertHtml;
   if (changed) {
@@ -171,8 +212,8 @@ function airAlert(air) {
 // Beside the menu's air rings; on a phone (no rings in the menu) in the air button's panel, under its rings
 function placeAirAlert() {
   if (!alertEl || alertEl.hidden) return;
-  let rail = document.querySelector('.rail .air-gauges');
-  if (rail && rail.offsetParent) {
+  let rail = railRings();
+  if (rail) {
     if (!alertPage()) { alertEl.hidden = true; alertOffPage = true; return; }   // on a computer: the dashboard and Surfacing only
     if (alertEl.parentNode !== document.body) document.body.appendChild(alertEl);
     alertEl.classList.remove('inline');
@@ -185,7 +226,11 @@ function placeAirAlert() {
     alertEl.style.left = alertEl.style.top = '';
   }
 }
-addEventListener('resize', function () { alertOffPage = false; placeAirAlert(); });
+addEventListener('resize', function () {
+  alertOffPage = false;
+  if (alertAir) airAlert(alertAir);   // computer <-> phone layout: folded only beside the menu's rings
+  placeAirAlert();
+});
 
 // ---- The air button in the top bar, on a phone (the menu there is a bottom bar, without the air rings).
 // Its colour is the worst reading's (as the dot next to Air); the alert's frame around it while the air

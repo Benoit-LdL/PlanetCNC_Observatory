@@ -29,6 +29,22 @@ let filesBusy = false;     // an upload is running
 let dropTimer = null;
 let ctx = null;           // what the app gives the Files tab: see initFiles
 
+// The list's order (the dropdown in the folder bar, remembered in this browser). Folders stay on top, as in a
+// file manager; names compare naturally ("part2" before "part10").
+const SORTS = {
+  name: (a, b) => byName(a, b),
+  'name-desc': (a, b) => byName(b, a),
+  new: (a, b) => b.mtime - a.mtime || byName(a, b),
+  old: (a, b) => a.mtime - b.mtime || byName(a, b),
+  big: (a, b) => (a.dir ? 0 : b.size - a.size) || byName(a, b),     // a folder's size says nothing: by name
+  small: (a, b) => (a.dir ? 0 : a.size - b.size) || byName(a, b),
+};
+const nameOrder = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
+function byName(a, b) { return nameOrder.compare(a.name, b.name); }
+let filesSort = 'name';
+try { filesSort = SORTS[localStorage.getItem('obs.filesSort')] ? localStorage.getItem('obs.filesSort') : 'name'; } catch { /* storage unavailable */ }
+const sortEntries = (entries) => entries.slice().sort((a, b) => (b.dir - a.dir) || SORTS[filesSort](a, b));
+
 /** What an action did, as a sentence; `plain` for the folder's status line ("3 items · drop files to upload"). */
 function filesMessage(text, kind = '', plain = false) {
   if (kind === 'err') log.warn('files:', text);
@@ -90,7 +106,8 @@ export async function filesLoad(path) {
   filesPath = d.path;
   filesRoot = d.root;
   $('filesZipBtn').href = '/api/files/zip?path=' + encodeURIComponent(d.path);
-  const key = JSON.stringify([d.path, d.root, d.entries.map((e) => [e.name, e.dir, e.size, e.mtime])]);
+  const entries = sortEntries(d.entries);
+  const key = JSON.stringify([d.path, d.root, filesSort, entries.map((e) => [e.name, e.dir, e.size, e.mtime])]);
   if (key === filesKey && $('filesList').childElementCount) return;   // unchanged: keep the rows (and focus)
   filesKey = key;
 
@@ -102,7 +119,7 @@ export async function filesLoad(path) {
   });
   $('filesCrumbs').innerHTML = crumbs;
 
-  const rows = d.entries.map((e) => {
+  const rows = entries.map((e) => {
     const rel = joinPath(d.path, e.name);
     const p = esc(rel);
     if (e.dir) {
@@ -419,5 +436,12 @@ export const getFilesPath = () => filesPath;
 /** ctx: {activeTab(), savedTab(), setTab(tab)}: the right panel's tabs, which the app runs. */
 export function initFiles(c) {
   ctx = c;
+  const sort = $('filesSort');
+  sort.value = filesSort;
+  sort.addEventListener('change', () => {
+    filesSort = SORTS[sort.value] ? sort.value : 'name';
+    try { localStorage.setItem('obs.filesSort', filesSort); } catch { /* ignore */ }
+    filesLoad(filesPath);
+  });
   initGcodeInfo({ path: () => filesPath, active: () => ctx.activeTab() === 'files', syncLoad: syncLoadButtons, action: filesAction });
 }
