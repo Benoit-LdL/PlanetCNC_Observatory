@@ -181,6 +181,13 @@
           <option value="big">Largest first</option>
           <option value="small">Smallest first</option>
         </select></div>
+      <!-- shown while files are ticked: what to do with all of them at once -->
+      <div class="files-sel" id="filesSel" hidden>
+        <label class="fsel-all"><input type="checkbox" id="filesSelAll" aria-label="Select every file in this folder">
+          <span id="filesSelCount"></span></label>
+        <button type="button" class="vbtn text" id="filesSelClear">Clear</button>
+        <button type="button" class="vbtn danger" id="filesSelDelete">Delete</button>
+      </div>
       <input type="file" id="filesUploadInput" multiple hidden>
       <div class="files-body" id="filesBody">
         <div class="files-list" id="filesList"></div>

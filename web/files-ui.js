@@ -1,5 +1,5 @@
 // The Files tab: the Files folder on the Pi (--files-dir): its list, folders, upload by button or drag and drop,
-// load in TNG, preview, move, rename, delete.
+// load in TNG, preview, move, rename, delete (one file, or the ticked ones at once).
 import { ask, askText } from './dialog.js';
 import { loadBlockReason } from './load-reason.js';
 import { log } from './log.js';
@@ -28,6 +28,8 @@ let filesEnabled = false;
 let filesBusy = false;     // an upload is running
 let dropTimer = null;
 let ctx = null;           // what the app gives the Files tab: see initFiles
+const selected = new Set(); // the ticked files (paths in the Files folder), all in the open folder
+let selAnchor = null;       // the last box ticked by hand: shift+click ticks every file between it and the next
 
 // The list's order (the dropdown in the folder bar, remembered in this browser). Folders stay on top, as in a
 // file manager; names compare naturally ("part2" before "part10").
@@ -103,13 +105,16 @@ export async function filesLoad(path) {
     filesMessage(`Could not open the folder: ${d.message || 'failed'}`, 'err');
     return;
   }
+  if (d.path !== filesPath) { selected.clear(); selAnchor = null; }
   filesPath = d.path;
   filesRoot = d.root;
   $('filesZipBtn').href = '/api/files/zip?path=' + encodeURIComponent(d.path);
   const entries = sortEntries(d.entries);
   const key = JSON.stringify([d.path, d.root, filesSort, entries.map((e) => [e.name, e.dir, e.size, e.mtime])]);
-  if (key === filesKey && $('filesList').childElementCount) return;   // unchanged: keep the rows (and focus)
+  if (key === filesKey && $('filesList').childElementCount) { syncSel(); return; }   // unchanged: keep the rows (and focus)
   filesKey = key;
+  const here = new Set(entries.filter((e) => !e.dir).map((e) => joinPath(d.path, e.name)));
+  for (const p of [...selected]) if (!here.has(p)) selected.delete(p);   // deleted or moved meanwhile
 
   const parts = d.path ? d.path.split('/') : [];
   let crumbs = `<button type="button" data-path="" data-folder="" title="${esc(d.root)}">${esc(d.root)}</button>`;
@@ -123,11 +128,12 @@ export async function filesLoad(path) {
     const rel = joinPath(d.path, e.name);
     const p = esc(rel);
     if (e.dir) {
-      return `<div class="frow" data-folder="${p}"><span class="fname"><button type="button" data-open="${p}">📁 ${esc(e.name)}</button></span>`
+      return `<div class="frow" data-folder="${p}"><span class="fsel-gap" aria-hidden="true"></span><span class="fname"><button type="button" data-open="${p}">📁 ${esc(e.name)}</button></span>`
         + `<span class="facts"><button type="button" class="ficon" data-rename="${p}" title="Rename" aria-label="Rename">${ICONS.edit}</button>`
         + `<a class="ficon" href="/api/files/zip?path=${encodeURIComponent(rel)}" download title="Download as a zip" aria-label="Download as a zip">${ICONS.down}</a></span></div>`;
     }
     const prog = GCODE_RE.test(e.name);
+    const box = `<input type="checkbox" class="fsel" data-sel="${p}" aria-label="Select ${esc(e.name)}"${selected.has(rel) ? ' checked' : ''}>`;
     const acts = [
       prog ? `<button type="button" class="ficon" data-info="${p}" title="Details: size, time, tools, does it fit the machine" aria-label="Details">${ICONS.info}</button>` : '',
       prog ? `<button type="button" class="ficon" data-preview="${p}" title="Preview in 3D view" aria-label="Preview in 3D view">${ICONS.view}</button>` : '',
@@ -139,16 +145,17 @@ export async function filesLoad(path) {
     ].join('');
     if (prog) {   // a program: its thumbnail and a line of facts (gcodeFill)
       return `<div class="frow gfile" draggable="true" data-file="${p}" data-ver="${e.size}-${e.mtime}" title="${esc(e.name)} – ${fmtDate(e.mtime)} · click for details · drag onto a folder to move it">`
-        + `<span class="gthumb pending" aria-hidden="true"></span><span class="fname">${esc(e.name)}</span>`
+        + `${box}<span class="gthumb pending" aria-hidden="true"></span><span class="fname">${esc(e.name)}</span>`
         + `<span class="facts">${acts}</span><span class="gline">${fmtSize(e.size)}</span></div>`;
     }
-    return `<div class="frow" draggable="true" data-file="${p}" title="${esc(e.name)} – ${fmtDate(e.mtime)} · drag onto a folder to move it"><span class="fname">${esc(e.name)}</span>
+    return `<div class="frow" draggable="true" data-file="${p}" title="${esc(e.name)} – ${fmtDate(e.mtime)} · drag onto a folder to move it">${box}<span class="fname">${esc(e.name)}</span>
       <span class="fsize">${fmtSize(e.size)}</span><span class="facts">${acts}</span></div>`;
   });
   $('filesList').innerHTML = rows.join('') || '<div class="files-empty">Empty folder – drop files here</div>';
   gcodeFill();
   gcodeFolder(d.path);
   syncLoadButtons();
+  syncSel();
   if (!$('filesMsg').classList.contains('err')) {
     filesMessage(`${d.entries.length} item${d.entries.length === 1 ? '' : 's'} · drop files to upload`, '', true);
   }
@@ -246,6 +253,7 @@ $('filesUploadInput').addEventListener('change', (e) => {
   if (files.length) filesUpload(files);
 });
 filesPanel.addEventListener('click', (e) => {
+  if (e.target.matches?.('input.fsel')) { tick(e.target, e.shiftKey); return; }   // not the row's details
   const b = e.target.closest('button');
   if (b) { filesAction(b); return; }
   // A click elsewhere on a program's row (not a link) opens its details
@@ -300,6 +308,70 @@ async function filesAction(b) {
   }
 }
 
+
+// ---------------------------------------------------------------- ticking files (to delete many at once)
+
+const boxes = () => [...$('filesList').querySelectorAll('input.fsel')];
+
+/** A box ticked or unticked by hand; with shift, every file from the last one ticked to this one takes its state. */
+function tick(box, range) {
+  const all = boxes();
+  const from = range && selAnchor ? all.findIndex((b) => b.dataset.sel === selAnchor) : -1;
+  const to = all.indexOf(box);
+  const span = from >= 0 ? all.slice(Math.min(from, to), Math.max(from, to) + 1) : [box];
+  for (const b of span) {
+    b.checked = box.checked;
+    if (box.checked) selected.add(b.dataset.sel); else selected.delete(b.dataset.sel);
+  }
+  selAnchor = box.dataset.sel;
+  syncSel();
+}
+
+/** The bar above the list and the rows follow what is ticked. */
+function syncSel() {
+  const all = boxes();
+  for (const b of all) {
+    b.checked = selected.has(b.dataset.sel);
+    b.closest('.frow').classList.toggle('selected', b.checked);
+  }
+  const n = selected.size;
+  $('filesSel').hidden = !n;
+  $('filesSelCount').textContent = `${n} file${n === 1 ? '' : 's'} selected`;
+  const every = $('filesSelAll');
+  every.checked = n > 0 && n === all.length;
+  every.indeterminate = n > 0 && n < all.length;
+}
+
+$('filesSelAll').addEventListener('change', (e) => {
+  for (const b of boxes()) if (e.target.checked) selected.add(b.dataset.sel); else selected.delete(b.dataset.sel);
+  selAnchor = null;
+  syncSel();
+});
+$('filesSelClear').addEventListener('click', () => { selected.clear(); selAnchor = null; syncSel(); });
+$('filesSelDelete').addEventListener('click', async () => {
+  const paths = [...selected];
+  if (!paths.length) return;
+  const names = paths.map((p) => p.split('/').pop());
+  const one = paths.length === 1;
+  if (!await ask({ title: one ? 'Delete the file?' : `Delete ${paths.length} files?`,
+    text: `${one ? `"${names[0]}" is` : `These files are`} deleted from the Pi. This cannot be undone.`
+      + (one ? '' : `\n\n${names.join(', ')}`),
+    ok: one ? 'Delete' : `Delete ${paths.length} files`, danger: true })) return;
+  const btn = $('filesSelDelete');
+  btn.disabled = true;
+  const failed = [];
+  for (const path of paths) {   // one at a time: the Pi's SD card, and a clear message for each that fails
+    const res = await postJson('/api/files/delete', { path });
+    if (res.ok) selected.delete(path);
+    else failed.push(`${path.split('/').pop()} (${res.message || 'failed'})`);
+  }
+  btn.disabled = false;
+  const done = paths.length - failed.length;
+  await filesLoad(filesPath);
+  filesMessage(failed.length ? `Deleted ${done} of ${paths.length}. Could not delete ${failed.join(', ')}`
+    : `Deleted ${done} file${done === 1 ? '' : 's'}`, failed.length ? 'err' : 'ok');
+  syncSel();
+});
 
 // Moving a file: drag its row onto a folder row, or onto a folder in the path above the list.
 const MOVE_TYPE = 'application/x-cnc-file';

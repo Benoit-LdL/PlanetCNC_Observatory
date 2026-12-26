@@ -849,6 +849,15 @@ input.bad { border-color: var(--md-error) !important; box-shadow: inset 0 0 0 1p
 .frow.move-over, .crumbs button.move-over { background: var(--md-primary-container); outline: 2px solid var(--md-primary); outline-offset: -2px; }
 .frow .fname { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .frow .fname button { background: none; border: 0; padding: 0; cursor: pointer; color: var(--md-primary); font-weight: 500; text-align: left; }
+.frow .fsel, .frow .fsel-gap { flex: none; width: 18px; height: 18px; margin: 0 2px 0 0; }
+.frow .fsel { accent-color: var(--md-primary); cursor: pointer; }
+.frow.selected { background: color-mix(in srgb, var(--md-primary) 10%, transparent); }
+/* Shown while files are ticked: how many, and what to do with them all */
+.files-sel { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; flex: none; margin: 0 8px 4px; padding: 4px 8px 4px 16px;
+             border-radius: var(--r-m); background: var(--md-secondary-container); color: var(--md-on-secondary-container); }
+.files-sel[hidden] { display: none; }
+.fsel-all { flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; font-size: var(--fs-body-m); font-weight: 500; cursor: pointer; }
+.fsel-all input { flex: none; width: 18px; height: 18px; margin: 0; accent-color: var(--md-primary); cursor: pointer; }
 .frow .fsize { color: var(--md-on-surface-variant); font: var(--fs-label-m) var(--mono); }
 .frow .facts { display: flex; gap: 0; opacity: .7; }
 .frow:hover .facts, .frow:focus-within .facts { opacity: 1; }
@@ -1598,7 +1607,9 @@ table.mt.narrow .acts { width: auto; }   /* a 1% cell would stretch the table to
 /* A program's row: its thumbnail, the name and the actions, and a line of facts under both (click: the details) */
 .frow.gfile, .frow.gfile[draggable="true"] { display: grid; grid-template-columns: 40px minmax(0, 1fr) auto; column-gap: 10px;
                                              padding: 4px 4px 4px 6px; cursor: pointer; }
-.frow.gfile .gthumb { grid-row: 1 / 3; }
+/* The tick box on the thumbnail's corner: a narrow panel keeps the width for the name */
+.frow.gfile .fsel { grid-column: 1; grid-row: 1 / 3; align-self: start; justify-self: start; z-index: 1; margin: -2px 0 0 -2px; }
+.frow.gfile .gthumb { grid-column: 1; grid-row: 1 / 3; }
 .frow.gfile .fname { grid-column: 2; align-self: end; }
 .frow.gfile .facts { grid-column: 3; grid-row: 1; }
 .frow.gfile .gline { grid-column: 2 / 4; grid-row: 2; margin-top: -6px; overflow-wrap: anywhere;
